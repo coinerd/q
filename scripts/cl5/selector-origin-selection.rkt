@@ -70,7 +70,7 @@
           'instruction
           (symbol->string instruction)
           'fallback
-          comprehensive-fallback?
+          fallback?
           'verdict
           (and decision (symbol->string (hash-ref decision 'verdict 'unrecognized)))
           'escalations
@@ -91,8 +91,6 @@
           elapsed-ms
           'problems
           (hash-ref layer 'problems '())))
-
-(define comprehensive-fallback? #t)
 
 (define (canonical-selection record)
   (for/list ([c (in-list (hash-ref record 'cases))])

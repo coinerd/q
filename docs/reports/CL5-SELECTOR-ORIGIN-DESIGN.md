@@ -28,8 +28,8 @@ regression-detection safety; W3.3 mutation work remains preparation only.
 - Frozen workload: `CL5-SELECTOR-ORIGIN-WORKLOAD.json`, SHA-256
   `d3b805b219edca9066e1dad17b0e0f0306552d23ab5427366171194ffe9bc585`.
 - Frozen exact-source selection record: `CL5-SELECTOR-ORIGIN-SELECTION.json`, SHA-256
-  `88ffacf2526804c8cdda1c67c31fa5cfae4186dade0e17a7b0dde992dc4dc707`; selection digest
-  `30a997df2fbc820ce1d9051f3315f9807824c3f445f371c479dab0f486e455ca`. The workflow recomputes and
+  `825ee5923ad48b408245a53490c5a0b85a76556ceb3123a241f856a2ed99d88a`; selection digest
+  `2ee56969d51f940668085e1e0bee6597c73d98fa45ead108095685af00b3fde9`. The workflow recomputes and
   compares this digest before any test invocation.
 
 ## 3. Predeclared case rule

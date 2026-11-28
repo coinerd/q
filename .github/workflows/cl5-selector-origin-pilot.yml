@@ -40,7 +40,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git merge-base --is-ancestor "$PINNED_SHA" HEAD
           allowed='.github/workflows/cl5-selector-origin-pilot.yml
+          README.md
           artifacts/tier-ownership/v1.00.32-w0/ownership-matrix.json
+          docs/architecture/subsystem-manifest.rktd
           docs/reports/CL5-SELECTOR-ORIGIN-DESIGN.md
           docs/reports/CL5-SELECTOR-ORIGIN-SELECTION.json
           docs/reports/CL5-SELECTOR-ORIGIN-WORKLOAD.json
@@ -139,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "d3b805b219edca9066e1dad17b0e0f0306552d23ab5427366171194ffe9bc585  docs/reports/CL5-SELECTOR-ORIGIN-WORKLOAD.json" | sha256sum -c -
-          echo "88ffacf2526804c8cdda1c67c31fa5cfae4186dade0e17a7b0dde992dc4dc707  docs/reports/CL5-SELECTOR-ORIGIN-SELECTION.json" | sha256sum -c -
+          echo "825ee5923ad48b408245a53490c5a0b85a76556ceb3123a241f856a2ed99d88a  docs/reports/CL5-SELECTOR-ORIGIN-SELECTION.json" | sha256sum -c -
           racket scripts/cl5/selector-origin-selection.rkt \
             --workload docs/reports/CL5-SELECTOR-ORIGIN-WORKLOAD.json \
             --root cl5-pin --revision "$PINNED_SHA" \
@@ -165,7 +167,7 @@ jobs:
               --out "cl5-selector-origin/selection-$arm-$case_id-$label.json"
             end=$(date +%s%3N)
             overhead=$((end-start))
-            racket -e "(require json) (define d (call-with-input-file \"cl5-selector-origin/selection-$arm-$case_id-$label.json\" read-json)) (unless (equal? (hash-ref d (quote selection_digest)) \"30a997df2fbc820ce1d9051f3315f9807824c3f445f371c479dab0f486e455ca\") (error \"selection digest drifted\"))"
+            racket -e "(require json) (define d (call-with-input-file \"cl5-selector-origin/selection-$arm-$case_id-$label.json\" read-json)) (unless (equal? (hash-ref d (quote selection_digest)) \"2ee56969d51f940668085e1e0bee6597c73d98fa45ead108095685af00b3fde9\") (error \"selection digest drifted\"))"
             if [ "$arm" = selected ]; then
               racket -e "(require json) (define d (call-with-input-file \"cl5-selector-origin/selection-$arm-$case_id-$label.json\" read-json)) (define c (for/first ([x (in-list (hash-ref d (quote cases))) ] #:when (equal? (hash-ref x (quote id)) \"$case_id\")) x)) (for ([p (in-list (hash-ref c (quote selected_files)))]) (displayln p))" \
                 > "cl5-selector-origin/files-selected-$case_id-$label.txt"
