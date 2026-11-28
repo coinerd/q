@@ -6,7 +6,8 @@
          racket/list
          racket/runtime-path
          racket/string
-         "../scripts/cl5/contract-coverage-diagnosis.rkt")
+         "../scripts/cl5/contract-coverage-diagnosis.rkt"
+         "../scripts/cl5/contract-escalation.rkt")
 
 (define-runtime-path repo-root "..")
 (define diagnosis-path
@@ -18,6 +19,9 @@
 (define workload (call-with-input-file workload-path read-json))
 (define result (call-with-input-file result-path read-json))
 (define report (file->string report-path))
+(define historical-registry
+  (filter (lambda (e) (not (equal? (hash-ref e 'module) "extensions/gsd/delivery-outcome.rkt")))
+          default-registry))
 
 (define (contains? text needle)
   (let loop ([i 0])
@@ -42,7 +46,8 @@
                 (map (lambda (c) (hash-ref c 'id)) (hash-ref workload 'cases)))
   (check-equal? (map (lambda (c) (hash-ref c 'id)) (hash-ref diagnosis 'cases))
                 (map (lambda (c) (hash-ref c 'case)) (hash-ref result 'pairs)))
-  (check-equal? (diagnose-workload repo-root workload) (hash-ref diagnosis 'cases)))
+  (check-equal? (diagnose-workload repo-root workload #:registry historical-registry)
+                (hash-ref diagnosis 'cases)))
 
 (test-case "diagnosis separates metadata gaps from global coupling"
   (define d5 (module-record "d5" "extensions/gsd/wave-status.rkt"))
