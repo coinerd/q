@@ -7,7 +7,9 @@
 
 ;; tests/test-tool-coordinator-duration.rkt — duration-ms accuracy tests
 ;; v0.29.17 W0: Verify tool-execution-end-event duration-ms is non-zero and
-;; correlates with wall-clock time.
+;; correlates with wall-clock time. The upper bound is RELATIVE to the elapsed
+;; wall time of the call, so CI contention that slows an 80 ms sleep does not
+;; masquerade as a fabricated or substantially inflated duration.
 
 (require rackunit
          racket/list
@@ -43,6 +45,15 @@
                 1000
                 (hasheq)))
 
+;; Small clock-resolution allowance. It is not a general upper-bound widening:
+;; a reported duration must still fit inside the measured call window plus this
+;; margin, so zero, fabricated or substantially inflated values remain rejected.
+(define clock-margin-ms 25)
+(define minimum-sleep-ms 40)
+
+(define (duration-within-call-window? reported-ms elapsed-ms)
+  (and (>= reported-ms minimum-sleep-ms) (<= reported-ms (+ elapsed-ms clock-margin-ms))))
+
 ;; ============================================================
 ;; duration-ms tests
 ;; ============================================================
@@ -73,7 +84,7 @@
   (check-equal? (length durations) 1)
   (check-true (> (car durations) 0)))
 
-(test-case "duration-ms correlates with wall time (±200ms tolerance)"
+(test-case "duration-ms correlates with the measured call window"
   (define bus (make-event-bus))
   (define reg (make-tool-registry))
   (register-tool! reg (make-sleep-tool 80))
@@ -85,6 +96,7 @@
                   (set-box! collected-durations
                             (cons (hash-ref payload 'durationMs 0) (unbox collected-durations))))))
   (define new-msgs (list (make-assistant-msg-with-sleep 80)))
+  (define start-ms (current-inexact-milliseconds))
   (handle-tool-calls-pending new-msgs
                              '()
                              #f
@@ -95,11 +107,20 @@
                              #f
                              (hash->session-config (hash))
                              #:permission-config (make-permissive-permission-config))
+  (define elapsed-ms (- (current-inexact-milliseconds) start-ms))
   (define durations (unbox collected-durations))
   (check-equal? (length durations) 1)
   (define dur (car durations))
-  (check-true (>= dur 40))
-  (check-true (<= dur 300)))
+  (check-true (duration-within-call-window? dur elapsed-ms)
+              (format "duration ~a ms outside measured ~a ms call window" dur elapsed-ms)))
+
+(test-case "duration window helper rejects fabricated and inflated values"
+  (check-false (duration-within-call-window? 0 200))
+  (check-false (duration-within-call-window? 39 200))
+  (check-false (duration-within-call-window? 1000 200))
+  (check-false (duration-within-call-window? 226 200))
+  (check-true (duration-within-call-window? 80 200))
+  (check-true (duration-within-call-window? 225 200)))
 
 (test-case "correlated completion carries stable call identity and result presence"
   (define bus (make-event-bus))
