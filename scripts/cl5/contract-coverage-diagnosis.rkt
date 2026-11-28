@@ -20,8 +20,8 @@
 (define (sorted-unique xs)
   (sort (remove-duplicates xs) string<?))
 
-(define (registry-entry module)
-  (for/first ([e (in-list default-registry)]
+(define (registry-entry registry module)
+  (for/first ([e (in-list registry)]
               #:when (equal? (hash-ref e 'module) module))
     e))
 
@@ -57,14 +57,24 @@
                 (symbol->string state)
                 state))))
 
-(define (diagnose-module root module)
+(define (diagnose-module root module #:registry [registry default-registry])
   (define inputs (repo-inputs root))
   (define projection (audit-projection root))
   (define sources (manifest-sources root))
   (define declared (hash-ref inputs 'declared (hash)))
   (define dependents (hash-ref inputs 'dependents (hash)))
-  (define entry (registry-entry module))
-  (define decision (evaluate-contract-changes root (list module)))
+  (define requires (hash-ref inputs 'requires (hash)))
+  (define known-tests (hash-ref inputs 'known-tests (hash)))
+  (define entry (registry-entry registry module))
+  (define decision
+    (contract-decision (list module)
+                       registry
+                       declared
+                       dependents
+                       requires
+                       known-tests
+                       #:manifest-status (hash-ref inputs 'manifest-status 'missing)
+                       #:graph-failures (hash-ref inputs 'graph-failures '())))
   (define detectors (sorted-unique (hash-ref declared module '())))
   (define direct (sorted-unique (hash-ref dependents module '())))
   (hasheq 'module
@@ -107,7 +117,7 @@
                   (append* (for/list ([d (in-list direct)])
                              (dynamic-markers root d))))))
 
-(define (diagnose-workload root workload)
+(define (diagnose-workload root workload #:registry [registry default-registry])
   (for/list ([c (in-list (hash-ref workload 'cases))])
     (hasheq 'id
             (hash-ref c 'id)
@@ -119,7 +129,7 @@
             (sorted-unique (hash-ref c 'changed_files))
             'modules
             (for/list ([m (in-list (sorted-unique (hash-ref c 'changed_files)))])
-              (diagnose-module root m)))))
+              (diagnose-module root m #:registry registry)))))
 
 (module+ main
   (define workload-path #f)

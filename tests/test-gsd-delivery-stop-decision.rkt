@@ -17,12 +17,15 @@
 ;; symbol and an immutable payload hash — no filesystem, network, process,
 ;; clock or parameter access in the decision.
 (require rackunit
+         (only-in json jsexpr->string)
          (only-in racket/string string-prefix?)
          (only-in "../extensions/gsd/delivery-outcome.rkt"
                   delivery-outcome
+                  delivery-outcome?
                   delivery-outcome-data
                   delivery-outcome-kind
                   delivery-outcome-message
+                  review-rejected-message
                   delivery-stop-outcome))
 
 ;; The typed-stop vocabulary: every non-'ok delivery-effect-result kind maps
@@ -114,3 +117,29 @@
   (define data (hasheq 'reason "CI pending"))
   (check-equal? (delivery-stop-outcome 'retryable data) (delivery-stop-outcome 'retryable data))
   (check-equal? (delivery-stop-outcome 'retryable data) (delivery-outcome 'retryable "CI pending")))
+
+(test-case "constructor preserves legacy and typed shapes through every accessor"
+  (define legacy (delivery-outcome 'blocked 7))
+  (check-true (delivery-outcome? legacy))
+  (check-eq? (delivery-outcome-kind legacy) 'blocked)
+  (check-equal? (delivery-outcome-message legacy) "7")
+  (check-false (delivery-outcome-data legacy))
+  (define payload (hasheq 'head "abc"))
+  (define typed (delivery-outcome 'review-rejected "blocked" payload))
+  (check-true (delivery-outcome? typed))
+  (check-eq? (delivery-outcome-data typed) payload)
+  (check-equal? (delivery-outcome-message typed) "blocked")
+  (check-equal? typed (list 'review-rejected "blocked" payload)))
+
+(test-case "predicate checks symbol kind and string message, not payload type"
+  (check-false (delivery-outcome? 'blocked))
+  (check-false (delivery-outcome? (cons "blocked" "reason")))
+  (check-false (delivery-outcome? (cons 'blocked 7)))
+  (check-true (delivery-outcome? (list 'blocked "reason" 7))))
+
+(test-case "review rejection rendering is lossless and stable for the legacy envelope"
+  (define findings (list "line\n\"quoted\""))
+  (define payload (hasheq 'head (make-string 40 #\a) 'findings findings))
+  (define text (review-rejected-message payload))
+  (check-equal? text (string-append "review-rejected: " (jsexpr->string payload)))
+  (check-equal? (hash-ref payload 'findings) findings))

@@ -111,14 +111,18 @@
   ;; A duplicated registry module silently keeps only one declaration, which can
   ;; shrink the required set. Treat it as a metadata defect.
   (define duplicate-contracts
-    (let loop ([entries registry] [seen (hash)] [acc '()])
+    (let loop ([entries registry]
+               [seen (hash)]
+               [acc '()])
       (cond
         [(null? entries) (reverse acc)]
         [else
          (define m (hash-ref (car entries) 'module))
          (loop (cdr entries)
                (hash-set seen m #t)
-               (if (hash-ref seen m #f) (cons m acc) acc))])))
+               (if (hash-ref seen m #f)
+                   (cons m acc)
+                   acc))])))
 
   (define (declared-of m)
     (hash-ref declared m '()))
@@ -152,46 +156,43 @@
   ;; A declaration that omits graph-known dependents cannot be "covered": the
   ;; omitted consumers are exactly the untested surface (review #7101425294).
   (define partial
-    (append*
-     (for/list ([entry (in-list matched)])
-       (define module (hash-ref entry 'module))
-       (define declared-consumers (hash-ref entry 'consumers '()))
-       (define omitted
-         (for/list ([d (in-list (hash-ref dependents module '()))]
-                    #:unless (member d declared-consumers))
-           d))
-       (if (null? omitted)
-           '()
-           (list (escalation 'partial-consumers
-                             module
-                             (format "declaration omits ~a graph-known dependent(s)"
-                                     (length omitted))
-                             (sort omitted string<?)))))))
+    (append* (for/list ([entry (in-list matched)])
+               (define module (hash-ref entry 'module))
+               (define declared-consumers (hash-ref entry 'consumers '()))
+               (define omitted
+                 (for/list ([d (in-list (hash-ref dependents module '()))]
+                            #:unless (member d declared-consumers))
+                   d))
+               (if (null? omitted)
+                   '()
+                   (list (escalation 'partial-consumers
+                                     module
+                                     (format "declaration omits ~a graph-known dependent(s)"
+                                             (length omitted))
+                                     (sort omitted string<?)))))))
 
   ;; A consumer with no declared detector contributes nothing to the required
   ;; set; calling that contract covered would hide the gap.
   (define consumer-without-detector
-    (append*
-     (for/list ([entry (in-list matched)])
-       (for/list ([consumer (in-list (hash-ref entry 'consumers '()))]
-                  #:unless (pair? (declared-of consumer)))
-         (escalation 'no-consumer-detector
-                     (hash-ref entry 'module)
-                     (format "declared consumer ~a has no @covers detector" consumer)
-                     (list consumer))))))
+    (append* (for/list ([entry (in-list matched)])
+               (for/list ([consumer (in-list (hash-ref entry 'consumers '()))]
+                          #:unless (pair? (declared-of consumer)))
+                 (escalation 'no-consumer-detector
+                             (hash-ref entry 'module)
+                             (format "declared consumer ~a has no @covers detector" consumer)
+                             (list consumer))))))
 
   ;; An unparseable contract or consumer makes the dependency evidence unknown.
   (define graph-bad
-    (append*
-     (for/list ([entry (in-list matched)])
-       (define module (hash-ref entry 'module))
-       (define consumers (hash-ref entry 'consumers '()))
-       (for/list ([m (in-list (cons module consumers))]
-                  #:when (member m graph-failures))
-         (escalation 'graph-unavailable
-                     module
-                     (format "dependency graph could not parse ~a" m)
-                     (list m))))))
+    (append* (for/list ([entry (in-list matched)])
+               (define module (hash-ref entry 'module))
+               (define consumers (hash-ref entry 'consumers '()))
+               (for/list ([m (in-list (cons module consumers))]
+                          #:when (member m graph-failures))
+                 (escalation 'graph-unavailable
+                             module
+                             (format "dependency graph could not parse ~a" m)
+                             (list m))))))
 
   ;; The reverse-dependency map IS the completeness evidence. A module that
   ;; fails to parse contributes no reverse edges, so a would-be dependent can
@@ -199,12 +200,19 @@
   ;; While the graph is incomplete, no matched contract may claim coverage.
   (define graph-incomplete
     (if (and (pair? matched) (pair? graph-failures))
-        (list (escalation 'graph-unavailable
-                          #f
-                          (format "dependency graph incomplete (~a module(s) failed to parse); every consumer set is unverifiable"
-                                  (length graph-failures))
-                          (sort (map (lambda (f) (if (string? f) f (format "~a" f))) graph-failures)
-                                string<?)))
+        (list
+         (escalation
+          'graph-unavailable
+          #f
+          (format
+           "dependency graph incomplete (~a module(s) failed to parse); every consumer set is unverifiable"
+           (length graph-failures))
+          (sort (map (lambda (f)
+                       (if (string? f)
+                           f
+                           (format "~a" f)))
+                     graph-failures)
+                string<?)))
         '()))
 
   ;; Attribution metadata must be valid before any complete-coverage claim.
@@ -247,15 +255,15 @@
                           '()))
         '()))
   (define registry-bad
-    (append
-     (for/list ([m (in-list (remove-duplicates duplicate-contracts))])
-       (escalation 'duplicate-contract m "contract declared more than once" '()))
-     (for/list ([entry (in-list registry)]
-                #:unless (member (hash-ref entry 'kind 'unset) '(vocabulary protocol policy shared-state)))
-       (escalation 'invalid-contract
-                   (hash-ref entry 'module)
-                   (format "unknown contract kind ~a" (hash-ref entry 'kind 'unset))
-                   '()))))
+    (append (for/list ([m (in-list (remove-duplicates duplicate-contracts))])
+              (escalation 'duplicate-contract m "contract declared more than once" '()))
+            (for/list ([entry (in-list registry)]
+                       #:unless (member (hash-ref entry 'kind 'unset)
+                                        '(vocabulary protocol policy shared-state)))
+              (escalation 'invalid-contract
+                          (hash-ref entry 'module)
+                          (format "unknown contract kind ~a" (hash-ref entry 'kind 'unset))
+                          '()))))
 
   (define escalations
     (append attribution-bad
@@ -305,7 +313,10 @@
      [(memq kind '(run-required run-comprehensive run-all)) '()]
      [else (list (format "unknown instruction ~a" kind))])
    (cond
-     [(eq? tests 'unresolved) (if (eq? kind 'run-all) '() (list "unresolved tests outside run-all"))]
+     [(eq? tests 'unresolved)
+      (if (eq? kind 'run-all)
+          '()
+          (list "unresolved tests outside run-all"))]
      [(not (list? tests)) (list "tests is not a list")]
      [(and (eq? kind 'run-required) (null? tests)) (list "run-required with an empty test set")]
      [(and (eq? kind 'run-required)
@@ -320,8 +331,7 @@
   (define required (hash-ref d 'required 'unresolved))
   (define required-ok? (list? required))
   (define comprehensive-ok? (list? comprehensive))
-  (define escalated?
-    (or (not (eq? verdict 'covered)) (not required-ok?) (not comprehensive-ok?)))
+  (define escalated? (or (not (eq? verdict 'covered)) (not required-ok?) (not comprehensive-ok?)))
   (define selected
     (cond
       [(not required-ok?) 'unresolved]
@@ -332,10 +342,13 @@
       [else required]))
   (define instruction
     (hasheq 'instruction
-            (cond [escalated? (if (eq? selected 'unresolved) 'run-all 'run-comprehensive)]
-                  [else 'run-required])
+            (cond
+              [escalated? (if (eq? selected 'unresolved) 'run-all 'run-comprehensive)]
+              [else 'run-required])
             'tests
-            (if escalated? selected (if (null? required) 'unresolved required))
+            (if escalated?
+                selected
+                (if (null? required) 'unresolved required))
             'required
             required
             'escalations
@@ -354,33 +367,32 @@
       instruction))
 
 (define (contract-selection/fail-closed thunk)
-  (with-handlers ([exn:fail?
-                   (lambda (e)
-                     (hasheq 'instruction
-                             'run-all
-                             'tests
-                             'unresolved
-                             'required
-                             'unresolved
-                             'escalations
-                             (list (hasheq 'code
-                                           'selection-failed
-                                           'module
-                                           #f
-                                           'detail
-                                           (exn-message e)
-                                           'tests
-                                           '()))))])
+  (with-handlers
+      ([exn:fail?
+        (lambda (e)
+          (hasheq
+           'instruction
+           'run-all
+           'tests
+           'unresolved
+           'required
+           'unresolved
+           'escalations
+           (list (hasheq 'code 'selection-failed 'module #f 'detail (exn-message e) 'tests '()))))])
     (thunk)))
 
 ;; ---- a small, explicit seed registry (design example, not production data) ---------
 
-;; Two entries only, both justified by the audit + corpus:
+;; Three entries, each justified by the audit + corpus:
 ;;  * wave-status.rkt — the D5 vocabulary contract. Consumers are its direct
 ;;    dependents from the impact graph; tests are the corpus-documented owner
 ;;    test (tests/test-go-orchestrator-wave-status.rkt does not exist and is
 ;;    deliberately not listed; validate-contract would flag it).
 ;;  * util/error/errors.rkt — the highest fan-in module in the audit (44).
+;;  * delivery-outcome.rkt — CL5 Contract Repair A: the pure delivery outcome
+;;    value/stop boundary. Its direct dependent is delivery-coordinator.rkt;
+;;    go-orchestrator.rkt and delivery-finalize.rkt consume the re-provided
+;;    accessors and carry declared detectors, so they are named explicitly.
 (define default-registry
   (list (hasheq 'module
                 "extensions/gsd/wave-status.rkt"
@@ -407,7 +419,17 @@
                 'consumers
                 (list "agent/loop.rkt" "runtime/agent-session.rkt")
                 'tests
-                (list "tests/test-browser-errors.rkt"))))
+                (list "tests/test-browser-errors.rkt"))
+        (hasheq 'module
+                "extensions/gsd/delivery-outcome.rkt"
+                'kind
+                'protocol
+                'consumers
+                (list "extensions/gsd/delivery-coordinator.rkt"
+                      "extensions/gsd/go-orchestrator.rkt"
+                      "extensions/gsd/delivery-finalize.rkt")
+                'tests
+                (list "tests/test-gsd-delivery-stop-decision.rkt"))))
 
 ;; ---- repository adapter (read-only; no execution) ------------------------------------
 
@@ -427,20 +449,27 @@
   ;; look unknown.
   (define declared (hash-ref projection 'declared))
   (define tests
-    (remove-duplicates
-     (append (append* (for/list ([ts (in-hash-values declared)]) ts))
-             (append* (for/list ([entry (in-list default-registry)])
-                        (hash-ref entry 'tests '()))))))
+    (remove-duplicates (append (append* (for/list ([ts (in-hash-values declared)])
+                                          ts))
+                               (append* (for/list ([entry (in-list default-registry)])
+                                          (hash-ref entry 'tests '()))))))
   (define known-tests
     (for/hash ([test (in-list tests)])
       (values test (file-exists? (build-path root test)))))
-  (hash 'declared (hash-ref projection 'declared)
-        'dependents (hash-ref projection 'dependents)
-        'requires (hash-ref projection 'requires)
-        'manifest-status (hash-ref projection 'manifest-status)
-        'graph-failures (hash-ref projection 'graph-parse-failures)
-        'all-tests (all-discovered-tests root)
-        'known-tests known-tests))
+  (hash 'declared
+        (hash-ref projection 'declared)
+        'dependents
+        (hash-ref projection 'dependents)
+        'requires
+        (hash-ref projection 'requires)
+        'manifest-status
+        (hash-ref projection 'manifest-status)
+        'graph-failures
+        (hash-ref projection 'graph-parse-failures)
+        'all-tests
+        (all-discovered-tests root)
+        'known-tests
+        known-tests))
 
 ;; Evaluate contract-aware escalation for a real changed-file set on this tree.
 (define (evaluate-contract-changes root changed)
