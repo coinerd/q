@@ -3,7 +3,8 @@
 Reviewed template for the dispatch-only workflow deployed at
 `.github/workflows/cl5-w3-paired-pilot.yml`. It has no push/PR trigger, is not a required check and
 selects no production tests. The deployed file is authoritative; this copy records the exact
-reviewed revision before dispatch.
+reviewed revision before dispatch. In Revision 3 the runner image build is recorded and checked for
+presence/shape only; no equality with an earlier build is required because both arms run in one job.
 
 ```yaml
 name: CL5 W3 same-runner paired measurement pilot (evaluation only)
@@ -121,7 +122,10 @@ jobs:
           require os_version_id "$(get os_version_id)" 26.04
           require os_pretty_name "$(get os_pretty_name)" 'Ubuntu 26.04.1 LTS'
           require image_os "$(get image_os)" ubuntu26
-          require image_version "$(get image_version)" 20261122.9.1
+          image_version="$(get image_version)"
+          case "$image_version" in
+            ''|*[!0-9.]*) printf 'HOST MISMATCH image_version: %s\n' "$image_version" >&2; bad=1;;
+          esac
           require arch "$(get arch)" x86_64
           require runner_arch "$(get runner_arch)" X64
           require cpu_count "$(get cpu_count)" 4

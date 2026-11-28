@@ -233,3 +233,18 @@
      (check-false (= rc 0) "broken shell preflight must fail")
      (check-true (string-contains? stderr "unbound variable") stderr))
    (lambda () (delete-directory/files bad-root))))
+
+(test-case "revision 3 records the runner image without historical equality gating"
+  (check-true (string-contains? workflow "printf 'image_version=%s\\n' \"${ImageVersion:-}\""))
+  (check-true (string-contains? workflow "image_version=\"$(get image_version)\""))
+  (check-false (string-contains? workflow "require image_version"))
+  (check-false (string-contains? workflow "20261122.9.1"))
+  (check-true (string-contains? workflow "''|*[!0-9.]*)"))
+  (for ([needle (in-list '("prospective methodological change"
+                           "No historical image\n  equality is required for Revision 3"
+                           "both arms run in one job on one host"
+                           "Both completed paired-pilot attempts are accepted as **unavailable**"
+                           "run `46123138578`"
+                           "run `46135865574`"
+                           "If it fails again"))])
+    (check-true (string-contains? design needle) needle)))

@@ -113,7 +113,10 @@ jobs:
           require os_version_id "$(get os_version_id)" 26.04
           require os_pretty_name "$(get os_pretty_name)" 'Ubuntu 26.04.1 LTS'
           require image_os "$(get image_os)" ubuntu26
-          require image_version "$(get image_version)" 20261122.9.1
+          image_version="$(get image_version)"
+          case "$image_version" in
+            ''|*[!0-9.]*) printf 'HOST MISMATCH image_version: %s\n' "$image_version" >&2; bad=1;;
+          esac
           require arch "$(get arch)" x86_64
           require runner_arch "$(get runner_arch)" X64
           require cpu_count "$(get cpu_count)" 4

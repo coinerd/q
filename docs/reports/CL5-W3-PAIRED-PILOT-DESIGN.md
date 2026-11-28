@@ -59,8 +59,12 @@ method only.
 
 All must pass for the method to be usable; none produces a performance GO.
 
-- **M1 — host.** Every required host field is present and matches; image is recorded, not inferred
-  from `ubuntu-latest`.
+- **M1 — host.** Every required class field is present and matches: Ubuntu 26.04.1 / `ubuntu26`,
+  x86_64/X64, AMD EPYC class with 4 cores and recorded resources, and the exact Racket 8.10
+  executable digest. The concrete runner image build is recorded from the job, not inferred from
+  `ubuntu-latest`, and is checked only for presence and numeric-dotted shape. No historical image
+  equality is required for Revision 3: both arms run in one job on one host, so a floating label's
+  build change cannot affect the within-session paired comparison.
 - **M2 — integrity.** All warm-ups and six measured invocations exit 0; the selected arm contains
   exactly the two projected files and the comprehensive arm exactly the eight frozen files; every
   file status is `pass`; zero timeouts, failures or missing results.
@@ -115,3 +119,32 @@ requirements, preparation, cache assumption, concurrency, warm-up count, alterna
 timing calculations, selection-overhead treatment, M1–M5 criteria, or the no-repeat rule. Attempt 2
 is a distinct dispatch with its own SHA and run identifier. Success remains feasibility evidence
 only; it is not a 40 % claim, a W3.2 campaign, or proof of general safety.
+
+## 8. Revision 3 — prospective host-identity correction
+
+Both completed paired-pilot attempts are accepted as **unavailable** and are preserved unchanged:
+run `46123138578` failed before execution on the shell-arity defect; run `46135865574` failed before
+execution because `ubuntu-latest` resolved to image build `20261116.202.1` while Revision 2 required
+exactly `20261122.9.1`. Neither produced measurements, and neither verdict is reopened.
+
+The owner identified the exact-image requirement as stricter than the scientific question. This is a
+**prospective methodological change** for one further dispatch only. Revision 3 changes M1 as
+follows:
+
+- OS family/version and image family still match the pre-registered production class;
+- CPU is still AMD EPYC class, with exact model, core count and memory recorded;
+- Racket executable SHA-256 is still exact;
+- the runner image build is recorded verbatim and checked for presence/shape, but is **not** compared
+  with any earlier run;
+- selected and comprehensive arms still run in the same job, on the same host, at the same revision,
+  with the same package cache and preparation setting.
+
+Nothing else changes: frozen workload digest, D5 decision, reduced surfaces, `--jobs 4`, one warm-up
+per arm, the three-pair alternating order, selection-overhead treatment, timing arithmetic, M2–M5,
+artifact contract, no-repeat rule and all non-authorizations remain as pre-registered. The image
+build remains evidence for detecting cross-session changes and assessing repeatability; it is no
+longer a within-session validity gate.
+
+One new dispatch is authorized after independent review of this protocol and the unchanged shell
+preflight, scheduling, selection-overhead and execution-set-integrity safeguards. If it fails again,
+the experiment stops for reassessment rather than another infrastructure revision.
