@@ -1,0 +1,2 @@
+tests/test-gsd-auto-review-loop-contract.rkt
+tests/test-gsd-go-orchestrator.rkt

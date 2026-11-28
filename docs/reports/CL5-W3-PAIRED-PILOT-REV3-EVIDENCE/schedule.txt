@@ -1,0 +1,25 @@
+load_before=3.46 2.49 1.18 1/261 2870
+invocation=selected-warm0 arm=selected files=2 selection_overhead_ms=1396
+result=selected-warm0 wall_ms=38744 rc=0
+load_before=3.26 2.58 1.26 1/260 3627
+invocation=comprehensive-warm0 arm=comprehensive files=8 selection_overhead_ms=0
+result=comprehensive-warm0 wall_ms=202844 rc=0
+load_before=5.37 4.87 2.51 1/254 10744
+invocation=selected-pair1 arm=selected files=2 selection_overhead_ms=1429
+result=selected-pair1 wall_ms=39000 rc=0
+load_before=4.37 4.69 2.54 1/259 11501
+invocation=comprehensive-pair1 arm=comprehensive files=8 selection_overhead_ms=0
+result=comprehensive-pair1 wall_ms=205387 rc=0
+load_before=5.25 5.61 3.39 1/258 18642
+invocation=comprehensive-pair2 arm=comprehensive files=8 selection_overhead_ms=0
+result=comprehensive-pair2 wall_ms=202916 rc=0
+load_before=5.67 6.32 4.16 1/258 25764
+invocation=selected-pair2 arm=selected files=2 selection_overhead_ms=514
+result=selected-pair2 wall_ms=38452 rc=0
+load_before=4.31 5.89 4.11 1/259 26519
+invocation=selected-pair3 arm=selected files=2 selection_overhead_ms=1374
+result=selected-pair3 wall_ms=38543 rc=0
+load_before=3.38 5.45 4.03 1/258 27270
+invocation=comprehensive-pair3 arm=comprehensive files=8 selection_overhead_ms=0
+result=comprehensive-pair3 wall_ms=202441 rc=0
+load_after=5.21 6.05 4.61 1/257 34381

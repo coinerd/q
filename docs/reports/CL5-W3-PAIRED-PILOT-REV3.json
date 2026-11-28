@@ -1,0 +1,167 @@
+{
+  "schema": "cl5-w3-paired-pilot-result/1",
+  "revision": 3,
+  "status": "observed",
+  "objective": "Establish feasibility of selected and comprehensive verification measurement on one controlled runner in one session; not a performance or safety claim.",
+  "dispatch": {
+    "run_id": 46150524353,
+    "run_url": "https://github.com/coinerd/q/actions/runs/46150524353",
+    "event": "workflow_dispatch",
+    "head_sha": "a50b0387353fa205c8a4039650f8f40d9a32446f",
+    "workflow_sha": "a50b0387353fa205c8a4039650f8f40d9a32446f",
+    "job_id": 140995950820,
+    "conclusion": "success",
+    "attempt": 3,
+    "repeat_used": false
+  },
+  "artifact": {
+    "name": "cl5-w3-paired-pilot",
+    "id": 15266182895,
+    "zip_sha256": "4ebb358f4e3e29fd495bfa0ab356d67b8404dc1dfb43ade3f32aa2acc41b4290",
+    "evidence_dir": "docs/reports/CL5-W3-PAIRED-PILOT-REV3-EVIDENCE"
+  },
+  "frozen": {
+    "pinned_tree_sha": "ecb92a5e846a48ee710d9e5b9bed9ca0b0631d5b",
+    "workload_sha256": "f4f557ef3a646c0977bb52683670586d848f02212b6d5aa837a831d6841cf0d8",
+    "case": "D5",
+    "decision_sha256": "9fbdaef393654416434d1c85127e1f9a4ff54e848e189785da5f0df022862c94",
+    "required_count": 23,
+    "concurrency": 4,
+    "runner_command": "racket scripts/run-tests/runner.rkt",
+    "warmups_per_arm": 1,
+    "pair_order": [
+      "selected-comprehensive",
+      "comprehensive-selected",
+      "selected-comprehensive"
+    ],
+    "criteria_unchanged_except_host_identity": true
+  },
+  "host": {
+    "os_id": "ubuntu",
+    "os_version_id": "26.04",
+    "os_pretty_name": "Ubuntu 26.04.1 LTS",
+    "image_os": "ubuntu26",
+    "image_version": "20261122.9.1",
+    "arch": "x86_64",
+    "runner_arch": "X64",
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "cpu_count": 4,
+    "memory_kb": 16366628,
+    "kernel_release": "7.0.0-1020-azure",
+    "racket_version": "Welcome to Racket v8.10 [cs].",
+    "racket_exe_sha256": "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c",
+    "racket_addon_cache_state": "warm",
+    "prepared_env_state": "unavailable",
+    "setup_duration_s": 317
+  },
+  "prior_attempts": [
+    {
+      "run_id": 46123138578,
+      "verdict": "unavailable",
+      "reason": "Shell arity error before execution; no measurements."
+    },
+    {
+      "run_id": 46135865574,
+      "verdict": "unavailable",
+      "reason": "Frozen runner-image equality gate failed before execution; no measurements."
+    }
+  ],
+  "criteria": {
+    "M1": {
+      "status": "pass",
+      "detail": "Required host class, resource, Racket digest and image-family fields present and valid; image build recorded verbatim. Floating-label historical image equality is not a Revision 3 gate."
+    },
+    "M2": {
+      "status": "pass",
+      "detail": "All eight runner invocations exited 0; selected run JSONs contain exactly 2 files and comprehensive run JSONs exactly 8; every file status is pass; zero failures, timeouts or missing results."
+    },
+    "M3": {
+      "status": "pass",
+      "detail": "One selected and one comprehensive warm-up preceded three pairs in the frozen order; each invocation recorded process wall, selection overhead, file count and status. Warm-ups excluded from S."
+    },
+    "M4": {
+      "status": "pass",
+      "detail": "One runner process per invocation, shard=none, suite=all, profile=local, execution-mode=subprocess; exact argv is fixed by the reviewed workflow; cache/preparation/load/host identity and decision digest are recorded."
+    },
+    "M5": {
+      "status": "pass",
+      "detail": "S derived from recorded values per pair; missing or degraded observations remain unavailable; no threshold or GO decision is applied to S."
+    }
+  },
+  "warmups": [
+    {
+      "arm": "selected",
+      "label": "warm0",
+      "process_wall_ms": 38744,
+      "selection_overhead_process_ms": 1396,
+      "selection_overhead_in_process_ms": 1173,
+      "rc": 0,
+      "tests_passed": 84
+    },
+    {
+      "arm": "comprehensive",
+      "label": "warm0",
+      "process_wall_ms": 202844,
+      "selection_overhead_process_ms": 0,
+      "rc": 0,
+      "tests_passed": 245
+    }
+  ],
+  "pairs": [
+    {
+      "pair": 1,
+      "order": "selected-comprehensive",
+      "selected_wall_ms": 39000,
+      "selection_overhead_process_ms": 1429,
+      "selection_overhead_in_process_ms": 1188,
+      "selected_total_ms": 40429,
+      "comprehensive_wall_ms": 205387,
+      "ratio": 0.196843033,
+      "S": 0.803156967,
+      "selected_tests_passed": 84,
+      "comprehensive_tests_passed": 245
+    },
+    {
+      "pair": 2,
+      "order": "comprehensive-selected",
+      "selected_wall_ms": 38452,
+      "selection_overhead_process_ms": 514,
+      "selection_overhead_in_process_ms": 1146,
+      "selected_total_ms": 38966,
+      "comprehensive_wall_ms": 202916,
+      "ratio": 0.192030200,
+      "S": 0.807969800,
+      "selected_tests_passed": 84,
+      "comprehensive_tests_passed": 245
+    },
+    {
+      "pair": 3,
+      "order": "selected-comprehensive",
+      "selected_wall_ms": 38543,
+      "selection_overhead_process_ms": 1374,
+      "selection_overhead_in_process_ms": 1158,
+      "selected_total_ms": 39917,
+      "comprehensive_wall_ms": 202441,
+      "ratio": 0.197178437,
+      "S": 0.802821563,
+      "selected_tests_passed": 84,
+      "comprehensive_tests_passed": 245
+    }
+  ],
+  "summary": {
+    "median_S": 0.803156967,
+    "selected_wall_spread": 0.014173,
+    "comprehensive_wall_spread": 0.014471,
+    "spread_definition": "(max-min)/mean over the three measured pair walls",
+    "all_invocations_successful": true,
+    "unavailable_observations": []
+  },
+  "limitations": [
+    "The comprehensive arm is an eight-file reduced methodological surface, not production-equivalent CI.",
+    "The selected arm is the intersection of the 23-test decision with that reduced surface (two files).",
+    "S measures within-surface relative cost only; it is not a 40 percent improvement claim and does not validate production selection.",
+    "No general safety claim follows from this pilot.",
+    "The optional workload_sha256 field in selection JSON is false and is not authoritative; the workflow's sha256sum -c check is authoritative."
+  ],
+  "decision": "Feasibility established for paired selected/comprehensive measurement under matched conditions. Proceed to selector evaluation only under a separate owner decision; W3.2 campaign, production selection, P1 and the 40 percent claim remain held."
+}
