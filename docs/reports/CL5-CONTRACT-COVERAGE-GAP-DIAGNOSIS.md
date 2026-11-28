@@ -69,8 +69,9 @@ still requires the W3.3 mutation challenge; it is not established by `@covers` m
 - **D5 (`wave-status.rkt`).** Registry matched, fan-in 8, 23 required tests. Escalation is
   `no-consumer-detector`: declared consumer `projection-kernel.rkt` has no `@covers` detector. This
   is a missing metadata/detector gap on an otherwise genuine pure-vocabulary contract.
-- **`ec88d463`.** Three changed modules, no registry entries. Two have declared detectors and one has
-  two, but none is a current admitted owner. The layer emits `no-required-tests`; this is primarily
+- **`ec88d463`.** Three changed modules, no registry entries. All three have declared detectors
+  (one, two and one respectively), but none is a current admitted owner. The layer emits
+  `no-required-tests`; this is primarily
   a registry/metadata applicability gap, with admission freshness a second gap.
 - **`5a6dd759` (`tools/scratch.rkt`).** Fan-in 8, no registry entry, no declared detector. The layer
   records both `unmapped-contract` and `no-required-tests`. The module is a genuine per-session
