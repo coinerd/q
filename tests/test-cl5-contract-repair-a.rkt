@@ -4,8 +4,11 @@
 ;; declaration and bridge only. No production selector, CI policy, scheduler or
 ;; admission record is changed by this file.
 
-(require rackunit
+(require json
+         rackunit
+         racket/file
          racket/list
+         racket/port
          racket/runtime-path
          racket/set
          "../scripts/cl5/contract-escalation.rkt"
@@ -163,3 +166,24 @@
     (define c (hash-ref by-name name))
     (check-equal? (hash-ref c 'contract_verdict) "escalate" name)
     (check-equal? (hash-ref c 'shadow_instruction) "run-comprehensive" name)))
+
+(test-case "committed shadow result regenerates at the pinned revision"
+  (define revision "019dd5b9fc36115103f98a708a785f5304de0620")
+  (define record-path (build-path repo-root "docs" "reports" "CL5-CONTRACT-REPAIR-A-SHADOW.json"))
+  (define report-path (build-path repo-root "docs" "reports" "CL5-CONTRACT-REPAIR-A-SHADOW.md"))
+  (define record (call-with-input-file record-path read-json))
+  (define report (file->string report-path))
+  (define regenerated
+    (call-with-output-string (lambda (out) (write-json (compute-shadow repo-root revision) out))))
+  (check-equal? regenerated (file->string record-path))
+  (check-equal? (hash-ref record 'evaluated_revision) revision)
+  (define provider-case
+    (for/first ([c (in-list (hash-ref record 'cases))]
+                #:when (equal? (hash-ref c 'name) "provider"))
+      c))
+  (check-equal? (hash-ref provider-case 'shadow_instruction) "run-comprehensive")
+  (check-equal? (hash-ref provider-case 'shadow_selected_count)
+                (hash-ref record 'comprehensive_count))
+  (check-true (regexp-match? #rx"shadow observation only" report))
+  (check-true (regexp-match? #rx"No runner dispatch" report))
+  (check-true (regexp-match? #rx"does \\*\\*not\\*\\* yet demonstrate safe cost" report)))
