@@ -1,0 +1,170 @@
+{
+  "schema": "cl5-selector-origin-result/1",
+  "status": "observed",
+  "objective": "Evaluate the integrated contract-aware selector's actual selected sets and full paired cost for predeclared engine-era cases; no production, safety or 40% claim.",
+  "dispatch": {
+    "run_id": 46165063027,
+    "run_url": "https://github.com/coinerd/q/actions/runs/46165063027",
+    "event": "workflow_dispatch",
+    "dispatch_sha": "2593bbc0399ad1620640a76d5da28e5d586f71cb",
+    "workflow_sha": "2593bbc0399ad1620640a76d5da28e5d586f71cb",
+    "pinned_sha": "d0df0988a8042e6a46d2fd0a0f7d952eaa6733f1",
+    "job_id": 141040642182,
+    "conclusion": "success",
+    "repeat_used": false
+  },
+  "artifact": {
+    "name": "cl5-selector-origin-pilot",
+    "id": 15273424139,
+    "zip_sha256": "8eb349b7c49d89933f75bf57e689b204281e0852cd5558f3737b4326222c7503",
+    "evidence_dir": "docs/reports/CL5-SELECTOR-ORIGIN-EVIDENCE"
+  },
+  "frozen": {
+    "workload_sha256": "d3b805b219edca9066e1dad17b0e0f0306552d23ab5427366171194ffe9bc585",
+    "selection_sha256": "825ee5923ad48b408245a53490c5a0b85a76556ceb3123a241f856a2ed99d88a",
+    "selection_digest": "2ee56969d51f940668085e1e0bee6597c73d98fa45ead108095685af00b3fde9",
+    "cases": ["d5", "ec88d463", "5a6dd759", "f264b06d"],
+    "concurrency": 4,
+    "prepared_environment": "off",
+    "cache": "warm",
+    "schedule": [
+      "selected-d5-warm0",
+      "comprehensive-d5-warm0",
+      "selected-d5-pair1",
+      "comprehensive-d5-pair1",
+      "comprehensive-ec88d463-pair2",
+      "selected-ec88d463-pair2",
+      "selected-5a6dd759-pair3",
+      "comprehensive-5a6dd759-pair3",
+      "comprehensive-f264b06d-pair4",
+      "selected-f264b06d-pair4"
+    ]
+  },
+  "host": {
+    "os_pretty_name": "Ubuntu 26.04.1 LTS",
+    "image_os": "ubuntu26",
+    "image_version": "20261122.9.1",
+    "arch": "x86_64",
+    "runner_arch": "X64",
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "cpu_count": 4,
+    "memory_kb": 16366632,
+    "kernel_release": "7.0.0-1020-azure",
+    "racket_version": "Welcome to Racket v8.10 [cs].",
+    "racket_exe_sha256": "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c",
+    "racket_addon_cache_state": "warm",
+    "prepared_env_state": "unavailable",
+    "setup_duration_s": 629
+  },
+  "criteria": {
+    "O1": {
+      "status": "pass",
+      "detail": "Dispatch head and pinned tree recorded separately; workload and selection file digests verified; clean pinned worktree materialised before evaluation."
+    },
+    "O2": {
+      "status": "pass",
+      "detail": "All ten selection records reproduce the frozen digest. Every case is an integrated-layer run-comprehensive escalation; required is included in selected (d5 23 required, 29 selected; others 0 required, 8 selected). No hand-coded selection rule was used."
+    },
+    "O3": {
+      "status": "pass",
+      "detail": "Two warm-ups and eight measured invocations exited 0. Selected and comprehensive file lists match the frozen selection record; all file statuses pass; zero failures, timeouts or missing results."
+    },
+    "O4": {
+      "status": "pass",
+      "detail": "Every invocation records process wall and selector process wall; selection overhead was paid by both arms. Runner preparation is recorded separately in run JSON and included inside process wall, not double counted."
+    },
+    "O5": {
+      "status": "pass",
+      "detail": "One unsharded runner process per invocation (shard=none); artifact contains environment, provenance, frozen/runtime selection records, both file lists per invocation, run JSONs and logs."
+    }
+  },
+  "warmups": [
+    {"arm": "selected", "case": "d5", "files": 29, "wall_ms": 839860, "selection_overhead_ms": 6599, "full_cost_ms": 846459, "tests_passed": 567},
+    {"arm": "comprehensive", "case": "d5", "files": 8, "wall_ms": 205267, "selection_overhead_ms": 6731, "full_cost_ms": 211998, "tests_passed": 245}
+  ],
+  "pairs": [
+    {
+      "pair": 1,
+      "case": "d5",
+      "order": "selected-comprehensive",
+      "selected_files": 29,
+      "comprehensive_files": 8,
+      "selected_wall_ms": 859196,
+      "selected_overhead_ms": 6815,
+      "selected_full_cost_ms": 866011,
+      "comprehensive_wall_ms": 205564,
+      "comprehensive_overhead_ms": 6741,
+      "comprehensive_full_cost_ms": 212305,
+      "ratio": 4.079089046,
+      "S": -3.079089046,
+      "selected_tests_passed": 567,
+      "comprehensive_tests_passed": 245
+    },
+    {
+      "pair": 2,
+      "case": "ec88d463",
+      "order": "comprehensive-selected",
+      "selected_files": 8,
+      "comprehensive_files": 8,
+      "selected_wall_ms": 211347,
+      "selected_overhead_ms": 6771,
+      "selected_full_cost_ms": 218118,
+      "comprehensive_wall_ms": 206274,
+      "comprehensive_overhead_ms": 6793,
+      "comprehensive_full_cost_ms": 213067,
+      "ratio": 1.023706158,
+      "S": -0.023706158,
+      "selected_tests_passed": 245,
+      "comprehensive_tests_passed": 245
+    },
+    {
+      "pair": 3,
+      "case": "5a6dd759",
+      "order": "selected-comprehensive",
+      "selected_files": 8,
+      "comprehensive_files": 8,
+      "selected_wall_ms": 212004,
+      "selected_overhead_ms": 6899,
+      "selected_full_cost_ms": 218903,
+      "comprehensive_wall_ms": 204858,
+      "comprehensive_overhead_ms": 6853,
+      "comprehensive_full_cost_ms": 211711,
+      "ratio": 1.033970838,
+      "S": -0.033970838,
+      "selected_tests_passed": 245,
+      "comprehensive_tests_passed": 245
+    },
+    {
+      "pair": 4,
+      "case": "f264b06d",
+      "order": "comprehensive-selected",
+      "selected_files": 8,
+      "comprehensive_files": 8,
+      "selected_wall_ms": 204979,
+      "selected_overhead_ms": 6639,
+      "selected_full_cost_ms": 211618,
+      "comprehensive_wall_ms": 203475,
+      "comprehensive_overhead_ms": 6634,
+      "comprehensive_full_cost_ms": 210109,
+      "ratio": 1.007181986,
+      "S": -0.007181986,
+      "selected_tests_passed": 245,
+      "comprehensive_tests_passed": 245
+    }
+  ],
+  "summary": {
+    "median_S": -0.02883849788045814,
+    "escalation_rate": 1.0,
+    "all_invocations_successful": true,
+    "unavailable_observations": [],
+    "result": "No full-cost saving observed. All four cases escalated; d5's required-union selected arm ran 29 files versus 8 and was much slower. The other three cases selected the same eight-file surface and were slightly slower after selection overhead."
+  },
+  "limitations": [
+    "The comprehensive arm is an eight-file reduced methodological surface, not production-equivalent CI.",
+    "The D5 selected arm includes 23 required tests outside that reduced surface, so it is not a like-for-like smaller-arm comparison; this is the fail-closed cost the protocol was designed to measure.",
+    "Four predeclared cases are too few for an efficiency or safety claim; escalation rate here describes only this frozen case rule.",
+    "No general regression-detection safety claim follows; W3.3 mutation execution remains held.",
+    "No 40% improvement claim, production selection change, W3.2 campaign or retry is authorized by this result."
+  ],
+  "decision": "Observed and complete. The real integrated selector chose comprehensive escalation for all four cases; full-cost S was non-positive in every pair. Evaluate the selector itself against these findings under a separate owner decision; do not expand infrastructure or infer safety."
+}

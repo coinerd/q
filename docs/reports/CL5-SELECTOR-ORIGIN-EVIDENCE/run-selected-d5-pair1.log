@@ -1,0 +1,16 @@
+;; run-tests: suite=all files=29 jobs=4 sequential=#f repeat=1 mode=subprocess profile=local
+
+;; run-tests: preparation ok — targets=29 closure=528 excluded=0 identity=4fd7df804d88 (6838 ms)
+;; run-tests: 5 mutation-owning files hold repository-exclusive (dispatched first; only declared temp-dir/sandboxed-home isolation co-runs)
+.............................
+═══════════════════════════════════════════════════════════
+                    TEST SUMMARY
+═══════════════════════════════════════════════════════════
+  Files:     29 total, 29 passed, 0 failed, 0 timeouts
+  Tests:     567 total, 567 passed, 0 failed
+  Category:  PASS=29
+  Elapsed:   14m 18.53s
+═══════════════════════════════════════════════════════════
+  VERDICT:   ✅ PASS
+═══════════════════════════════════════════════════════════
+RUN-SUMMARY runner-version=1.00.32 suite=all profile=local shard=none execution-mode=subprocess file-count=29 pass=29 fail=0 timeout=0 skip=0 wall-clock-seconds=858.53 metadata-completeness=explicit:29/heuristic:0/missing:0
