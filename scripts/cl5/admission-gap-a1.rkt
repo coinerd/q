@@ -357,7 +357,7 @@
                   (symbol->string (hash-ref admission test 'missing))
                   'own_capability_hit
                   (and own-hit? (symbol->string own-capability))
-                  'own_capability_hit_count
+                  'own_capability_hit_line
                   own-count
                   'closure_size
                   (length closure)
@@ -375,36 +375,70 @@
           (hash-ref info 'evidence)))
 
 (define candidates
-  (list
-   (hasheq 'test
-           "tests/test-gsd-auto-review-integration.rkt"
-           'repair
-           "detector-extraction"
-           'predicate
-           (string-append "(delivery-retry-decision kind data receipt) -> 'advance only when "
-                          "kind='review-rejected, data is a hash whose "
-                          "head/branch/attempt-id/attempt-fence match receipt and postmerge is #f; "
-                          "otherwise 'blocked")
-           'must_fail
-           '("message text mutated but typed identity valid => still advance"
-             "typed identity stale => blocked"
-             "data #f with message fallback => blocked"
-             "accessor returns message instead of typed hash => blocked")
-           'purity
-           "no journal, temp dir, subprocess, Git, parameter or clock in closure")
-   (hasheq 'test
-           "tests/test-gsd-delivery-runtime.rkt"
-           'repair
-           "detector-extraction"
-           'predicate
-           (string-append "(loop-outcome-decision outcome durable-progress?) -> 'wave-blocked with "
-                          "delivery-outcome-message for any non-#f outcome; "
-                          "'ok/'delivered without durable readback never advances")
-           'must_fail
-           '("kind accessor swapped with message" "constructor loses typed payload identity"
-                                                  "fabricated 'ok after no durable progress")
-           'purity
-           "no campaign loop effects; decision consumes already-observed durable-progress? value")))
+  (list (hasheq 'test
+                "tests/test-gsd-auto-review-integration.rkt"
+                'repair
+                "detector-extraction"
+                'predicate
+                (string-append "(delivery-retry-decision kind data receipt) -> 'advance only when "
+                               "kind='review-rejected, data is a hash whose "
+                               "head/branch/attempt-id/attempt-fence match receipt, postmerge is #f, "
+                               "and normalize-review-findings on data.findings is non-empty; "
+                               "otherwise 'blocked")
+                'must_fail
+                '("message text mutated but typed identity and findings valid => still advance"
+                  "typed identity stale => blocked"
+                  "missing or empty findings => blocked"
+                  "data #f with message fallback => blocked"
+                  "accessor returns message instead of typed hash => blocked")
+                'purity
+                "no journal, temp dir, subprocess, Git, parameter or clock in closure")
+        (hasheq
+         'test
+         "tests/test-gsd-delivery-runtime.rkt"
+         'repair
+         "detector-extraction"
+         'predicate
+         (string-append "(coordinator-checkpoint-decision kind before after cancelled) -> "
+                        "'cancelled when cancelled; 'advance only for 'ok or "
+                        "'review-infra-retry when the durable journal advanced; "
+                        "'blocked otherwise; blocked reason uses a generic readback text for "
+                        "'delivered and honest-blocked-reason(delivery-outcome-message) for other "
+                        "valid outcomes")
+         'must_fail
+         '("'ok with no durable journal advance => advance"
+           "'review-infra-retry with no durable journal advance => advance"
+           "kind accessor swapped with message changes a non-'delivered blocked reason"
+           "'delivered surfaces the outcome message instead of generic readback reason"
+           "constructor loses typed payload identity for review-rejected")
+         'purity
+         "no campaign loop effects; decision consumes already-observed before/after readbacks")))
+
+(define semantic-consumer-classification
+  (list (hasheq 'module
+                "extensions/gsd/delivery-outcome.rkt"
+                'status
+                "provider"
+                'basis
+                "exports the outcome constructors, accessors and classifier")
+        (hasheq 'module
+                "extensions/gsd/delivery-coordinator.rkt"
+                'status
+                "confirmed-consumer"
+                'basis
+                "requires provider and calls delivery-stop-outcome at three effect boundaries")
+        (hasheq 'module
+                "extensions/gsd/delivery-finalize.rkt"
+                'status
+                "confirmed-consumer"
+                'basis
+                "reads delivery-outcome data/message/kind for retry authorization")
+        (hasheq 'module
+                "extensions/gsd/go-orchestrator.rkt"
+                'status
+                "import-only-declared-consumer"
+                'basis
+                "only-in import list at lines 88-90; no outcome call sites found")))
 
 (define (compute-assessment root revision)
   (define root* (simplify-path (path->complete-path root)))
@@ -419,20 +453,24 @@
    revision
    'shadow_record_sha256
    (sha256-hex (string->bytes/utf-8 (file->string (build-path root* shadow-record-rel))))
-   'declared_semantic_consumers
+   'declared_consumers
    (list "extensions/gsd/delivery-coordinator.rkt"
          "extensions/gsd/go-orchestrator.rkt"
          "extensions/gsd/delivery-finalize.rkt")
    'semantic_consumer_evidence
-   (hasheq 'provider_exports
-           (list "extensions/gsd/delivery-outcome.rkt:26-33")
-           'coordinator_reexport
-           (list "extensions/gsd/delivery-coordinator.rkt:61-68"
-                 "extensions/gsd/delivery-coordinator.rkt:74-78")
-           'identifier_scan
-           (filter values (source-identifier-hits root*))
-           'limitation
-           "identifier scan is stronger than the require graph but is not a whole-program proof")
+   (hasheq
+    'provider_exports
+    (list "extensions/gsd/delivery-outcome.rkt:22-28")
+    'coordinator_reexport
+    (list "extensions/gsd/delivery-coordinator.rkt:61-68"
+          "extensions/gsd/delivery-coordinator.rkt:74-81"
+          "extensions/gsd/delivery-coordinator.rkt:101-102")
+    'identifier_scan
+    (filter values (source-identifier-hits root*))
+    'classification
+    semantic-consumer-classification
+    'limitation
+    "identifier scan includes import lists; go-orchestrator is import-only and is not counted as a confirmed semantic consumer")
    'gap_reasons
    (list "missing-owner"
          "capability hits on each owner's executed path"

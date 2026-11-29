@@ -9,7 +9,7 @@ selector modification, CI change or dispatch was made. Reduced verification rema
 - Input shadow record: `docs/reports/CL5-CONTRACT-REPAIR-A-SHADOW.json`, SHA-256
   `0b3f7edb07548af01349130a57d0de866b596ff1e52c25190f4b511173754265`.
 - Machine-readable assessment: `docs/reports/CL5-ADMISSION-GAP-A1.json`, SHA-256
-  `eda4140d6ead7846b93f27de62bf7db65e12240b57129f139d9ccb7f324c2c7b`.
+  `c166843e56cb77699292e063b96e209c070758fb99063d2795d3e160e2122052`.
 - Generator: `scripts/cl5/admission-gap-a1.rkt`. It recomputes admission state, owner membership,
   capability hits, closure sizes, CI lane metadata and the source identifier scan; hand-reviewed
   obligation/detection classifications are explicit constants in the script.
@@ -65,7 +65,7 @@ Full obligations, owners, closures, capability facts and file:line evidence are 
 
 The 12 broad integration tests protect authenticated effects: journals, durable campaign records,
 leases, Git receipt identity, owned Verify exit truth, process reaping and replay. Their value is the
-real boundary, and their closures contain 240–283 modules with dozens of capability hits. Admitting
+real boundary, and their closures contain 241–466 modules with dozens of capability hits. Admitting
 them would require dispositions for capabilities on their own executed paths; that would change the
 meaning of the quick-admission gate rather than repair evidence.
 
@@ -83,14 +83,21 @@ identifier scan for the six exported outcome identifiers found exactly four prod
 - `extensions/gsd/delivery-outcome.rkt` (provider)
 - `extensions/gsd/delivery-coordinator.rkt` (direct dependent and re-provider)
 - `extensions/gsd/delivery-finalize.rkt` (typed retry authorization)
-- `extensions/gsd/go-orchestrator.rkt` (outcome kind/message control flow)
+- `extensions/gsd/go-orchestrator.rkt` (import-only declared consumer)
 
-The coordinator re-provides the identifiers at `extensions/gsd/delivery-coordinator.rkt:61-68` and
-`:74-78`. `extensions/gsd/review-checkpoint.rkt` has a separate local prefix named
+The provider exports the surface at `extensions/gsd/delivery-outcome.rkt:22-28`. The coordinator
+imports it at `extensions/gsd/delivery-coordinator.rkt:61-68` and re-provides it at `:74-81` plus
+`:101-102`. `delivery-finalize.rkt` has real accessor call sites for retry authorization.
+`go-orchestrator.rkt` matches only its `only-in` import list at `:88-90`; no outcome call site was
+found, so it is classified as an **import-only declared consumer**, not a confirmed semantic consumer.
+`extensions/gsd/review-checkpoint.rkt` has a separate local prefix named
 `review-rejected-message-prefix`; it is not a call consumer of the provider and is excluded by the
-exact identifier scan. This is stronger than the lexical require graph but is still not a whole-program
-proof; the contract declaration remains narrowly scoped to the three semantic consumers named in
-Pilot A.
+exact identifier scan.
+
+Therefore the Pilot A declaration names one confirmed direct consumer, one confirmed re-provided
+accessor consumer, and one import-only consumer. The extra declared consumer can only add required
+tests, so it does not weaken the narrow claim, but it does mean the registered consumer set is not
+fully evidenced as semantic. No contract change is made in this assessment.
 
 ## Two candidate repairs, not authorizations
 
@@ -102,12 +109,14 @@ At most three were allowed; two are justified.
    ```racket
    (delivery-retry-decision kind data receipt)
    ;; => 'advance only when kind is 'review-rejected, data is a hash whose
-   ;;    head/branch/attempt-id/attempt-fence match receipt and postmerge is #f;
+   ;;    head/branch/attempt-id/attempt-fence match receipt, postmerge is #f,
+   ;;    and normalize-review-findings on data.findings is non-empty;
    ;;    otherwise 'blocked
    ```
 
-   Required failures: mutated message text still advances; stale typed identity blocks; `data #f`
-   with message fallback blocks; an accessor returning the message instead of the typed hash blocks.
+   Required failures: mutated message text with valid identity and findings still advances; stale
+   typed identity blocks; missing or empty findings blocks; `data #f` with message fallback blocks;
+   an accessor returning the message instead of the typed hash blocks.
    The new detector must have no journal, temp-dir, subprocess, Git, parameter or clock in its
    closure. This repairs the strongest real gap without admitting an effectful integration test.
 
@@ -115,14 +124,18 @@ At most three were allowed; two are justified.
    Exact predicate:
 
    ```racket
-   (loop-outcome-decision outcome durable-progress?)
-   ;; => 'wave-blocked with delivery-outcome-message for any non-#f outcome;
-   ;;    'ok/'delivered without durable readback never advances
+   (coordinator-checkpoint-decision kind before after cancelled)
+   ;; => 'cancelled when cancelled; 'advance only for 'ok or 'review-infra-retry
+   ;;    when the durable journal advanced; 'blocked otherwise. Blocked reason:
+   ;;    generic readback text for 'delivered; honest-blocked-reason(message)
+   ;;    for other valid outcomes.
    ```
 
-   Required failures: kind/message accessor swap; constructor loses typed payload identity;
-   fabricated `'ok` after no durable progress. The decision consumes an already-observed
-   `durable-progress?` value, not campaign-loop effects.
+   Required failures: `'ok` without durable advance advances; `'review-infra-retry` without durable
+   advance advances; kind/message accessor swap changes a non-`'delivered` blocked reason; `'delivered`
+   surfaces the outcome message instead of the generic readback reason; constructor loses typed
+   payload identity for `review-rejected`. The decision consumes already-observed before/after
+   readbacks, not campaign-loop effects.
 
 No admission-table change or contract/selector change is proposed here. Each candidate needs a
 fresh review and its own authorization before implementation.
