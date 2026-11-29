@@ -98,3 +98,33 @@
   (check-false (normalize-review-findings "   "))
   (check-false (normalize-review-findings '()))
   (check-false (normalize-review-findings (list "one" #f))))
+
+(test-case "characterization: absent and explicit #f identity fields compare equal outside production"
+  ;; This pins CURRENT pure-module behavior, not an authorization claim. The
+  ;; production route requires pin-bound receipt data before this owner is reached.
+  (define no-identity (hash 'findings findings 'postmerge #f))
+  (check-eq? (status no-identity 'review-rejected (hasheq)) 'advance)
+  (check-eq? (reason no-identity 'review-rejected (hasheq)) 'eligible)
+  (define false-identity (hash-set* no-identity 'head #f 'branch #f 'attempt-id #f 'attempt-fence #f))
+  (check-eq? (status false-identity 'review-rejected (hasheq)) 'advance)
+  (check-eq? (reason false-identity 'review-rejected (hasheq)) 'eligible)
+  (define partial-receipt (hash 'head (make-string 40 #\b) 'branch "campaign/w0"))
+  (define partial-data
+    (hash-set* no-identity
+               'head
+               (make-string 40 #\b)
+               'branch
+               "campaign/w0"
+               'attempt-id
+               #f
+               'attempt-fence
+               #f))
+  (check-eq? (status partial-data 'review-rejected partial-receipt) 'advance))
+
+(test-case "characterization: whitespace-only findings inside a list are accepted"
+  ;; Asymmetry with the standalone string is historical behavior inherited
+  ;; unchanged from review-rejection.rkt, not a contract assertion.
+  (check-false (normalize-review-findings "   "))
+  (check-equal? (normalize-review-findings '("   ")) '("   "))
+  (check-eq? (status (hash-set valid 'findings '("   "))) 'advance)
+  (check-eq? (reason (hash-set valid 'findings '("   "))) 'eligible))
