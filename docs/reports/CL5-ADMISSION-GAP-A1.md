@@ -9,7 +9,7 @@ selector modification, CI change or dispatch was made. Reduced verification rema
 - Input shadow record: `docs/reports/CL5-CONTRACT-REPAIR-A-SHADOW.json`, SHA-256
   `0b3f7edb07548af01349130a57d0de866b596ff1e52c25190f4b511173754265`.
 - Machine-readable assessment: `docs/reports/CL5-ADMISSION-GAP-A1.json`, SHA-256
-  `c166843e56cb77699292e063b96e209c070758fb99063d2795d3e160e2122052`.
+  `9b69cad5ae88e46069d5136ded8ca9716f64928a5b6368a67116f0374dd849d4`.
 - Generator: `scripts/cl5/admission-gap-a1.rkt`. It recomputes admission state, owner membership,
   capability hits, closure sizes, CI lane metadata and the source identifier scan; hand-reviewed
   obligation/detection classifications are explicit constants in the script.
@@ -86,7 +86,7 @@ identifier scan for the six exported outcome identifiers found exactly four prod
 - `extensions/gsd/go-orchestrator.rkt` (import-only declared consumer)
 
 The provider exports the surface at `extensions/gsd/delivery-outcome.rkt:22-28`. The coordinator
-imports it at `extensions/gsd/delivery-coordinator.rkt:61-68` and re-provides it at `:74-81` plus
+imports it at `extensions/gsd/delivery-coordinator.rkt:61-68` and re-provides it at `:74-78` plus
 `:101-102`. `delivery-finalize.rkt` has real accessor call sites for retry authorization.
 `go-orchestrator.rkt` matches only its `only-in` import list at `:88-90`; no outcome call site was
 found, so it is classified as an **import-only declared consumer**, not a confirmed semantic consumer.
@@ -120,7 +120,7 @@ At most three were allowed; two are justified.
    The new detector must have no journal, temp-dir, subprocess, Git, parameter or clock in its
    closure. This repairs the strongest real gap without admitting an effectful integration test.
 
-2. **`test-gsd-delivery-runtime.rkt` — extract a pure loop-outcome mapping detector.**
+2. **`test-gsd-delivery-runtime.rkt` — extract a pure coordinator-checkpoint decision detector.**
    Exact predicate:
 
    ```racket

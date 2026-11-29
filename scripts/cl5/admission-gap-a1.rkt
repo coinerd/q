@@ -463,7 +463,7 @@
     (list "extensions/gsd/delivery-outcome.rkt:22-28")
     'coordinator_reexport
     (list "extensions/gsd/delivery-coordinator.rkt:61-68"
-          "extensions/gsd/delivery-coordinator.rkt:74-81"
+          "extensions/gsd/delivery-coordinator.rkt:74-78"
           "extensions/gsd/delivery-coordinator.rkt:101-102")
     'identifier_scan
     (filter values (source-identifier-hits root*))
