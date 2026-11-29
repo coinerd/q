@@ -1,0 +1,67 @@
+# CL5 B1 minimal contract-registration and admission proposal
+
+Status: **proposal only**. Neither authority table is modified. This document is not an admission
+decision and does not authorize a real-selector shadow, production selection, required-CI change or
+reduced verification.
+
+## Current state
+
+- `scripts/cl5/contract-escalation.rkt` has no entry for
+  `extensions/gsd/delivery-retry-decision.rkt`.
+- `tests/.quick-admission.rktd` has no owner record for
+  `tests/test-gsd-delivery-retry-decision.rkt`.
+- Shadow result at `3e5deff4`: contract verdict `escalate`, `new_module_registered? #f`, admission
+  `rejected` (`not an admitted owner`), shadow lane `run-comprehensive`.
+- Authority-table SHA-256 pins remain
+  `869317acc9e48462295e9c29ae551bd91977162d64ae759d9d188bf73d463b4f` and
+  `d7b58e08e2faeb868e72ab8e8882a5a40b7ba13eb6ddc5581faf3db524e4b88b`.
+
+## Proposed contract registration (not applied)
+
+Add exactly one registry entry to `default-registry`:
+
+```racket
+(hasheq 'module
+        "extensions/gsd/delivery-retry-decision.rkt"
+        'kind
+        'protocol
+        'consumers
+        (list "extensions/gsd/review-checkpoint.rkt"
+              "extensions/gsd/review-rejection.rkt")
+        'tests
+        (list "tests/test-gsd-delivery-retry-decision.rkt"))
+```
+
+Rationale:
+
+- `review-checkpoint.rkt` is the real production consumer of the decision;
+- `review-rejection.rkt` consumes the shared findings normalization owner;
+- `delivery-finalize.rkt` is the real route into the checkpoint but is not a direct importer, so it
+  remains a consumer obligation in the qualification package rather than a registry consumer;
+- no broad integration test is reclassified as a lightweight detector.
+
+## Proposed admission change (not applied)
+
+Admit only `tests/test-gsd-delivery-retry-decision.rkt`, with a freshly generated record at the
+approved head. The record must contain the test plus its pure closure
+(`extensions/gsd/delivery-outcome.rkt`, `extensions/gsd/delivery-retry-decision.rkt`) and zero
+capability hits. Do not copy the historical hashes from the `3e5deff4` shadow record because the
+qualification tests changed the detector file.
+
+## Preconditions before this proposal may be applied
+
+1. Owner decision on the two latent semantic gaps in `CL5-B1-QUALIFICATION.md`:
+   - absent/`#f` identity equality;
+   - whitespace-only strings inside findings lists.
+2. Regenerate the B1 shadow record at the exact approved head and verify decision digest, detector
+   digest, pure closure and comprehensive fallback.
+3. Independent review of the regenerated record and the two authority-table patches.
+4. Green exact-head CI for the authority-table change.
+5. Only after admission is separately authorized: repeat the real-selector shadow and measure
+   whether the repaired boundary avoids unnecessary comprehensive escalation.
+
+## Non-goals
+
+This proposal does not admit the coordinator-checkpoint classifier, register additional contracts,
+change required CI, change the selector or scheduler, execute W3.3/W3.2, adopt D5, change the 40%
+claim, or weaken any authenticated-effect integration test.

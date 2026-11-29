@@ -291,4 +291,26 @@
                              0)
                (check-equal?
                 (campaign-wave-status (car (campaign-record-waves (load-campaign-record root plan))))
+                'awaiting-delivery))))
+
+  (test-case "effect boundary refuses missing attempt identity before a durable rejection marker"
+    ;; Negative control for the pure #f-default equality: a pure value can
+    ;; compare equal, but the journal write port still requires a real pin.
+    (fixture (lambda (root rec)
+               (define message
+                 (with-handlers ([exn:fail? exn-message])
+                   (record-review-rejection! root
+                                             plan
+                                             0
+                                             #:findings (hash-ref rejection 'findings)
+                                             #:expected-attempt-id #f
+                                             #:expected-fence 4
+                                             #:max-rejection-retries 2)
+                   "unexpected-success"))
+               (check-true (regexp-match? #rx"expected attempt identity is missing" message))
+               (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
+                             0)
+               (check-eq? (campaign-wave-status (car (campaign-record-waves rec))) 'awaiting-delivery)
+               (check-equal?
+                (campaign-wave-status (car (campaign-record-waves (load-campaign-record root plan))))
                 'awaiting-delivery)))))
