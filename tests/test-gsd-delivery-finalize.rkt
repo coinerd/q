@@ -123,6 +123,49 @@
                                                                    3
                                                                    #:verification-context vc)))))))
 
+;; ── coordinator-checkpoint semantic limits (pure) ────────────────────
+;; coordinator-checkpoint-decision is the no-spin law: a coordinator may
+;; re-enter the loop only when its durable journal snapshot actually moved.
+;; These pin the classifier's boundaries directly on fabricated snapshots so
+;; the semantic limit is characterized without journal I/O or a live lane.
+(module+ test
+  (define snapshot (hasheq 'stage "implementation-review" 'model-calls 0 'review-infra-count 0))
+  (define advanced-snapshot (hash-set snapshot 'stage "implementation-merged"))
+
+  (test-case "fabricated ok across different snapshots advances"
+    (check-eq? (coordinator-checkpoint-decision 'ok snapshot advanced-snapshot #f) 'advance))
+
+  (test-case "fabricated ok with equal snapshots is blocked"
+    (check-eq? (coordinator-checkpoint-decision 'ok snapshot snapshot #f) 'blocked))
+
+  (test-case "fabricated ok with a non-hash 'after' is blocked"
+    ;; No durable journal at all is never a durable transition, and neither is
+    ;; any other non-snapshot value.
+    (for ([after (in-list (list #f '() "advanced" 0))])
+      (check-eq? (coordinator-checkpoint-decision 'ok snapshot after #f) 'blocked)))
+
+  (test-case "review-infra-retry follows the same no-spin law"
+    ;; BUG-0084: the retry kind advances only through a durable transition
+    ;; (its own counter bump, a real journal write), and stays blocked when
+    ;; the snapshot is unchanged.
+    (check-eq? (coordinator-checkpoint-decision 'review-infra-retry snapshot snapshot #f)
+               'blocked)
+    (check-eq? (coordinator-checkpoint-decision
+                'review-infra-retry
+                snapshot
+                advanced-snapshot
+                #f)
+               'advance))
+
+  (test-case "cancellation wins over an advancing snapshot pair"
+    (check-eq? (coordinator-checkpoint-decision 'ok snapshot advanced-snapshot #t) 'cancelled))
+
+  (test-case "delivered never advances on a snapshot change"
+    ;; Delivery proof is authenticated readback, never a coordinator claim: an
+    ;; advancing snapshot cannot turn a 'delivered claim into progress.
+    (check-eq? (coordinator-checkpoint-decision 'delivered snapshot advanced-snapshot #f)
+               'blocked)))
+
 ;; ── W1: isolated effect-record-loss regression ────────────────────────
 ;; The post-lane-effect campaign read is fresh and possibly ABSENT. It is
 ;; classified honestly as a typed blocked stop ("campaign record disappeared"
