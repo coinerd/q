@@ -20,7 +20,8 @@ Decision order:
 
 1. `cancelled` wins unconditionally.
 2. `'ok` advances only when `(delivery-journal-advanced? before after)`.
-3. `'review-infra-retry` advances only under the same durable-counter change.
+3. `'review-infra-retry` advances under the same snapshot predicate. The route separately gates
+   the real counter bump; the decision itself does not inspect the counter.
 4. Every other kind, including `'delivered`, typed stops and unknown kinds, is blocked.
 
 `delivery-journal-advanced?` is deliberately shallow:
@@ -66,7 +67,7 @@ negative controls for:
 - `'ok` with `before == after` is blocked;
 - `'ok` with `after` not a hash is blocked;
 - `'ok` with `before = #f` and a hash `after` is advance;
-- `'review-infra-retry` without a durable counter change is blocked;
+- `'review-infra-retry` with `before == after` (no journal transition) is blocked;
 - `'delivered`, typed stops and unknown kinds are blocked by the decision itself;
 - a fabricated different `after` hash is classified as advance by the pure decision while the real
   journal remains unchanged. This control proves the semantic limit of the detector.
@@ -91,8 +92,10 @@ A credible future test pair must include both halves:
 
 1. A pure decision control: fabricated `after` produces `'advance`, proving the decision is a value
    classifier over observed input only.
-2. An effect control: the same fabricated `after` does not change the on-disk journal, campaign
-   record or retry counters, and the loop does not advance from the fabrication.
+2. An effect control: a coordinator returning a fabricated progress claim without a durable write
+   leaves the on-disk journal, campaign record and retry counters unchanged, and the loop blocks.
+   The route re-reads snapshots itself, so a fabricated `after` value is not injected at the effect
+   boundary.
 
 Only genuine caller-supplied, durably-read snapshots may be used to claim observed progress; even
 then the claim is about observed journal state, while the authenticated write remains owned by the
