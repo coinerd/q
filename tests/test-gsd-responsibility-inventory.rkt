@@ -142,8 +142,10 @@
       ;; +1 R3c pure delivery-outcome value module.
       ;; +1 CL4 #9981 pure disposition decision core
       ;; (supplemental-disposition-decision).
+      ;; +1 CL5 Contract Repair B1 pure retry-authorization decision owner
+      ;; (delivery-retry-decision).
       (check-equal? (length inventory)
-                    116
+                    117
                     "every on-disk GSD module has exactly one inventory entry"))
 
     (test-case "supplemental worker descriptor projects policy without dispatch authority"
