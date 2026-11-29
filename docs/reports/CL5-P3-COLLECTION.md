@@ -81,3 +81,23 @@ racket scripts/cl5/p3-collect.rkt --from d67edc7c --to main --cohort P \
 ```
 
 Both are idempotent: re-running appends only shas not already in the file.
+
+---
+
+## Second collection run — cohort P at `f499c57a`
+
+A later P3 collection pass extended cohort P from `d67edc7c977604ae16ddaba0d34e8d44f63cea4f`
+(exclusive) to `f499c57ac72c84002759cad80c90d9cfd390c303` (inclusive). The appender added 11 landed
+changes; `CL5-P3-CASES.jsonl` now has 79 unique records (68 H, 11 P) with no duplicate `landed_sha`.
+The per-case scratch worktree was removed after the pass.
+
+| Cohort | Window | Landed changes | Eligible | Unavailable | S1 | S2 | S3 |
+|---|---|---|---:|---:|---:|---:|---:|
+| **P** | `d67edc7c..f499c57a` | 11 | **1** | 10 | 0 | **0** | **1** |
+
+P unavailable reasons: E7 = 9, E5 = 1. The single eligible P case is `3e5deff4` (S3), the B1
+implementation merge. Combined with cohort H the observed eligible population is 6 cases
+(S1 3, S2 0, S3 3), still far below the pre-registered 20 per stratum; S2 remains zero.
+
+All E5/E7 dispositions remain immutable. No eligibility was re-checked, no CI was dispatched, no
+analysis was run, and no GO/efficiency/safety claim follows from collection.
