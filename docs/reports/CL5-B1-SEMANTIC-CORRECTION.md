@@ -50,7 +50,15 @@ The typed checkpoint test verifies no journal marker or campaign transition occu
 - all authoritative effect guards remain outside the pure decision;
 - `'advance` means retry eligibility only.
 
-## 4. Claim boundary
+## 4. On-disk compatibility
+
+`valid-review-findings?` also gates journal load. A pre-correction journal containing a
+whitespace-only findings marker is now rejected as invalid rather than silently accepted. This is
+fail-closed and grants no authorization; the legacy/JSON route that could create such a marker was a
+latent defect already recorded in the qualification package. No migration or rewriting of historical
+journals is performed here.
+
+## 5. Claim boundary
 
 This is an authorization predicate correction, not authenticated receipt provenance, durable
 advancement, successful retry execution or campaign-state persistence evidence.

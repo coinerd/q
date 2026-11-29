@@ -67,9 +67,8 @@ equal. With non-empty findings and `postmerge #f`, the pure decision returns
 - a payload with all four identity fields set to `#f` against an empty receipt;
 - a partial receipt (`head`, `branch`) against a payload whose `attempt-id`/`attempt-fence` are `#f`.
 
-These cases are now executable characterization tests in
-`tests/test-gsd-delivery-retry-decision.rkt`. They pin as-found behavior; they are not a claim that
-such a payload is authorized in production.
+These cases were characterized in the qualification baseline and are retained in §8; the executable
+tests at the corrected revision now pin the reviewed semantic delta rather than the as-found result.
 
 ### Historical behavior
 
@@ -121,7 +120,8 @@ its list branch tests only `(positive? (string-length f))`. Therefore:
 - `'("   ")` is accepted;
 - a full typed payload with `'findings '("   ")` returns `'advance 'eligible`.
 
-These asymmetries are now executable characterization tests.
+This asymmetry is retained in the qualification baseline; the executable tests at the corrected
+revision pin the reviewed semantic delta.
 
 ### Historical behavior
 
