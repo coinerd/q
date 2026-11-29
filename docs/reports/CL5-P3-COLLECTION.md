@@ -1,8 +1,8 @@
 # CL5 P3 — prospective collection: first collection run
 
 Status: **collection started (owner-authorised), no analysis performed.** The population is nowhere
-near the pre-registered minimum, and nothing here is evidence of efficiency. Cohort `P` is empty by
-construction: no landed change exists after `P3_START_SHA` yet.
+near the pre-registered minimum, and nothing here is evidence of efficiency. In this first collection run, cohort `P` is empty by
+construction: no landed change had yet existed after `P3_START_SHA`.
 
 Pre-registration: `CL5-P3-PREREG.md` (rev 2, with the two pre-collection amendments: the observation
 unit is a *landed change* because this repository squash-merges, and E7 requires the change to be a

@@ -44,7 +44,7 @@ comparison is statistically valid.
 
 ## 3. Outstanding blockers
 
-1. **Population.** P3 has 3/0/3 eligible versus 20 per stratum; W3 measurable is 3/0/3. S2 is zero.
+1. **Population.** P3 has 3/0/4 eligible (7 cases) versus 20 per stratum; W3 measurable is 3/0/3. S2 is zero.
 2. **Matched-host comprehensive cost / M6.** `./qt full` on `2ca8d0bb` was killed at 3,600 s
    (`CL5-W3-FEASIBILITY.md`), so M6 is unavailable. Both P2-F pilots ended NO-GO; the revised pilot
    failed A4 comparability (`2.108436 > 2.0`). CI-derived timings cannot substitute.
