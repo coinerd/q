@@ -21,6 +21,7 @@
          "campaign-state.rkt"
          "campaign-repository.rkt"
          "delivery-journal.rkt"
+         "delivery-retry-decision.rkt"
          "review-rejection.rkt")
 (provide resolve-review-checkpoint!
          pending-review-rejection-message
@@ -29,6 +30,15 @@
          review-rejected-message-prefix)
 
 (define review-rejected-message-prefix "review-rejected: ")
+
+;; The pure decision distinguishes refusal causes so direct detector tests can
+;; protect each condition. The effectful caller preserves the two historic
+;; operator-visible strings: postmerge is distinct, while malformed payload,
+;; missing findings and stale identity keep the combined legacy reason.
+(define (checkpoint-refusal-message reason)
+  (if (eq? reason 'postmerge)
+      "postmerge binding review rejected: artifact repair unsupported; merged source is not rewound"
+      "malformed or stale review rejection checkpoint; no retry authorized"))
 
 ;; The journal's durable review-rejection marker as the TYPED authorization
 ;; payload (postmerge normalized to #f: a premerge checkpoint is the only one
@@ -61,37 +71,40 @@
 ;; Recover the journal-first / record-second crash window without dispatching
 ;; another reviewer or charging the durable rejection retry twice.
 ;; `rejection` is the typed payload (hash) or, for legacy external callers, the
-;; historic message string.
-(define (resolve-review-checkpoint! root plan wave rejection)
+;; historic message string. `typed-source?` is #t only when the typed outcome
+;; actually carried a payload: a corrupted typed string must never be routed
+;; through the dated reader. External/legacy callers keep the old 3-argument
+;; behavior and are still parsed once by that reader.
+(define (resolve-review-checkpoint! root
+                                    plan
+                                    wave
+                                    rejection
+                                    [kind 'review-rejected]
+                                    #:typed-source? [typed-source? #f])
   (with-handlers ([exn:fail? (lambda (e) (exn-message e))])
     (define data
       (cond
         [(hash? rejection) rejection]
-        [(string? rejection) (review-rejection-data-from-legacy-message rejection)]
+        [(and (string? rejection) (not typed-source?))
+         (review-rejection-data-from-legacy-message rejection)]
         [else #f]))
     (define journal (load-delivery-journal root plan wave))
     (define receipt (and journal (hash-ref journal 'receipt #f)))
-    (cond
-      [(not (and (hash? data)
-                 (hash? receipt)
-                 (boolean? (hash-ref data 'postmerge 'absent))
-                 (normalize-review-findings (hash-ref data 'findings #f))
-                 (for/and ([key '(head branch attempt-id attempt-fence)])
-                   (equal? (hash-ref data key #f) (hash-ref receipt key #f)))))
-       "malformed or stale review rejection checkpoint; no retry authorized"]
-      [(hash-ref data 'postmerge)
-       "postmerge binding review rejected: artifact repair unsupported; merged source is not rewound"]
-      [else
-       (define resolution
-         (resolve-review-rejection! root
-                                    plan
-                                    wave
-                                    (load-campaign-record root plan)
-                                    #:findings (hash-ref data 'findings)
-                                    #:expected-attempt-id (hash-ref data 'attempt-id)
-                                    #:expected-fence (hash-ref data 'attempt-fence)))
-       (cond
-         [(review-rejection-refused? resolution) (review-rejection-resolution-reason resolution)]
-         [else
-          (persist-campaign! root (review-rejection-resolution-record resolution))
-          #t])])))
+    (define decision (delivery-retry-decision kind data receipt))
+    (if (eq? (delivery-retry-decision-status decision) 'blocked)
+        (checkpoint-refusal-message (delivery-retry-decision-reason decision))
+        ;; Eligibility is not authorization: the durable record, lease/fence
+        ;; and journal checks below remain authoritative and may still refuse.
+        (let ([resolution (resolve-review-rejection! root
+                                                     plan
+                                                     wave
+                                                     (load-campaign-record root plan)
+                                                     #:findings (hash-ref data 'findings)
+                                                     #:expected-attempt-id (hash-ref data 'attempt-id)
+                                                     #:expected-fence
+                                                     (hash-ref data 'attempt-fence))])
+          (cond
+            [(review-rejection-refused? resolution) (review-rejection-resolution-reason resolution)]
+            [else
+             (persist-campaign! root (review-rejection-resolution-record resolution))
+             #t])))))

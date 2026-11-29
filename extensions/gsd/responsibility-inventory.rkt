@@ -624,6 +624,7 @@
                         "campaign-state"
                         "campaign-repository"
                         "delivery-journal"
+                        "delivery-retry-decision"
                         "review-rejection"))
    (make-entry "review-worktree.rkt"
                'campaign-state
@@ -741,6 +742,10 @@
    ;; R3c (#9948): the pure delivery-outcome VALUE surface extracted from the
    ;; coordinator. No effects, no parameters; json is the sole dependency.
    (make-entry "delivery-outcome.rkt" 'pure-planning '() '() '("json"))
+   ;; Contract Repair Pilot B1: the pure retry-authorization owner. Effects
+   ;; stay in review-checkpoint/resolve-review-rejection; this module only
+   ;; classifies already-observed kind, payload and receipt values.
+   (make-entry "delivery-retry-decision.rkt" 'pure-planning '() '() '("racket/string"))
    ;; v1.00.33 recovery continuation: supported same-attempt repair-tail
    ;; recovery entry. Strict precheck + journal restore + independent clone
    ;; candidate + production verify; effects are delegated to the trusted

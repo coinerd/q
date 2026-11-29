@@ -346,12 +346,13 @@
       (define p (delivery-handoff-path base-dir plan-id wave-idx))
       (and (file-exists? p) (path->string p))))
   (append (list (format "wave W~a" wave-idx))
-          (if handoff-path (list handoff-path) '())))
+          (if handoff-path
+              (list handoff-path)
+              '())))
 
 ;; The paused branch's honest detail, keyed by the ACTUAL completion status.
 (define (paused-finalization-detail base-dir plan-id wave-idx actual-status)
-  (define-values (journal-line handoff-line)
-    (durable-delivery-fact-lines base-dir plan-id wave-idx))
+  (define-values (journal-line handoff-line) (durable-delivery-fact-lines base-dir plan-id wave-idx))
   (case actual-status
     [(delivery-pending-cannot-complete)
      (string-join
@@ -369,9 +370,8 @@
 (define (paused-finalization-next-action plan-id wave-idx actual-status)
   (case actual-status
     [(delivery-pending-cannot-complete awaiting-delivery)
-     (string-append
-      "complete protected delivery, then re-run /go (do not rerun implementation). "
-      (delivery-action-hint plan-id wave-idx))]
+     (string-append "complete protected delivery, then re-run /go (do not rerun implementation). "
+                    (delivery-action-hint plan-id wave-idx))]
     [(invalid-wave already-done) "re-run /go; the durable record decides the next route"]
     [else "inspect the durable campaign record, then re-run /go"]))
 
@@ -380,11 +380,11 @@
     [(stale)
      (campaign-result-with-diagnostics
       (campaign-result 'wave-cancelled completed "stale delivery completion ignored")
-      (campaign-diagnostics
-       'delivery-finalization-stale
-       #:detail (format "finalization completion status: ~a" (completion-result-status result))
-       #:next-action "re-run /go; the durable record decides the next route"
-       #:artifacts (finalization-artifacts base-dir plan-id wave-idx)))]
+      (campaign-diagnostics 'delivery-finalization-stale
+                            #:detail (format "finalization completion status: ~a"
+                                             (completion-result-status result))
+                            #:next-action "re-run /go; the durable record decides the next route"
+                            #:artifacts (finalization-artifacts base-dir plan-id wave-idx)))]
     [(failed)
      (campaign-result-with-diagnostics
       (campaign-result 'wave-failed completed "release verification failed")
@@ -455,27 +455,10 @@
         wave-idx
         (length (reconciliation-checkpoint-result-actions tracker-result))))
      (on-delivered)]
-    [(stale)
-     (finalize-checkpoint-result base-dir
-                                 plan-id
-                                 wave-idx
-                                 (reverse completed)
-                                 'stale
-                                 result)]
+    [(stale) (finalize-checkpoint-result base-dir plan-id wave-idx (reverse completed) 'stale result)]
     [(failed)
-     (finalize-checkpoint-result base-dir
-                                 plan-id
-                                 wave-idx
-                                 (reverse completed)
-                                 'failed
-                                 result)]
-    [else
-     (finalize-checkpoint-result base-dir
-                                 plan-id
-                                 wave-idx
-                                 (reverse completed)
-                                 'paused
-                                 result)]))
+     (finalize-checkpoint-result base-dir plan-id wave-idx (reverse completed) 'failed result)]
+    [else (finalize-checkpoint-result base-dir plan-id wave-idx (reverse completed) 'paused result)]))
 
 ;; ============================================================
 ;; W3: lane facts, the resume effect interpreter, and the block
@@ -573,13 +556,16 @@
               (resolve-author-checkpoint! dir plan-id idx))]
          [(and (eq? kind 'review-rejected) idx)
           ;; GSD simplification W5: the typed rejection payload authorizes the
-          ;; checkpoint (legacy coordinators that only produced the historic
-          ;; message still work through the dated reader inside it).
-          (resolve-review-checkpoint! dir
-                                      plan-id
-                                      idx
-                                      (or (delivery-outcome-data outcome*)
-                                          (delivery-outcome-message outcome*)))]
+          ;; checkpoint. A typed outcome with no payload still follows the
+          ;; dated reader; a typed string payload is corruption and is refused
+          ;; without parsing the human-readable message.
+          (let ([typed-data (and outcome* (delivery-outcome-data outcome*))])
+            (resolve-review-checkpoint! dir
+                                        plan-id
+                                        idx
+                                        (or typed-data (delivery-outcome-message outcome*))
+                                        kind
+                                        #:typed-source? (and typed-data #t)))]
          [else #f]))
      (if (eq? resolved #t)
          (campaign-outcome 'advance #f #f)
@@ -667,8 +653,7 @@
      ;; no next launch, no reuse of the caller's stale pre-effect record.
      (define post-effect-record (load-campaign-record dir plan-id))
      (cond
-       [(not post-effect-record)
-        (campaign-outcome 'blocked "campaign record disappeared" #f)]
+       [(not post-effect-record) (campaign-outcome 'blocked "campaign record disappeared" #f)]
        [else
         (classify-lane-effect! dir
                                plan-id

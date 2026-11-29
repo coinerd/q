@@ -8,6 +8,7 @@
          racket/port
          racket/runtime-path
          racket/string
+         racket/system
          "../scripts/cl5/admission-gap-a1.rkt"
          "../scripts/cl5/contract-coverage-diagnosis.rkt"
          "../scripts/cl5/contract-escalation.rkt")
@@ -25,6 +26,37 @@
 (define historical-registry
   (filter (lambda (e) (not (equal? (hash-ref e 'module) "extensions/gsd/delivery-outcome.rkt")))
           default-registry))
+
+;; The A1 record is pinned to c240d702. Rebuild that tree from the archive so
+;; later test additions cannot change the recorded admission surface.
+(define (shell-quote s)
+  (string-append "'" (string-replace s "'" "'\\''") "'"))
+
+(define (ensure-revision! revision)
+  (define root (shell-quote (path->string repo-root)))
+  (unless (system (format "git -C ~a cat-file -e ~a 2>/dev/null"
+                          root
+                          (shell-quote (string-append revision "^{commit}"))))
+    ;; Shallow CI clones must fetch the pinned object rather than skip the
+    ;; reproducibility check.
+    (unless (system
+             (format "git -C ~a fetch --no-tags --depth 1 origin ~a" root (shell-quote revision)))
+      (error 'ensure-revision! "could not fetch pinned revision ~a" revision))))
+
+(define (call-with-pinned-tree revision f)
+  (define tmp (make-temporary-file "cl5-a1-pinned-~a" 'directory))
+  (dynamic-wind void
+                (lambda ()
+                  (ensure-revision! revision)
+                  (define command
+                    (format "git -C ~a archive ~a | tar -x -C ~a"
+                            (shell-quote (path->string repo-root))
+                            (shell-quote revision)
+                            (shell-quote (path->string tmp))))
+                  (unless (system command)
+                    (error 'call-with-pinned-tree "could not materialize revision ~a" revision))
+                  (f tmp))
+                (lambda () (delete-directory/files tmp))))
 
 (define (contains? text needle)
   (let loop ([i 0])
@@ -99,11 +131,14 @@
   (define record (call-with-input-file record-path read-json))
   (define report (file->string report-path))
   (define regenerated
-    (call-with-output-string (lambda (out)
-                               (write-json (parameterize ([current-directory repo-root])
-                                             (compute-assessment repo-root revision))
-                                           out)
-                               (newline out))))
+    (call-with-pinned-tree revision
+                           (lambda (pinned-root)
+                             (call-with-output-string
+                              (lambda (out)
+                                (write-json (parameterize ([current-directory pinned-root])
+                                              (compute-assessment pinned-root revision))
+                                            out)
+                                (newline out))))))
   (check-equal? regenerated (file->string record-path))
   (check-equal? (hash-ref record 'schema) "cl5-admission-gap-a1/1")
   (define tests (hash-ref record 'tests))

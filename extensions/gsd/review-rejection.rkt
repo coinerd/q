@@ -57,6 +57,7 @@
                   journal-review-rejection
                   journal-review-rejection-count
                   review-rejection-matches-receipt?)
+         (only-in "delivery-retry-decision.rkt" normalize-review-findings)
          (only-in "policy.rkt" current-gsd-wave-review-rejection-retries))
 
 (provide resolve-review-rejection!
@@ -88,16 +89,9 @@
 (define (review-rejection-refused? r)
   (and (review-rejection-resolution? r) (eq? (review-rejection-resolution-status r) 'refused)))
 
-;; Findings normalization: a single non-empty string becomes a one-element
-;; list; a non-empty list of non-empty strings is kept verbatim; anything
-;; else (empty, blank, non-strings) is #f — blank findings can never
-;; authorize a durable rejection.
-(define (normalize-review-findings v)
-  (cond
-    [(and (string? v) (positive? (string-length (string-trim v)))) (list v)]
-    [(and (list? v) (pair? v) (andmap (lambda (f) (and (string? f) (positive? (string-length f)))) v))
-     v]
-    [else #f]))
+;; Findings normalization is owned by delivery-retry-decision.rkt so the pure
+;; eligibility judgment and this effectful resolver cannot drift apart. It is
+;; re-provided below to preserve the existing public API.
 
 (define (wave-for record wave-idx)
   (for/first ([w (in-list (campaign-record-waves record))]
