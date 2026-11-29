@@ -11,6 +11,8 @@
          racket/port
          racket/runtime-path
          racket/set
+         racket/string
+         racket/system
          "../scripts/cl5/contract-escalation.rkt"
          "../scripts/cl5/contract-repair-a-shadow.rkt"
          "../scripts/cl5/selection-guard.rkt")
@@ -19,6 +21,26 @@
 (define provider "extensions/gsd/delivery-outcome.rkt")
 (define coordinator "extensions/gsd/delivery-coordinator.rkt")
 (define owner "tests/test-gsd-delivery-stop-decision.rkt")
+
+;; The committed A-shadow record is pinned to an older revision. Re-derive it
+;; from an archived tree at that revision, not from the current worktree; new
+;; tests added after the record must not silently change its surface.
+(define (shell-quote s)
+  (string-append "'" (string-replace s "'" "'\\''") "'"))
+
+(define (call-with-pinned-tree revision f)
+  (define tmp (make-temporary-file "cl5-a-shadow-pinned-~a" 'directory))
+  (dynamic-wind void
+                (lambda ()
+                  (define command
+                    (format "git -C ~a archive ~a | tar -x -C ~a"
+                            (shell-quote (path->string repo-root))
+                            (shell-quote revision)
+                            (shell-quote (path->string tmp))))
+                  (unless (system command)
+                    (error 'call-with-pinned-tree "could not materialize revision ~a" revision))
+                  (f tmp))
+                (lambda () (delete-directory/files tmp))))
 
 (define expected-required
   (sort (list "tests/test-gsd-author-repair-go.rkt"
@@ -174,7 +196,11 @@
   (define record (call-with-input-file record-path read-json))
   (define report (file->string report-path))
   (define regenerated
-    (call-with-output-string (lambda (out) (write-json (compute-shadow repo-root revision) out))))
+    (call-with-pinned-tree revision
+                           (lambda (pinned-root)
+                             (call-with-output-string
+                              (lambda (out)
+                                (write-json (compute-shadow pinned-root revision) out))))))
   (check-equal? regenerated (file->string record-path))
   (check-equal? (hash-ref record 'evaluated_revision) revision)
   (define provider-case
