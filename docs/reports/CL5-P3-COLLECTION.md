@@ -1,8 +1,8 @@
 # CL5 P3 — prospective collection: first collection run
 
 Status: **collection started (owner-authorised), no analysis performed.** The population is nowhere
-near the pre-registered minimum, and nothing here is evidence of efficiency. Cohort `P` is empty by
-construction: no landed change exists after `P3_START_SHA` yet.
+near the pre-registered minimum, and nothing here is evidence of efficiency. In this first collection run, cohort `P` is empty by
+construction: no landed change had yet existed after `P3_START_SHA`.
 
 Pre-registration: `CL5-P3-PREREG.md` (rev 2, with the two pre-collection amendments: the observation
 unit is a *landed change* because this repository squash-merges, and E7 requires the change to be a
@@ -81,3 +81,24 @@ racket scripts/cl5/p3-collect.rkt --from d67edc7c --to main --cohort P \
 ```
 
 Both are idempotent: re-running appends only shas not already in the file.
+
+---
+
+## Second collection run — cohort P at `f499c57a`
+
+A later P3 collection pass covered cohort P from `d67edc7c977604ae16ddaba0d34e8d44f63cea4f`
+(exclusive) to `f499c57ac72c84002759cad80c90d9cfd390c303` (inclusive). Two append-only runs covered
+the window: `a50b0387..f499c57a` (11 changes) and `d67edc7c..a50b0387` (17 changes). `CL5-P3-CASES.jsonl`
+now has 96 unique records (68 H, 28 P) with no duplicate `landed_sha`. The per-case scratch worktree
+was removed after each pass. Every one of the 28 landed changes in the stated window has a disposition.
+
+| Cohort | Window | Landed changes | Eligible | Unavailable | S1 | S2 | S3 |
+|---|---|---|---:|---:|---:|---:|---:|
+| **P** | `d67edc7c..f499c57a` | 28 | **2** | 26 | 0 | **0** | **2** |
+
+P unavailable reasons: E7 = 25, E5 = 1. The eligible P cases are `3e5deff4` (B1 implementation) and
+`dd5c9995` (PID root-cause repair), both S3. Combined with cohort H the observed eligible population
+is 7 cases (S1 3, S2 0, S3 4), still far below the pre-registered 20 per stratum; S2 remains zero.
+
+All E5/E7 dispositions remain immutable. No eligibility was re-checked, no CI was dispatched, no
+analysis was run, and no GO/efficiency/safety claim follows from collection.
