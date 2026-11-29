@@ -65,3 +65,15 @@ qualification tests changed the detector file.
 This proposal does not admit the coordinator-checkpoint classifier, register additional contracts,
 change required CI, change the selector or scheduler, execute W3.3/W3.2, adopt D5, change the 40%
 claim, or weaken any authenticated-effect integration test.
+
+---
+
+## Post-correction note
+
+The semantic correction in `CL5-B1-SEMANTIC-CORRECTION.md` changes the detector bytes, so the
+admission record must be regenerated at the corrected head rather than copied from the historical
+`3e5deff4` shadow. The proposed registry entry remains `'protocol` with both direct consumers
+(`review-checkpoint.rkt`, `review-rejection.rkt`). Current coverage manifest data still has no
+detector declaring `@covers extensions/gsd/review-checkpoint.rkt`, so a complete declaration is
+expected to escalate with `no-consumer-detector`; that is conservative and must be reported in the
+corrected shadow rather than hidden by omitting a consumer.

@@ -176,3 +176,14 @@ This package establishes that the pure decision is a production-owned retry-elig
 It does **not** establish authenticated receipt provenance, durable advancement, successful retry
 execution, campaign-state persistence, reduced verification, safety, an efficiency gain or the 40%
 hypothesis. Comprehensive fallback remains in force.
+
+---
+
+## 8. Applied semantic correction
+
+The two historical boundary findings are intentionally corrected at the corrected revision described
+in `CL5-B1-SEMANTIC-CORRECTION.md`. Absent or explicitly `#f` identity fields now require
+`blocked/stale-identity`, and whitespace-only strings inside findings lists require
+`blocked/missing-findings`. The durable finding validator delegates to the same normalized owner.
+Refusal precedence, legacy compatibility and authoritative effect guards are unchanged. Historical
+as-found behavior remains documented above and must not be rewritten as the intended contract.

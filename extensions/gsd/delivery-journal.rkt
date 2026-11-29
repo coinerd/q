@@ -15,7 +15,8 @@
          ;; re-provided here for every existing consumer.
          "supplemental-evidence-publication.rkt"
          ;; Coordinated shared owner lock (exclusive, same-root reentrant).
-         (only-in "supplemental-evidence-authority.rkt" call-with-supplemental-authority-lock))
+         (only-in "supplemental-evidence-authority.rkt" call-with-supplemental-authority-lock)
+         "delivery-retry-decision.rkt")
 (provide journal-evidence-author-repair
          evidence-author-repair-pending?
          save!
@@ -107,7 +108,7 @@
 (define review-rejection-allowed-stages
   '("context-ready" "implementation-review" "implementation-pr" "implementation-ci"))
 (define (valid-review-findings? v)
-  (and (list? v) (pair? v) (andmap (lambda (f) (and (string? f) (positive? (string-length f)))) v)))
+  (and (list? v) (equal? v (normalize-review-findings v))))
 (define (valid-review-rejection? m)
   (and (hash? m)
        (text? (hash-ref m 'attempt-id #f))

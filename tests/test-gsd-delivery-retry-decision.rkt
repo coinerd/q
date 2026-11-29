@@ -99,15 +99,15 @@
   (check-false (normalize-review-findings '()))
   (check-false (normalize-review-findings (list "one" #f))))
 
-(test-case "characterization: absent and explicit #f identity fields compare equal outside production"
-  ;; This pins CURRENT pure-module behavior, not an authorization claim. The
-  ;; production route requires pin-bound receipt data before this owner is reached.
+(test-case "corrected: missing or explicitly #f identity fields never authorize retry"
+  ;; Historical characterization is retained in CL5-B1-QUALIFICATION.md; this
+  ;; pins the reviewed semantic delta. Presence and equality are both required.
   (define no-identity (hash 'findings findings 'postmerge #f))
-  (check-eq? (status no-identity 'review-rejected (hasheq)) 'advance)
-  (check-eq? (reason no-identity 'review-rejected (hasheq)) 'eligible)
+  (check-eq? (status no-identity 'review-rejected (hasheq)) 'blocked)
+  (check-eq? (reason no-identity 'review-rejected (hasheq)) 'stale-identity)
   (define false-identity (hash-set* no-identity 'head #f 'branch #f 'attempt-id #f 'attempt-fence #f))
-  (check-eq? (status false-identity 'review-rejected (hasheq)) 'advance)
-  (check-eq? (reason false-identity 'review-rejected (hasheq)) 'eligible)
+  (check-eq? (status false-identity 'review-rejected (hasheq)) 'blocked)
+  (check-eq? (reason false-identity 'review-rejected (hasheq)) 'stale-identity)
   (define partial-receipt (hash 'head (make-string 40 #\b) 'branch "campaign/w0"))
   (define partial-data
     (hash-set* no-identity
@@ -119,12 +119,13 @@
                #f
                'attempt-fence
                #f))
-  (check-eq? (status partial-data 'review-rejected partial-receipt) 'advance))
+  (check-eq? (status partial-data 'review-rejected partial-receipt) 'blocked)
+  (check-eq? (reason partial-data 'review-rejected partial-receipt) 'stale-identity))
 
-(test-case "characterization: whitespace-only findings inside a list are accepted"
-  ;; Asymmetry with the standalone string is historical behavior inherited
-  ;; unchanged from review-rejection.rkt, not a contract assertion.
+(test-case "corrected: whitespace-only findings inside a list are refused"
+  ;; The scalar trim rule is now applied uniformly to list members.
   (check-false (normalize-review-findings "   "))
-  (check-equal? (normalize-review-findings '("   ")) '("   "))
-  (check-eq? (status (hash-set valid 'findings '("   "))) 'advance)
-  (check-eq? (reason (hash-set valid 'findings '("   "))) 'eligible))
+  (check-false (normalize-review-findings '("   ")))
+  (check-false (normalize-review-findings (list "ok" "   ")))
+  (check-eq? (status (hash-set valid 'findings '("   "))) 'blocked)
+  (check-eq? (reason (hash-set valid 'findings '("   "))) 'missing-findings))
