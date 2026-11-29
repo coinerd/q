@@ -24,7 +24,7 @@ Add exactly one registry entry to `default-registry`:
 (hasheq 'module
         "extensions/gsd/delivery-retry-decision.rkt"
         'kind
-        'decision
+        'protocol
         'consumers
         (list "extensions/gsd/review-checkpoint.rkt"
               "extensions/gsd/review-rejection.rkt")

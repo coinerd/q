@@ -33,7 +33,7 @@ No authority table was modified.
 
 ## 2. Authoritative production ownership and obligations
 
-The sole production decision owner is `extensions/gsd/delivery-retry-decision.rkt:42-60`. It is a
+The sole production decision owner is `extensions/gsd/delivery-retry-decision.rkt:42-61`. It is a
 pure value classifier; it reads no journal, file, subprocess, parameter, clock or network state.
 Its only require is `racket/string`.
 
@@ -101,13 +101,14 @@ Current production has multiple independent gates before the pure result can aut
 6. `delivery-journal.rkt:519-536` refuses missing or mismatched identity at the durable write port.
 
 An executable negative control in `tests/test-gsd-auto-review-integration.rkt` calls
-`record-review-rejection!` with `#:expected-attempt-id #f` and verifies a typed refusal with zero
+`record-review-rejection!` with `#:expected-attempt-id #f` and verifies an exception refusal with zero
 journal markers and unchanged campaign state.
 
-Reachable wrinkle: a legacy JSON envelope that omits `attempt-id` can reach step 5/6 as a refusal,
-but `review-checkpoint.rkt:103` uses `hash-ref` without a default, so the operator-visible result is
-a raw exception string rather than the documented checkpoint refusal message. This is characterized
-as historical behavior only; no silent fix is made.
+Reachable wrinkle: a legacy JSON envelope that omits `attempt-id` is refused by the pure identity
+check when the durable receipt carries a real attempt-id. Against an attempt-less receipt the pure
+check can say advance, but `review-checkpoint.rkt:103` uses `hash-ref` without a default and raises a
+raw exception string before the effect boundary is reached. This is characterized as historical
+behavior only; no silent fix is made.
 
 ## 4. Boundary finding 2 — whitespace-only findings
 
@@ -133,7 +134,7 @@ authorize a retry.
 
 The trusted producer rejects whitespace-only findings with trim at
 `scripts/gsd-delivery-auto-review.rkt:463-472`, and the dispatch injection path applies the same
-trim rule at `extensions/gsd/review-dispatch.rkt:114-119`. The legacy/JSON envelope route can still
+trim rule at `extensions/gsd/review-dispatch.rkt:116-120`. The legacy/JSON envelope route can still
 carry a list that never passed those gates, and the durable marker validator accepts it.
 
 Classification: **latent defect in a defense-in-depth lower-bound validator, masked by an
@@ -145,7 +146,7 @@ decision.
 
 | Requirement | Evidence | Status |
 | --- | --- | --- |
-| Authoritative production owner | `delivery-retry-decision.rkt:42-60`; real call site in `review-checkpoint.rkt` | satisfied |
+| Authoritative production owner | `delivery-retry-decision.rkt:42-61`; real call site in `review-checkpoint.rkt` | satisfied |
 | Provider obligations | pure module, check order, eligibility-only result | satisfied |
 | Consumer obligations | checkpoint supplies receipt and owns effects; finalize supplies kind and typed-source guard | satisfied |
 | Exact detector ownership | `tests/test-gsd-delivery-retry-decision.rkt` | satisfied, unadmitted |
