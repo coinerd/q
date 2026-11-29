@@ -34,6 +34,7 @@ Direct classification with fabricated snapshots demonstrates the decision's sema
 | --- | --- |
 | `(coordinator-checkpoint-decision 'ok (hash 'a 1) (hash 'a 2) #f)` | `'advance` |
 | equal `before`/`after` hashes | `'blocked` |
+| `'ok` with a non-hash `after` | `'blocked` |
 | `'review-infra-retry` with equal hashes | `'blocked` |
 | `cancelled #t` with an otherwise advancing pair | `'cancelled` |
 | `'delivered` with an advancing pair | `'blocked` |
@@ -58,12 +59,12 @@ fabricated snapshot value.
 
 | Obligation | Existing evidence | Assessment |
 | --- | --- | --- |
-| Cancellation precedence | `tests/test-gsd-campaign-decision.rkt:180-196`, `campaign-decision-pure.rkt:65-74`, `auto-review-integration.rkt:151-168`, `delivery-runtime.rkt:453-474` | established for campaign/readback paths; pure checkpoint cancellation precedence is not directly pinned |
-| Authenticated snapshot acquisition | `delivery-coordinator.rkt:243-262`, `author-repair-go.rkt:476-484`; absent snapshot blocked in `campaign-decision.rkt:325-343` and `delivery-runtime.rkt:236-264`; corrupt journal load fails closed in `delivery-journal.rkt:65-84` | real change and absent-snapshot cases covered; corrupt checkpoint readback and journal-present-but-unchanged cases are not directly pinned |
-| Retry-budget ownership | `author-repair-go.rkt:462-484` pins durable count 1→2, limit refusal and reset; `auto-review-integration.rkt:193-210` pins review-infra separation | genuine budget behavior covered; unchanged counters after a fabricated claim are not asserted |
-| Fencing | `delivery-coordinator.rkt:280-291,349-361`; `delivery-receipt.rkt:120-150`; `delivery-runtime.rkt:369-393`; `author-repair-go.rkt:76-222` | established at the effect owners; the decision has no fence input by design, so no checkpoint-level duplicate is needed |
-| Persistence | `delivery-journal.rkt:30-84`; `auto-review-integration.rkt:83-90,169-191,285-294`; `auto-review-loop-contract.rkt:506-535`; `campaign-repository.rkt:105-125` | durable transitions covered; byte-unchanged state after a fabricated claim with a seeded journal is not asserted |
-| Decision classification | Effect-level only: `delivery-runtime.rkt:236-280,283-295`; `author-repair-go.rkt:462-484`; `auto-review-integration.rkt:193-210` | no direct test imports the pure function; the fabricated-different-snapshot case is untested |
+| Cancellation precedence | `tests/test-gsd-campaign-decision.rkt:180-196`, `tests/test-gsd-campaign-decision-pure.rkt:65-74`, `tests/test-gsd-auto-review-integration.rkt:151-168`, `tests/test-gsd-delivery-runtime.rkt:453-474` | established for campaign/readback paths; pure checkpoint cancellation precedence is not directly pinned |
+| Authenticated snapshot acquisition | `extensions/gsd/delivery-coordinator.rkt:243-262`, `tests/test-gsd-author-repair-go.rkt:476-484`; absent snapshot blocked in `tests/test-gsd-campaign-decision.rkt:325-343` and `tests/test-gsd-delivery-runtime.rkt:236-264`; corrupt journal load fails closed in `tests/test-gsd-delivery-journal.rkt:78-88` | real change and absent-snapshot cases covered; corrupt checkpoint readback and journal-present-but-unchanged cases are not directly pinned |
+| Retry-budget ownership | `tests/test-gsd-author-repair-go.rkt:462-484` pins durable count 1→2, limit refusal and reset; `tests/test-gsd-auto-review-integration.rkt:193-210` pins review-infra separation | genuine budget behavior covered; unchanged counters after a fabricated claim are not asserted |
+| Fencing | `extensions/gsd/delivery-coordinator.rkt:280-291,349-361`; `extensions/gsd/delivery-receipt.rkt:120-150`; `tests/test-gsd-delivery-runtime.rkt:369-393`; `tests/test-gsd-author-repair-go.rkt:76-222` | established at the effect owners; the decision has no fence input by design, so no checkpoint-level duplicate is needed |
+| Persistence | `extensions/gsd/delivery-journal.rkt:30-84`; `tests/test-gsd-auto-review-integration.rkt:83-90,169-191,285-294`; `tests/test-gsd-auto-review-loop-contract.rkt:506-535`; `extensions/gsd/campaign-repository.rkt:105-125` | durable transitions covered; byte-unchanged state after a fabricated claim with a seeded journal is not asserted |
+| Decision classification | Effect-level only: `tests/test-gsd-delivery-runtime.rkt:236-280,283-295`; `tests/test-gsd-author-repair-go.rkt:462-484`; `tests/test-gsd-auto-review-integration.rkt:193-210` | no direct test imports the pure function; the fabricated-different-snapshot case is untested |
 
 Conclusion: broad tests already own cancellation, fencing, retry-budget and persistence at their
 authoritative effect boundaries. They do not pin the pure classifier's semantic limitation or the
@@ -74,7 +75,7 @@ journal-present-but-unchanged effect control.
 No new decision implementation is needed. The smallest useful additions are:
 
 1. In an existing broad test file that already requires `delivery-finalize.rkt` (for example
-   `tests/test-gsd-delivery-finalize.rkt`), add the five pure-control rows from section 2. Label
+   `tests/test-gsd-delivery-finalize.rkt`), add the six pure-control rows from section 2. Label
    them explicitly as semantic-limit characterization, not durable-progress proof.
 2. Strengthen the fabricated-progress case in `tests/test-gsd-delivery-runtime.rkt` by seeding a
    durable journal, capturing `before`, invoking a coordinator that writes nothing, and asserting
