@@ -12,6 +12,11 @@
          "../extensions/gsd/delivery-journal.rkt"
          "../extensions/gsd/delivery-finalize.rkt"
          "../extensions/gsd/delivery-coordinator.rkt"
+         (only-in "../extensions/gsd/review-checkpoint.rkt" resolve-review-checkpoint!)
+         (only-in "../extensions/gsd/delivery-retry-decision.rkt"
+                  delivery-retry-decision
+                  delivery-retry-decision-status
+                  delivery-retry-decision-reason)
          (only-in "../extensions/gsd/delivery-finalize.rkt" current-gsd-review-infra-retry-limit)
          (only-in "../extensions/gsd/campaign-result.rkt"
                   campaign-result?
@@ -202,4 +207,78 @@
        (parameterize ([current-gsd-review-infra-retry-limit 1])
          (check-equal? (infra "timeout") 'retry)
          (check-equal? (infra "timeout again") 'blocked))
-       (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0) 0)))))
+       (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0) 0))))
+
+  (test-case "extracted pure decision and effectful resolver agree on the authorization matrix"
+    (define malformed-message "malformed or stale review rejection checkpoint; no retry authorized")
+    (define postmerge-message
+      "postmerge binding review rejected: artifact repair unsupported; merged source is not rewound")
+    (define cases
+      (list (list 'eligible rejection 'advance #t 1)
+            (list 'stale (hash-set rejection 'head (make-string 40 #\d)) 'blocked malformed-message 0)
+            (list 'missing-findings (hash-set rejection 'findings '()) 'blocked malformed-message 0)
+            (list 'postmerge (hash-set rejection 'postmerge #t) 'blocked postmerge-message 0)
+            (list 'absent-payload #f 'blocked malformed-message 0)))
+    (for ([row (in-list cases)])
+      (define label (list-ref row 0))
+      (define data (list-ref row 1))
+      (define expected-status (list-ref row 2))
+      (define expected-result (list-ref row 3))
+      (define expected-count (list-ref row 4))
+      (fixture (lambda (root rec)
+                 (define durable-receipt (hash-ref (load-delivery-journal root plan 0) 'receipt #f))
+                 (define decision (delivery-retry-decision 'review-rejected data durable-receipt))
+                 (define tag (format "~a" label))
+                 (check-eq? (delivery-retry-decision-status decision) expected-status tag)
+                 (define resolved (resolve-review-checkpoint! root plan 0 data))
+                 (check-equal? resolved expected-result tag)
+                 (check-equal?
+                  (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
+                  expected-count
+                  tag)))))
+
+  (test-case "typed accessor corruption never parses the human-readable message"
+    (fixture (lambda (root rec)
+               (define legacy-text (review-rejected-message rejection))
+               ;; A typed outcome whose data is a string is corruption, not a legacy
+               ;; caller. The dated reader must not rescue it from the message text.
+               (define corrupted (delivery-outcome 'review-rejected legacy-text legacy-text))
+               (check-equal? (run-coordinator-checkpoint root
+                                                         plan
+                                                         (car (campaign-record-waves rec))
+                                                         "pending"
+                                                         (lambda (_d _p _w) corrupted)
+                                                         #:on-cancel (lambda (_) 'cancelled)
+                                                         #:on-advance (lambda () 'retry)
+                                                         #:on-blocked (lambda (_) 'blocked))
+                             'blocked)
+               (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
+                             0))))
+
+  (test-case "the dated message reader still authorizes legacy external callers"
+    (fixture (lambda (root rec)
+               (define legacy-text (review-rejected-message rejection))
+               (define outcome (delivery-outcome 'review-rejected legacy-text))
+               (check-false (delivery-outcome-data outcome))
+               (check-equal? (run-coordinator-checkpoint root
+                                                         plan
+                                                         (car (campaign-record-waves rec))
+                                                         "pending"
+                                                         (lambda (_d _p _w) outcome)
+                                                         #:on-cancel (lambda (_) 'cancelled)
+                                                         #:on-advance (lambda () 'retry)
+                                                         #:on-blocked (lambda (_) 'blocked))
+                             'retry)
+               (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
+                             1))))
+
+  (test-case "pure eligibility alone never advances durable campaign state"
+    (fixture (lambda (root rec)
+               (define decision (delivery-retry-decision 'review-rejected rejection receipt))
+               (check-eq? (delivery-retry-decision-status decision) 'advance)
+               (check-eq? (campaign-wave-status (car (campaign-record-waves rec))) 'awaiting-delivery)
+               (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
+                             0)
+               (check-equal?
+                (campaign-wave-status (car (campaign-record-waves (load-campaign-record root plan))))
+                'awaiting-delivery)))))
