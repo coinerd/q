@@ -46,15 +46,16 @@
 ;; delivery-retry-decision : symbol any/c any/c -> delivery-retry-decision?
 ;;
 ;; Check order is intentional and matches the previous effectful caller:
-;; kind, payload shape, postmerge bit, findings, then receipt identity. This
-;; keeps combined mutations classified by the same first failing condition.
+;; kind, payload shape, postmerge bit validity, findings, receipt identity,
+;; then the postmerge refusal itself. A payload that is postmerge AND stale or
+;; missing findings still takes the old combined malformed/stale class.
 (define (delivery-retry-decision kind data receipt)
   (cond
     [(not (eq? kind 'review-rejected)) (retry-decision 'blocked 'kind-mismatch)]
     [(not (and (hash? data) (hash? receipt))) (retry-decision 'blocked 'malformed-payload)]
     [(not (boolean? (hash-ref data 'postmerge 'absent))) (retry-decision 'blocked 'malformed-payload)]
-    [(hash-ref data 'postmerge) (retry-decision 'blocked 'postmerge)]
     [(not (normalize-review-findings (hash-ref data 'findings #f)))
      (retry-decision 'blocked 'missing-findings)]
     [(not (receipt-identity-matches? data receipt)) (retry-decision 'blocked 'stale-identity)]
+    [(hash-ref data 'postmerge) (retry-decision 'blocked 'postmerge)]
     [else (retry-decision 'advance 'eligible)]))

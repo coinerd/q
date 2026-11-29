@@ -83,9 +83,11 @@
   (check-eq? (reason valid 'ok) 'kind-mismatch))
 
 (test-case "refusal ordering is unchanged for combined mutations"
-  ;; Postmerge wins over stale identity; missing findings win over stale
-  ;; identity; shape wins over both. These are the original caller's checks.
-  (check-eq? (reason (hash-set (hash-set valid 'postmerge #t) 'head "stale")) 'postmerge)
+  ;; The original caller's malformed/stale conjunction runs findings and all
+  ;; identity checks before the postmerge refusal, so combined mutations keep
+  ;; that class. Shape wins over everything.
+  (check-eq? (reason (hash-set (hash-set valid 'postmerge #t) 'head "stale")) 'stale-identity)
+  (check-eq? (reason (hash-set (hash-set valid 'postmerge #t) 'findings '())) 'missing-findings)
   (check-eq? (reason (hash-set (hash-set valid 'findings '()) 'head "stale")) 'missing-findings)
   (check-eq? (reason (hash-set (hash-set valid 'postmerge 'absent) 'head "stale"))
              'malformed-payload))

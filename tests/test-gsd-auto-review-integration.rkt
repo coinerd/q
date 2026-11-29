@@ -218,6 +218,16 @@
             (list 'stale (hash-set rejection 'head (make-string 40 #\d)) 'blocked malformed-message 0)
             (list 'missing-findings (hash-set rejection 'findings '()) 'blocked malformed-message 0)
             (list 'postmerge (hash-set rejection 'postmerge #t) 'blocked postmerge-message 0)
+            (list 'postmerge-stale
+                  (hash-set (hash-set rejection 'postmerge #t) 'head (make-string 40 #\d))
+                  'blocked
+                  malformed-message
+                  0)
+            (list 'postmerge-missing-findings
+                  (hash-set (hash-set rejection 'postmerge #t) 'findings '())
+                  'blocked
+                  malformed-message
+                  0)
             (list 'absent-payload #f 'blocked malformed-message 0)))
     (for ([row (in-list cases)])
       (define label (list-ref row 0))

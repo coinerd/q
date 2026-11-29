@@ -30,9 +30,10 @@ Only `kind='review-rejected`, a hash `data`, a hash `receipt`, boolean `postmerg
 non-empty findings and matching `head`, `branch`, `attempt-id` and `attempt-fence` produce
 `'advance`.
 
-Check order is fixed by the original caller: kind, payload shape, postmerge bit, findings, then
-identity. Combined mutations are therefore classified by the same first failing condition as
-before. The effectful caller maps `'postmerge` to the existing postmerge message and all other
+Check order is fixed by the original caller: kind, payload shape, postmerge bit validity,
+findings, receipt identity, then the postmerge refusal itself. A payload that is postmerge and
+also stale or missing findings keeps the original combined malformed/stale class. The effectful
+caller maps `'postmerge` to the existing postmerge message and all other
 blocked reasons to the existing combined malformed/stale message, preserving operator-visible
 behavior exactly.
 
