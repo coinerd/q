@@ -13,12 +13,12 @@ Do not pool W3 and P3 cases: they are different cohorts with different eligibili
 | --- | --- | ---: | ---: | ---: | ---: |
 | W3 historical, measurable | `CL5-W3-FEASIBILITY-431b491d.json` | 3 | 0 | 3 | 6 |
 | P3 cohort H | `CL5-P3-COLLECTION.md`, `CL5-P3-CASES.jsonl` | 3 | 0 | 2 | 5 |
-| P3 cohort P at `f499c57a` | `CL5-P3-COLLECTION.md`, `CL5-P3-CASES.jsonl` | 0 | 0 | 1 | 1 |
-| P3 total | append-only JSONL, 79 unique records | 3 | 0 | 3 | 6 |
+| P3 cohort P at `f499c57a` | `CL5-P3-COLLECTION.md`, `CL5-P3-CASES.jsonl` | 0 | 0 | 2 | 2 |
+| P3 total | append-only JSONL, 96 unique records | 3 | 0 | 4 | 7 |
 
-The P3 record has 68 H cases (5 eligible, 63 unavailable) and 11 P cases (1 eligible, 10
-unavailable). Unavailable reasons are E7 = 59 and E5 = 14 across both cohorts. The single new P case
-is `3e5deff4` (S3, B1 implementation).
+The P3 record has 68 H cases (5 eligible, 63 unavailable) and 28 P cases (2 eligible, 26
+unavailable). Unavailable reasons are E7 = 75 and E5 = 14 across both cohorts. The eligible P cases
+are `3e5deff4` (B1 implementation) and `dd5c9995` (PID root-cause repair), both S3.
 
 The pre-registered minimum is 20 eligible cases per stratum. S2 is zero in both cohorts and no
 comparison is statistically valid.
@@ -33,7 +33,7 @@ comparison is statistically valid.
   integration and one D4 replay (`prevented — attributed`).
 - W3.2-A feasibility: `CL5-W3-FEASIBILITY.md`; frozen historical corpus cannot support W3a.
 - P3 pre-registration rev 2 and append-only collector: `CL5-P3-PREREG.md`, `scripts/cl5/p3-collect.rkt`;
-  first H collection and second P collection completed.
+  first H collection and complete P collection (two append-only passes) completed.
 - Cost groundwork: `CL5-P2-COST-DIAGNOSIS.md`, `CL5-P2-COST-DESIGN.md`, P2-D timeout policy.
 - Same-runner paired feasibility: `CL5-W3-PAIRED-PILOT-REV3.json` (run `46150524353`), reduced
   8-file/2-file surface, median `S = 0.803156967`; methodological only.
