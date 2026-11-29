@@ -28,10 +28,22 @@
 (define (shell-quote s)
   (string-append "'" (string-replace s "'" "'\\''") "'"))
 
+(define (ensure-revision! revision)
+  (define root (shell-quote (path->string repo-root)))
+  (unless (system (format "git -C ~a cat-file -e ~a 2>/dev/null"
+                          root
+                          (shell-quote (string-append revision "^{commit}"))))
+    ;; Shallow CI clones do not carry historical objects. Fetch the pinned
+    ;; commit explicitly; never skip the reproducibility check.
+    (unless (system
+             (format "git -C ~a fetch --no-tags --depth 1 origin ~a" root (shell-quote revision)))
+      (error 'ensure-revision! "could not fetch pinned revision ~a" revision))))
+
 (define (call-with-pinned-tree revision f)
   (define tmp (make-temporary-file "cl5-a-shadow-pinned-~a" 'directory))
   (dynamic-wind void
                 (lambda ()
+                  (ensure-revision! revision)
                   (define command
                     (format "git -C ~a archive ~a | tar -x -C ~a"
                             (shell-quote (path->string repo-root))
