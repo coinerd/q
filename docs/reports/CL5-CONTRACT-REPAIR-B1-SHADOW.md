@@ -30,13 +30,17 @@ clock effect is present.
 
 All five A1 negatives are executable:
 
-| A1 negative | Direct pure test | Integration/effect test |
+| A1 negative | Direct pure test | Recorded integration flag |
 | --- | --- | --- |
-| mutated operator text | yes | preserved |
-| stale identity (four fields) | yes | equivalence matrix |
-| missing findings | yes | equivalence matrix |
-| absent typed payload | yes | equivalence matrix |
-| accessor corruption | blocked as non-hash data | typed legacy-text payload is refused without parsing |
+| mutated operator text | yes | false (retained by equivalence assertions) |
+| stale identity (four fields) | yes | false (covered by the equivalence matrix) |
+| missing findings | yes | false (covered by the equivalence matrix) |
+| absent typed payload | yes | false (covered by the equivalence matrix) |
+| accessor corruption | false (blocked as non-hash data) | true (typed legacy-text payload is refused without parsing) |
+
+The integration flag is marker-derived: `false` means the case label does not appear verbatim in
+the integration file, not that the effect boundary is untested. The equivalence matrix named below
+covers the four `false` rows.
 
 The equivalence matrix in `tests/test-gsd-auto-review-integration.rkt` also pins combined
 postmerge + stale/missing-findings mutations to the original malformed/stale refusal class, and
@@ -65,8 +69,8 @@ to advance durable campaign state or to reduce verification.
   (responsibility inventory and ownership matrix). Preserved, not green.
 - Run `46261309744` at `71f1406c`: failed in one fast shard on a stale subsystem manifest after
   the responsibility inventory change. Preserved, not green.
-- Run `46265817683` at `e9166cd170117224e2bbdeda9d2e211533bf214b`: green, 18/18 checks
-  completed without failure.
+- Run `46265817683` at `e9166cd170117224e2bbdeda9d2e211533bf214b`: green, 19 check-runs
+  completed with 17 successes and 2 skips (`gsd-governance`, `release-readiness`), no failures.
 
 These were fresh exact-head verifications of successively corrected commits, not retries of a
 failed head under a changed policy. No required-check exception was introduced.
