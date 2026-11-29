@@ -4,8 +4,11 @@
          rackunit
          racket/file
          racket/list
+         racket/path
+         racket/port
          racket/runtime-path
          racket/string
+         "../scripts/cl5/admission-gap-a1.rkt"
          "../scripts/cl5/contract-coverage-diagnosis.rkt"
          "../scripts/cl5/contract-escalation.rkt")
 
@@ -88,3 +91,32 @@
     (check-true (contains? report needle) needle))
   (check-false (contains? report "authorized to add"))
   (check-false (contains? report "40 % improvement")))
+
+(test-case "admission-gap A1 record is reproducible and conservative"
+  (define revision "c240d70245ad783546e58a2d97cdd081ba5b9cd8")
+  (define record-path (build-path repo-root "docs" "reports" "CL5-ADMISSION-GAP-A1.json"))
+  (define report-path (build-path repo-root "docs" "reports" "CL5-ADMISSION-GAP-A1.md"))
+  (define record (call-with-input-file record-path read-json))
+  (define report (file->string report-path))
+  (define regenerated
+    (call-with-output-string (lambda (out)
+                               (write-json (parameterize ([current-directory repo-root])
+                                             (compute-assessment repo-root revision))
+                                           out)
+                               (newline out))))
+  (check-equal? regenerated (file->string record-path))
+  (check-equal? (hash-ref record 'schema) "cl5-admission-gap-a1/1")
+  (define tests (hash-ref record 'tests))
+  (check-equal? (length tests) 17)
+  (for ([t (in-list tests)])
+    (check-equal? (hash-ref t 'admission_reason) "missing-owner"))
+  (define candidates (hash-ref record 'candidate_recommendations))
+  (check-equal? (map (lambda (c) (hash-ref c 'test)) candidates)
+                (list "tests/test-gsd-auto-review-integration.rkt"
+                      "tests/test-gsd-delivery-runtime.rkt"))
+  (for ([c (in-list candidates)])
+    (check-true (string-contains? (hash-ref c 'predicate) "->"))
+    (check-true (pair? (hash-ref c 'must_fail))))
+  (check-true (contains? report "Reduced verification remains unauthorized"))
+  (check-true (contains? report "No admission-table change"))
+  (check-false (contains? report "admit all 17")))
