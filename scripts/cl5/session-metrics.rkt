@@ -177,7 +177,8 @@
 (define (session-metrics events
                          ownership-set
                          #:repo-root [repo-root #f]
-                         #:owner-paths [owner-paths ownership-set])
+                         #:owner-paths [owner-paths ownership-set]
+                         #:relevant-paths [relevant-paths '()])
   (define start-ms
     (or (for/first ([event (in-list events)]
                     #:when (and (equal? (event-type event) "session") (event-ms event)))
@@ -200,6 +201,8 @@
   (define answer-calls 0)
   (define answer-ms #f)
   (define files-read (mutable-set))
+  (define owner-location-reads (mutable-set))
+  (define relevant-path-set (list->set relevant-paths))
   (define investigation-calls 0)
   (define first-edit-found? #f)
   (define first-edit-ms #f)
@@ -232,9 +235,15 @@
            (set! tool-call-count (add1 tool-call-count))
            (define name (hash-ref call 'name #f))
            (define arguments (hash-ref call 'arguments (hash)))
-           (unless owner-location-ms
-             (when (and start-ms ms (arguments-mention-paths? arguments owner-paths))
-               (set! owner-location-ms (- ms start-ms))))
+           ;; Owner location is attributed to the first call naming an owner.
+           ;; A read in that same call is not before owner location.
+           (define owner-location-here?
+             (and (not owner-location-ms)
+                  start-ms
+                  ms
+                  (arguments-mention-paths? arguments owner-paths)))
+           (when owner-location-here?
+             (set! owner-location-ms (- ms start-ms)))
            (define write-target? (and (member name '("write" "edit")) (hash-ref arguments 'path #f)))
            (define-values (write-path write-in-repo?)
              (if write-target?
@@ -250,10 +259,14 @@
            ;; Strictly-before accounting for the investigation metrics.
            (unless (or first-edit-found? first-edit-here?)
              (set! investigation-calls (add1 investigation-calls)))
-           (when (and (equal? name "read") (not first-edit-found?) (not first-edit-here?))
+           (when (equal? name "read")
              (define read-path (normalize-session-path (hash-ref arguments 'path #f) repo-root))
              (when read-path
-               (set-add! files-read read-path)))
+               (when (not (or first-edit-found? first-edit-here?))
+                 (set-add! files-read read-path))
+               ;; This accumulator is independent of the first in-scope edit.
+               (when (and (not owner-location-ms) (not owner-location-here?))
+                 (set-add! owner-location-reads read-path))))
            (when write-target?
              (cond
                [(and write-in-repo? (member write-path ownership-set))
@@ -291,6 +304,15 @@
         answer-ms
         'owner-location-ms
         owner-location-ms
+        'files-read-before-owner-location
+        (and owner-location-ms (set-count owner-location-reads))
+        'relevant-files-read-before-owner-location
+        (and owner-location-ms
+             (for/sum ([p (in-set owner-location-reads)] #:when (set-member? relevant-path-set p)) 1))
+        'unrelated-files-read-before-owner-location
+        (and owner-location-ms
+             (for/sum ([p (in-set owner-location-reads)] #:unless (set-member? relevant-path-set p))
+                      1))
         'first-edit-ms
         first-edit-ms
         'elapsed-ms
@@ -340,9 +362,14 @@
 (define (session-metrics-file path
                               ownership-set
                               #:repo-root [repo-root #f]
-                              #:owner-paths [owner-paths ownership-set])
+                              #:owner-paths [owner-paths ownership-set]
+                              #:relevant-paths [relevant-paths '()])
   (define-values (events skipped) (read-session-events path))
-  (hash-set* (session-metrics events ownership-set #:repo-root repo-root #:owner-paths owner-paths)
+  (hash-set* (session-metrics events
+                              ownership-set
+                              #:repo-root repo-root
+                              #:owner-paths owner-paths
+                              #:relevant-paths relevant-paths)
              'skipped-lines
              skipped
              'session-file

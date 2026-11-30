@@ -19,7 +19,8 @@
 ;; structs — a hash per spec is the weakest sufficient representation.
 
 (require racket/list
-         racket/string)
+         racket/string
+         "relevance-paths.rkt")
 
 (provide corpus-revision
          task-specs
@@ -146,7 +147,7 @@ one `test-case` for it in `tests/tui/test-char-width.rkt`. Nothing else changes.
 ;;   oracle              — 'text (grade answer text) or 'execution (grade the
 ;;                         resulting tree); see scripts/cl5/oracle.rkt
 
-(define task-specs
+(define raw-task-specs
   (list (hash 'id
               'T1
               'kind
@@ -247,6 +248,10 @@ one `test-case` for it in `tests/tui/test-char-width.rkt`. Nothing else changes.
               t5-answer
               'oracle
               'execution)))
+
+(define task-specs
+  (for/list ([spec (in-list raw-task-specs)])
+    (hash-set spec 'relevant-read-paths (hash-ref relevance-paths (hash-ref spec 'id)))))
 
 ;; ---- accessors ----
 
