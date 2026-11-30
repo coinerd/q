@@ -88,7 +88,7 @@ The frozen selection record is the real integrated decision for this case:
 | Required tests | 6 |
 | Comprehensive tests | 9 |
 | Selected tests | 14 = required ∪ comprehensive |
-| Selection overhead (local probe, not evidence) | ≈ 3.8 s |
+| Selection overhead (local probe, not evidence) | 3596 ms |
 
 Read this as the honest post-admission result, not as a success:
 
@@ -137,7 +137,8 @@ outcome from drifting after measurement.
   path. Any missing, malformed, drifted or failed observation aborts the job and stays
   `unavailable`; there is no threshold, substitution or post-hoc case change.
 - Fail-closed inputs: dispatch head must equal `github.sha`, the pinned SHA must be an ancestor, the
-  changed-file set relative to the pin must equal the five reviewed artifacts exactly, the workload
+  changed-file set relative to the pin must equal the seven reviewed artifacts exactly (workflow,
+  README, ownership matrix, design, selection, workload and test), the workload
   and selection file digests must match, the authority-table digests must match, the recomputed
   selection digest must match, and the selected/comprehensive file counts must equal 14 and 9 before
   any test runs.
