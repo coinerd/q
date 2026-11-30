@@ -3,7 +3,7 @@
 Status: collection and preparation only. No comparative efficiency or safety result exists. W3.3
 mutation execution, W3.2 efficiency execution, production selection and the 40% claim remain held.
 
-Status revision: `f499c57ac72c84002759cad80c90d9cfd390c303`.
+Status revision: `b1410006eda9a2a2f08eea84137af3c20599e5e6` (origin `main` tip at collection).
 
 ## 1. Eligible population by stratum
 
@@ -13,12 +13,15 @@ Do not pool W3 and P3 cases: they are different cohorts with different eligibili
 | --- | --- | ---: | ---: | ---: | ---: |
 | W3 historical, measurable | `CL5-W3-FEASIBILITY-431b491d.json` | 3 | 0 | 3 | 6 |
 | P3 cohort H | `CL5-P3-COLLECTION.md`, `CL5-P3-CASES.jsonl` | 3 | 0 | 2 | 5 |
-| P3 cohort P at `f499c57a` | `CL5-P3-COLLECTION.md`, `CL5-P3-CASES.jsonl` | 0 | 0 | 2 | 2 |
-| P3 total | append-only JSONL, 96 unique records | 3 | 0 | 4 | 7 |
+| P3 cohort P at `b1410006` | `CL5-P3-COLLECTION.md`, `CL5-P3-CASES.jsonl` | 0 | 0 | 2 | 2 |
+| P3 total | append-only JSONL, 100 unique records | 3 | 0 | 4 | 7 |
 
-The P3 record has 68 H cases (5 eligible, 63 unavailable) and 28 P cases (2 eligible, 26
-unavailable). Unavailable reasons are E7 = 75 and E5 = 14 across both cohorts. The eligible P cases
-are `3e5deff4` (B1 implementation) and `dd5c9995` (PID root-cause repair), both S3.
+The P3 record has 68 H cases (5 eligible, 63 unavailable) and 32 P cases (2 eligible, 30
+unavailable). Unavailable reasons, recounted from the file: E7 = 78 (50 H + 28 P) and E5 = 15
+(13 H + 2 P) across both cohorts. The eligible P cases are `3e5deff4` (B1 implementation) and
+`dd5c9995` (PID root-cause repair), both S3. The 4 most recent P records
+(`a7045fc5`/E7, `30bea5cf`/E7, `933a3f4b`/E7, `b1410006`/E5) close the window
+`d67edc7c..b1410006`: all 32 landed changes in it have a disposition.
 
 The pre-registered minimum is 20 eligible cases per stratum. S2 is zero in both cohorts and no
 comparison is statistically valid.
@@ -33,7 +36,8 @@ comparison is statistically valid.
   integration and one D4 replay (`prevented — attributed`).
 - W3.2-A feasibility: `CL5-W3-FEASIBILITY.md`; frozen historical corpus cannot support W3a.
 - P3 pre-registration rev 2 and append-only collector: `CL5-P3-PREREG.md`, `scripts/cl5/p3-collect.rkt`;
-  first H collection and complete P collection (two append-only passes) completed.
+  first H collection and complete P collection (three append-only passes, through `b1410006`)
+  completed.
 - Cost groundwork: `CL5-P2-COST-DIAGNOSIS.md`, `CL5-P2-COST-DESIGN.md`, P2-D timeout policy.
 - Same-runner paired feasibility: `CL5-W3-PAIRED-PILOT-REV3.json` (run `46150524353`), reduced
   8-file/2-file surface, median `S = 0.803156967`; methodological only.
@@ -55,10 +59,16 @@ comparison is statistically valid.
    comprehensive fallback. Contract-coverage diagnosis found both metadata gaps and genuine
    cross-component coupling.
 5. **Immutable attrition.** E7/E5 records must not be rechecked under the current pre-registration.
+6. **Intervention B is not measurable yet.** No CL0 fresh-context trial exists (`n = 0`, both arms)
+   and the pre-registered rule B quantity (`relevant files read before owner location`) has no field
+   in `scripts/cl5/session-metrics.rkt`; "relevant" is undefined. The exact definitions, the
+   decision needed, and the arm requirements are recorded in `CL5-CL0-CL5-COMPARISON-PLAN.md`.
 
 ## 4. Shortest remaining path to a valid comparative result
 
-The shortest credible path is the mutant-based revision, not waiting for S2 history.
+The shortest credible path is the mutant-based revision, not waiting for S2 history. This statement
+is about intervention **A** (selection safety and cost); it says nothing about **B**, whose path is
+shorter in effort but unmeasured (see blocker 6 and `CL5-CL0-CL5-COMPARISON-PLAN.md`).
 
 1. Owner-authorized protocol revision adopting the W3.2-A proposal P1/P2: measure efficiency on the
    W3b mutant population and define a bounded matched-host comprehensive surface for M6.
