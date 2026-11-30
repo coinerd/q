@@ -1,0 +1,239 @@
+name: CL5 B1 admitted-owner shadow (evaluation only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source-sha:
+        description: 'Dispatch head SHA (must match github.sha)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cl5-b1-admitted-shadow-${{ inputs.source-sha }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Bind dispatch head and pinned source tree
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          PINNED_SHA: ac4f46659b8056e5bb78f32431a49c7804b5b06c
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$SOURCE_SHA" = "$DISPATCH_SHA"
+          echo "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$'
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor "$PINNED_SHA" HEAD
+          allowed='.github/workflows/cl5-b1-admitted-shadow.yml
+          README.md
+          artifacts/tier-ownership/v1.00.32-w0/ownership-matrix.json
+          docs/reports/CL5-B1-ADMITTED-SHADOW-DESIGN.md
+          docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json
+          docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json
+          tests/test-cl5-b1-admitted-shadow.rkt'
+          test "$(git diff --name-only "$PINNED_SHA" HEAD)" = "$allowed"
+          test -z "$(git diff --name-only "$PINNED_SHA" HEAD -- \
+            scripts/cl5/selector-origin-selection.rkt \
+            scripts/cl5/contract-layer.rkt \
+            scripts/cl5/contract-escalation.rkt \
+            tests/.quick-admission.rktd \
+            scripts/run-tests/runner.rkt)"
+          git worktree add --detach cl5-pin "$PINNED_SHA"
+          test "$(git -C cl5-pin rev-parse HEAD)" = "$PINNED_SHA"
+          test -z "$(git -C cl5-pin status --porcelain)"
+          mkdir -p cl5-b1-shadow
+          printf 'dispatch_sha=%s\nworkflow_sha=%s\npinned_sha=%s\n' \
+            "$DISPATCH_SHA" "$WORKFLOW_SHA" "$PINNED_SHA" > cl5-b1-shadow/provenance.txt
+          printf 'selector_step=scripts/cl5/selector-origin-selection.rkt\nselector_step_pinned=byte-identical-to-pinned-sha\nworkload=docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json\nselection=docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json\n' \
+            >> cl5-b1-shadow/provenance.txt
+
+      - uses: ./.github/actions/setup-racket
+        id: setup
+        with:
+          racket-version: '8.10'
+          prepared-environment: 'off'
+
+      - name: Record the measurement environment
+        env:
+          SETUP_STATE: ${{ steps.setup.outputs.prepared-env-state }}
+          SETUP_RESTORE_MS: ${{ steps.setup.outputs.prepared-env-restore-ms }}
+          SETUP_FALLBACK_MS: ${{ steps.setup.outputs.prepared-env-fallback-ms }}
+          SETUP_DURATION_S: ${{ steps.setup.outputs.eager-setup-seconds }}
+          CACHE_STATE: ${{ steps.setup.outputs.cache-state }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          {
+            printf 'date=%s\n' "$(date -Is)"
+            printf 'os_id=%s\n' "$ID"
+            printf 'os_version_id=%s\n' "$VERSION_ID"
+            printf 'os_pretty_name=%s\n' "$PRETTY_NAME"
+            printf 'arch=%s\n' "$(uname -m)"
+            printf 'runner_arch=%s\n' "${RUNNER_ARCH:-}"
+            printf 'image_os=%s\n' "${ImageOS:-}"
+            printf 'image_version=%s\n' "${ImageVersion:-}"
+            printf 'cpu_count=%s\n' "$(nproc)"
+            printf 'cpu_model=%s\n' "$(grep -m1 'model name' /proc/cpuinfo)"
+            printf 'memory_kb=%s\n' "$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo)"
+            printf 'cpu_max=%s\n' "$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo unavailable)"
+            printf 'kernel_release=%s\n' "$(cat /proc/sys/kernel/osrelease)"
+            printf 'racket_version=%s\n' "$(racket --version)"
+            printf 'racket_exe_sha256=%s\n' "$(sha256sum "$(command -v racket)" | cut -d' ' -f1)"
+            printf 'prepared_env_state=%s\n' "$SETUP_STATE"
+            printf 'prepared_restore_ms=%s\n' "${SETUP_RESTORE_MS:-empty}"
+            printf 'prepared_fallback_ms=%s\n' "${SETUP_FALLBACK_MS:-empty}"
+            printf 'setup_duration_s=%s\n' "${SETUP_DURATION_S:-empty}"
+            printf 'racket_addon_cache_state=%s\n' "$CACHE_STATE"
+          } > cl5-b1-shadow/environment.txt
+
+      - name: Validate measured host before measurement
+        shell: bash
+        run: |
+          set -euo pipefail
+          get() {
+            awk -F= -v k="$1" '$1 == k { print substr($0, index($0, "=") + 1); exit }' \
+              cl5-b1-shadow/environment.txt
+          }
+          bad=0
+          require() {
+            if [ "$2" != "$3" ]; then
+              printf 'HOST MISMATCH %s: observed=%q expected=%q\n' "$1" "$2" "$3" >&2
+              bad=1
+            fi
+          }
+          require os_id "$(get os_id)" ubuntu
+          require os_version_id "$(get os_version_id)" 26.04
+          require os_pretty_name "$(get os_pretty_name)" 'Ubuntu 26.04.1 LTS'
+          require image_os "$(get image_os)" ubuntu26
+          image_version="$(get image_version)"
+          case "$image_version" in
+            ''|*[!0-9.]*) printf 'HOST MISMATCH image_version: %s\n' "$image_version" >&2; bad=1;;
+          esac
+          require arch "$(get arch)" x86_64
+          require runner_arch "$(get runner_arch)" X64
+          require cpu_count "$(get cpu_count)" 4
+          require racket_exe_sha256 "$(get racket_exe_sha256)" \
+            7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c
+          case "$(get cpu_model)" in *'AMD EPYC '*) ;; *)
+            printf 'HOST MISMATCH cpu_model: %s\n' "$(get cpu_model)" >&2; bad=1;;
+          esac
+          case "$(get racket_version)" in *'8.10'*) ;; *)
+            printf 'HOST MISMATCH racket_version: %s\n' "$(get racket_version)" >&2; bad=1;;
+          esac
+          mem="$(get memory_kb)"
+          awk -v m="$mem" 'BEGIN { exit !(m >= 15500000 && m <= 17500000) }' || {
+            printf 'HOST MISMATCH memory_kb: %s\n' "$mem" >&2; bad=1
+          }
+          test "$bad" -eq 0
+
+      - name: Freeze and verify selector inputs
+        env:
+          PINNED_SHA: ac4f46659b8056e5bb78f32431a49c7804b5b06c
+          WORKLOAD_SHA256: ffe1e3dc560d7c3821e93645da36ea0378841ea3365aa11caca0894f32fff7bc
+          SELECTION_FILE_SHA256: 6cbb67dbb0414f040d66e6d0f503cda3a1fe7615fe36830b01a614db93f856fd
+          SELECTION_DIGEST: 17601f6cfb9abb1b286138bb779b55171799e166bf26b003b0f2581d9944dbdb
+          CASE_ID: b1-retry-decision
+          EXPECTED_SELECTED_COUNT: '14'
+          EXPECTED_COMPREHENSIVE_COUNT: '9'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$WORKLOAD_SHA256  docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json" | sha256sum -c -
+          echo "$SELECTION_FILE_SHA256  docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json" | sha256sum -c -
+          echo 'f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23  scripts/cl5/contract-escalation.rkt' | sha256sum -c -
+          echo '49d0bee47922a3225455cb7f3aed6c66b0d169498475c1f882e27e0cdffeb634  tests/.quick-admission.rktd' | sha256sum -c -
+          racket scripts/cl5/selector-origin-selection.rkt \
+            --workload docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json \
+            --root cl5-pin --revision "$PINNED_SHA" \
+            --out cl5-b1-shadow/selection-frozen.json
+          racket -e "(require json) (define d (call-with-input-file \"cl5-b1-shadow/selection-frozen.json\" read-json)) (unless (equal? (hash-ref d (quote selection_digest)) \"$SELECTION_DIGEST\") (error \"exact-source selection digest drifted\")) (unless (equal? (hash-ref d (quote pinned_tree_sha)) \"$PINNED_SHA\") (error \"selection record names a different pinned tree\")) (for ([c (in-list (hash-ref d (quote cases)))]) (unless (member (hash-ref c (quote instruction)) (quote (\"run-required\" \"run-comprehensive\"))) (error \"case does not carry a run-required or run-comprehensive instruction\")) (unless (equal? (hash-ref c (quote id)) \"$CASE_ID\") (error \"unexpected case id\")) (unless (eq? (hash-ref c (quote fallback)) #f) (error \"case fell back to the comprehensive surface\"))) (displayln \"selection-verified\")"
+          racket -e "(require json) (define d (call-with-input-file \"docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json\" read-json)) (define c (for/first ([x (in-list (hash-ref d (quote cases)))] #:when (equal? (hash-ref x (quote id)) \"$CASE_ID\")) x)) (for ([p (in-list (hash-ref c (quote selected_files)))]) (displayln p))" \
+            > cl5-b1-shadow/files-selected-expected.txt
+          racket -e "(require json) (define d (call-with-input-file \"docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json\" read-json)) (for ([p (in-list (hash-ref d (quote comprehensive_files)))]) (displayln p))" \
+            > cl5-b1-shadow/files-comprehensive-expected.txt
+          test "$(wc -l < cl5-b1-shadow/files-selected-expected.txt)" -eq "$EXPECTED_SELECTED_COUNT"
+          test "$(wc -l < cl5-b1-shadow/files-comprehensive-expected.txt)" -eq "$EXPECTED_COMPREHENSIVE_COUNT"
+          while read -r f; do test -f "cl5-pin/$f"; test -f "$f"; done \
+            < cl5-b1-shadow/files-selected-expected.txt
+          while read -r f; do test -f "cl5-pin/$f"; test -f "$f"; done \
+            < cl5-b1-shadow/files-comprehensive-expected.txt
+          printf 'selection_digest=%s\nselected_files=%s\ncomprehensive_files=%s\n' \
+            "$SELECTION_DIGEST" "$EXPECTED_SELECTED_COUNT" "$EXPECTED_COMPREHENSIVE_COUNT" \
+            > cl5-b1-shadow/inputs.txt
+
+      - name: Run selected and comprehensive arms
+        env:
+          PINNED_SHA: ac4f46659b8056e5bb78f32431a49c7804b5b06c
+          SELECTION_DIGEST: 17601f6cfb9abb1b286138bb779b55171799e166bf26b003b0f2581d9944dbdb
+          CASE_ID: b1-retry-decision
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > cl5-b1-shadow/schedule.txt
+          run_arm() {
+            local arm="$1" case_id="$2" label="$3"
+            local overhead=0 start end rc wall
+            if [ "$arm" = selected ]; then
+              start=$(date +%s%3N)
+              racket scripts/cl5/selector-origin-selection.rkt \
+                --workload docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json \
+                --root cl5-pin --revision "$PINNED_SHA" \
+                --out "cl5-b1-shadow/selection-$arm-$case_id-$label.json"
+              end=$(date +%s%3N)
+              overhead=$((end-start))
+              racket -e "(require json) (define d (call-with-input-file \"cl5-b1-shadow/selection-$arm-$case_id-$label.json\" read-json)) (unless (equal? (hash-ref d (quote selection_digest)) \"$SELECTION_DIGEST\") (error \"selection digest drifted inside the selected arm\"))"
+              racket -e "(require json) (define d (call-with-input-file \"cl5-b1-shadow/selection-$arm-$case_id-$label.json\" read-json)) (define c (for/first ([x (in-list (hash-ref d (quote cases)))] #:when (equal? (hash-ref x (quote id)) \"$case_id\")) x)) (unless c (error \"case missing from the selected arm's selection record\")) (for ([p (in-list (hash-ref c (quote selected_files)))]) (displayln p))" \
+                > "cl5-b1-shadow/files-selected-$case_id-$label.txt"
+              diff -u cl5-b1-shadow/files-selected-expected.txt \
+                "cl5-b1-shadow/files-selected-$case_id-$label.txt"
+            else
+              cp cl5-b1-shadow/files-comprehensive-expected.txt \
+                "cl5-b1-shadow/files-comprehensive-$case_id-$label.txt"
+            fi
+            mapfile -t FILES < "cl5-b1-shadow/files-$arm-$case_id-$label.txt"
+            test "${#FILES[@]}" -gt 0
+            for f in "${FILES[@]}"; do test -f "$f"; done
+            printf 'load_before=%s\n' "$(cat /proc/loadavg)" >> cl5-b1-shadow/schedule.txt
+            start=$(date +%s%3N)
+            rc=0
+            racket scripts/run-tests/runner.rkt --jobs 4 \
+              --json-out "cl5-b1-shadow/run-$arm-$case_id-$label.json" "${FILES[@]}" \
+              > "cl5-b1-shadow/run-$arm-$case_id-$label.log" 2>&1 || rc=$?
+            end=$(date +%s%3N)
+            wall=$((end-start))
+            printf 'invocation=%s-%s-%s arm=%s case=%s files=%s process_wall_ms=%s selection_overhead_ms=%s full_cost_ms=%s rc=%s\n' \
+              "$arm" "$case_id" "$label" "$arm" "$case_id" "${#FILES[@]}" "$wall" "$overhead" \
+              "$((wall + overhead))" "$rc" >> cl5-b1-shadow/schedule.txt
+            test "$rc" -eq 0
+            test -s "cl5-b1-shadow/run-$arm-$case_id-$label.json"
+            test -s "cl5-b1-shadow/run-$arm-$case_id-$label.log"
+          }
+          run_arm selected b1-retry-decision warm0
+          run_arm comprehensive b1-retry-decision warm0
+          run_arm comprehensive b1-retry-decision pair1
+          run_arm selected b1-retry-decision pair1
+          printf 'load_after=%s\n' "$(cat /proc/loadavg)" >> cl5-b1-shadow/schedule.txt
+
+      - name: Upload shadow evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cl5-b1-admitted-shadow
+          path: cl5-b1-shadow/
+          if-no-files-found: error
