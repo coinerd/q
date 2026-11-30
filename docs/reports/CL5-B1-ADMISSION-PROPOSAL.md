@@ -1,22 +1,36 @@
 # CL5 B1 minimal contract-registration and admission proposal
 
-Status: **proposal only**. Neither authority table is modified. This document is not an admission
-decision and does not authorize a real-selector shadow, production selection, required-CI change or
-reduced verification.
+Status: **scoped admission applied under the supervisor's conditional GO**. This document preserves
+the original proposal and records the reviewed post-admission state. It does not authorize production
+selection, required-CI change, scheduler change or reduced verification.
 
-## Current state
+## Historical proposal state
 
-- `scripts/cl5/contract-escalation.rkt` has no entry for
+At the original `3e5deff4` shadow revision:
+
+- `scripts/cl5/contract-escalation.rkt` had no entry for
   `extensions/gsd/delivery-retry-decision.rkt`.
-- `tests/.quick-admission.rktd` has no owner record for
+- `tests/.quick-admission.rktd` had no owner record for
   `tests/test-gsd-delivery-retry-decision.rkt`.
-- Shadow result at `3e5deff4`: contract verdict `escalate`, `new_module_registered? #f`, admission
-  `rejected` (`not an admitted owner`), shadow lane `run-comprehensive`.
-- Authority-table SHA-256 pins remain
+- Shadow verdict was `escalate`, `new_module_registered? #f`, admission `rejected`, shadow lane
+  `run-comprehensive`.
+- Authority-table SHA-256 pins were
   `869317acc9e48462295e9c29ae551bd91977162d64ae759d9d188bf73d463b4f` and
   `d7b58e08e2faeb868e72ab8e8882a5a40b7ba13eb6ddc5581faf3db524e4b88b`.
 
-## Proposed contract registration (not applied)
+## Applied authority state
+
+After the scoped patch, authority-table SHA-256 pins are:
+
+- `scripts/cl5/contract-escalation.rkt`:
+  `f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23`;
+- `tests/.quick-admission.rktd`:
+  `49d0bee47922a3225455cb7f3aed6c66b0d169498475c1f882e27e0cdffeb634`.
+
+The registry entry and admission owner below are now applied. No required CI lane, workflow,
+selector or scheduler was changed.
+
+## Proposed contract registration (applied as scoped)
 
 Add exactly one registry entry to `default-registry`:
 
@@ -43,7 +57,7 @@ Rationale:
   remains a consumer obligation in the qualification package rather than a registry consumer;
 - no broad integration test is reclassified as a lightweight detector.
 
-## Proposed admission change (not applied)
+## Proposed admission change (applied as scoped)
 
 Admit only `tests/test-gsd-delivery-retry-decision.rkt`, with a freshly generated record at the
 approved head. The record must contain the test plus its pure closure
