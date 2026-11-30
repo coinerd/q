@@ -3,7 +3,7 @@
 Evaluation-only repeat of the admitted-owner shadow after qualifying the `review-checkpoint.rkt`
 consumer detector. No production selection, CI, scheduler or verification-policy change.
 
-Pinned source tree: `876a37d620218a5908491fb4bd394975777b9bad` (data commit containing the frozen
+Pinned source tree: `f00b5c7ecdbbec593f11561779a059b617b7e58d` (data commit containing the frozen
 workload and selection). Dispatch head differs only by this workflow and design document.
 
 - Workload SHA-256: `ffe1e3dc560d7c3821e93645da36ea0378841ea3365aa11caca0894f32fff7bc` (same
