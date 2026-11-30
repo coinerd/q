@@ -64,7 +64,7 @@
           ;; and v09945 archival audit owners (23 owners,
           ;; capability-denylist-scanned, generated admission record); the pin
           ;; moves with that contract.
-          (check-regexp-match #rx"quick passed: 23 files" text)
+          (check-regexp-match #rx"quick passed: 24 files" text)
           (check-regexp-match #rx"not PR/full verification" text))
         (displayln "SKIP quick suite: Linux /proc or setsid unavailable")))
   (test-case "campaign decisions execute and count six test cases"

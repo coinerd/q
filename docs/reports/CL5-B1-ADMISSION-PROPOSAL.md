@@ -27,7 +27,8 @@ Add exactly one registry entry to `default-registry`:
         'protocol
         'consumers
         (list "extensions/gsd/review-checkpoint.rkt"
-              "extensions/gsd/review-rejection.rkt")
+              "extensions/gsd/review-rejection.rkt"
+              "extensions/gsd/delivery-journal.rkt")
         'tests
         (list "tests/test-gsd-delivery-retry-decision.rkt"))
 ```
@@ -36,6 +37,8 @@ Rationale:
 
 - `review-checkpoint.rkt` is the real production consumer of the decision;
 - `review-rejection.rkt` consumes the shared findings normalization owner;
+- `delivery-journal.rkt` is a graph-known dependent after the durable validator was aligned with the
+  same normalization owner; omitting it would fail `partial-consumers`;
 - `delivery-finalize.rkt` is the real route into the checkpoint but is not a direct importer, so it
   remains a consumer obligation in the qualification package rather than a registry consumer;
 - no broad integration test is reclassified as a lightweight detector.
@@ -72,8 +75,8 @@ claim, or weaken any authenticated-effect integration test.
 
 The semantic correction in `CL5-B1-SEMANTIC-CORRECTION.md` changes the detector bytes, so the
 admission record must be regenerated at the corrected head rather than copied from the historical
-`3e5deff4` shadow. The proposed registry entry remains `'protocol` with both direct consumers
-(`review-checkpoint.rkt`, `review-rejection.rkt`). Current coverage manifest data still has no
+`3e5deff4` shadow. The applied registry entry is `'protocol` with all three graph-known consumers
+(`review-checkpoint.rkt`, `review-rejection.rkt`, `delivery-journal.rkt`). Current coverage manifest data still has no
 detector declaring `@covers extensions/gsd/review-checkpoint.rkt`, so a complete declaration is
 expected to escalate with `no-consumer-detector`; that is conservative and must be reported in the
 corrected shadow rather than hidden by omitting a consumer.
