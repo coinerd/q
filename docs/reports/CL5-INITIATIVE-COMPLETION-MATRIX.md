@@ -199,3 +199,31 @@ It does not support — and this matrix does not assert — any cognitive-load r
 saving, the 40 % hypothesis, any selection-safety improvement, any production rollout, any release,
 or the closure of #9976 or #9982. Mutation evidence prepared elsewhere in CL5 is detection evidence
 and does not substitute for cognitive-load measurement; collection is not evidence of efficiency.
+
+## 8. Post-execution completion assessment
+
+This section supersedes the preparation-only `n = 0` and "absent" rows above after the completion-
+oriented workstreams. It records actual results and makes bounded recommendations only.
+
+| Original objective | Delivered intervention | Evidence available | Measured effect | Remaining uncertainty | Recommendation | Closure classification |
+|---|---|---|---|---|---|---|
+| A — component-local contract verification may substitute for part of the broad lane | B1 semantic corrections, pure decision owner, scoped admission, consumer-detector qualification, two real-selector shadows | PRs #10043/#10046/#10048/#10049/#10052/#10054/#10055/#10056; runs `46357744690`, `46446866888`; prior shadow `S=-1.1650134645562509`, consumer repeat `S=-0.31583203644758306` | Consumer qualification removed all escalations (`covered`, `run-required`), selected surface 7 vs comprehensive 9, all arms pass; both bounded pairs still show NO_SAVING | One workload case, different CPU models across repeats, no matched-host population, original D5 `missed` remains, A(iii) unmeasured, A(iv) required authority changes | **REJECT** shadow-authoritative selection under the pre-registered rule; retain advisory-only use | Separately scoped follow-up: only a new, budgeted, matched-host confirmatory campaign could reopen A |
+| B — subsystem maps / semantic navigator reduce owner-location cognitive load | Relevance-metric amendment plus four-task, two-arm, three-repetition fresh-context trials (24 sessions) | PR #10051; protocol head `47cb9de08`; series SHA `d22e65e5…`/`94b4dbd0…`; analysis SHA `d2eb34f9…` | Primary `relevant-files-read-before-owner-location` is 0→0 on T1/T3/T4/T5; secondary tool-call reductions on T1/T3/T4 and mixed context/owner-time results | Endpoint had no discriminating power because agents used bash before `read`; answer material was readable in worktrees; three isolation breaches; T2 not executed; T4 correctness regressed and T5 was weak | **REJECT as measured**, with instrument REVISE for any future trial; no GO to default workflow inclusion | Necessary #9976 headline objective not demonstrated; belongs to a separately scoped, behavior-independent instrument revision |
+| C — persistent evaluation worker | No new implementation | CL3 Wave 3 artifacts and this matrix | No new contradiction | No new measurement needed for a documentation-level re-confirmation | **REJECT re-confirmed** | Documentation-only closeout item, not a reason to close #9976 |
+| W3 confirmatory mutant evaluation | 120-candidate freeze, generator, E1 feasibility experiment | PRs #10045/#10050/#10053; freeze `360657c4…`; E1 protocol head `34a8b89e…`; E1 result JSON | E1 qualified 0/12: 10 no-reference censoring, one no-failure, one baseline timeout; wall `717,552 ms`; E2 not prepared | No comprehensive-failing qualified population; no matched-host confirmatory cost; original E3 minima unmet | **REJECT E1 feasibility**; E3 remains held | Separately scoped follow-up; E1/E2 never satisfy E3 |
+| P3 population for efficiency analysis | Append-only collection | 100 records, 7 eligible (S1 3/S2 0/S3 4) | No population estimate | S2 remains empty; 60-day stop rule | **REJECT** use of P3 for efficiency metrics | Separately scoped follow-up only |
+
+### Final #9976 / #9982 assessment
+
+- No delivered intervention demonstrates a cognitive-load reduction, CI-time saving, generalized
+  40 % improvement, or selection-safety improvement under the pre-registered thresholds.
+- Properly evaluated negative results are complete for their bounded scopes: A's two real-selector
+  shadows, B's 24-session trial, C's re-confirmation, and W3's E1 feasibility probe. They are valid
+  research outcomes, not failures to fabricate positive evidence.
+- #9982 can record A = REJECT, B = REJECT as measured, C = REJECT re-confirmed, P3 efficiency = REJECT,
+  and W3 E1 = REJECT with E3 held. #9976 cannot be closed on demonstrated cognitive-load reduction; its remaining work
+  is either separately scoped measurement-instrument revision or acceptance of the negative result.
+- Holds remain in force: production selection, authoritative verification-policy changes, required
+  CI changes, D5 adoption, unrelated registrations/admissions, full W3 execution, generalized 40 %
+  claims, reduced verification, the exhausted P2-F CI dispatch budget, and automatic
+  closure/release/new milestone.
