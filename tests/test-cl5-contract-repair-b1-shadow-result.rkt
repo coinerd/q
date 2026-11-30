@@ -50,17 +50,32 @@
                   (f tmp))
                 (lambda () (delete-directory/files tmp))))
 
+(define (regenerate-shadow pinned)
+  (call-with-pinned-tree
+   (lambda (tmp)
+     (define out (make-temporary-file "cl5-b1-shadow-~a.json"))
+     (dynamic-wind
+      void
+      (lambda ()
+        (define command
+          (format "racket ~a --root ~a --revision ~a --out ~a"
+                  (shell-quote (path->string
+                                (build-path tmp "scripts" "cl5" "contract-repair-b1-shadow.rkt")))
+                  (shell-quote (path->string tmp))
+                  (shell-quote pinned)
+                  (shell-quote (path->string out))))
+        (unless (system command)
+          (error 'regenerate-shadow "could not regenerate pinned revision ~a" pinned))
+        (file->string out))
+      (lambda () (delete-file out))))
+   pinned))
+
 (define committed-json (file->string record-path))
 (define record (call-with-input-file record-path read-json))
 (define report (file->string report-path))
 
 (test-case "B1 shadow record regenerates byte-for-byte at the evaluated revision"
-  (define regenerated
-    (call-with-pinned-tree (lambda (pinned-root)
-                             (call-with-output-string
-                              (lambda (out)
-                                (write-json (compute-shadow pinned-root revision) out))))))
-  (check-equal? regenerated committed-json)
+  (check-equal? (regenerate-shadow revision) committed-json)
   (check-equal? (hash-ref record 'schema) "cl5-contract-repair-b1-shadow/1")
   (check-equal? (hash-ref record 'evaluated_revision) revision))
 
@@ -104,13 +119,7 @@
 
 (test-case "corrected B1 shadow regenerates byte-for-byte at the corrected revision"
   (define committed (file->string corrected-record-path))
-  (define regenerated
-    (call-with-pinned-tree
-     (lambda (pinned-root)
-       (call-with-output-string (lambda (out)
-                                  (write-json (compute-shadow pinned-root corrected-revision) out))))
-     corrected-revision))
-  (check-equal? regenerated committed)
+  (check-equal? (regenerate-shadow corrected-revision) committed)
   (define corrected (call-with-input-file corrected-record-path read-json))
   (check-equal? (hash-ref corrected 'evaluated_revision) corrected-revision)
   (check-equal? (hash-ref corrected 'decision_digest)
