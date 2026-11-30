@@ -294,8 +294,9 @@
                 'awaiting-delivery))))
 
   (test-case "effect boundary refuses missing attempt identity before a durable rejection marker"
-    ;; Negative control for the pure #f-default equality: a pure value can
-    ;; compare equal, but the journal write port still requires a real pin.
+    ;; Negative control for the historical #f-default equality: the corrected
+    ;; pure decision refuses first, and the journal write port still requires
+    ;; a real pin.
     (fixture (lambda (root rec)
                (define message
                  (with-handlers ([exn:fail? exn-message])
@@ -308,6 +309,40 @@
                                              #:max-rejection-retries 2)
                    "unexpected-success"))
                (check-true (regexp-match? #rx"expected attempt identity is missing" message))
+               (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
+                             0)
+               (check-eq? (campaign-wave-status (car (campaign-record-waves rec))) 'awaiting-delivery)
+               (check-equal?
+                (campaign-wave-status (car (campaign-record-waves (load-campaign-record root plan))))
+                'awaiting-delivery))))
+
+  (test-case "typed checkpoint refuses absent identity without durable effects"
+    (fixture (lambda (root rec)
+               (define data (hash-remove rejection 'attempt-id))
+               (define outcome (delivery-outcome 'review-rejected "" data))
+               (define result
+                 (resolve-review-checkpoint! root
+                                             plan
+                                             0
+                                             data
+                                             (delivery-outcome-kind outcome)
+                                             #:typed-source? #t))
+               (check-true (string? result))
+               (check-true (regexp-match? #rx"malformed or stale review rejection" result))
+               (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
+                             0)
+               (check-eq? (campaign-wave-status (car (campaign-record-waves rec))) 'awaiting-delivery)
+               (check-equal?
+                (campaign-wave-status (car (campaign-record-waves (load-campaign-record root plan))))
+                'awaiting-delivery))))
+
+  (test-case "typed checkpoint refuses whitespace-only findings without durable effects"
+    (fixture (lambda (root rec)
+               (define data (hash-set rejection 'findings '("   ")))
+               (define result
+                 (resolve-review-checkpoint! root plan 0 data 'review-rejected #:typed-source? #t))
+               (check-true (string? result))
+               (check-true (regexp-match? #rx"malformed or stale review rejection" result))
                (check-equal? (hash-ref (load-delivery-journal root plan 0) 'review-rejection-count 0)
                              0)
                (check-eq? (campaign-wave-status (car (campaign-record-waves rec))) 'awaiting-delivery)

@@ -67,9 +67,8 @@ equal. With non-empty findings and `postmerge #f`, the pure decision returns
 - a payload with all four identity fields set to `#f` against an empty receipt;
 - a partial receipt (`head`, `branch`) against a payload whose `attempt-id`/`attempt-fence` are `#f`.
 
-These cases are now executable characterization tests in
-`tests/test-gsd-delivery-retry-decision.rkt`. They pin as-found behavior; they are not a claim that
-such a payload is authorized in production.
+These cases were characterized in the qualification baseline and are retained in §8; the executable
+tests at the corrected revision now pin the reviewed semantic delta rather than the as-found result.
 
 ### Historical behavior
 
@@ -121,7 +120,8 @@ its list branch tests only `(positive? (string-length f))`. Therefore:
 - `'("   ")` is accepted;
 - a full typed payload with `'findings '("   ")` returns `'advance 'eligible`.
 
-These asymmetries are now executable characterization tests.
+This asymmetry is retained in the qualification baseline; the executable tests at the corrected
+revision pin the reviewed semantic delta.
 
 ### Historical behavior
 
@@ -176,3 +176,14 @@ This package establishes that the pure decision is a production-owned retry-elig
 It does **not** establish authenticated receipt provenance, durable advancement, successful retry
 execution, campaign-state persistence, reduced verification, safety, an efficiency gain or the 40%
 hypothesis. Comprehensive fallback remains in force.
+
+---
+
+## 8. Applied semantic correction
+
+The two historical boundary findings are intentionally corrected at the corrected revision described
+in `CL5-B1-SEMANTIC-CORRECTION.md`. Absent or explicitly `#f` identity fields now require
+`blocked/stale-identity`, and whitespace-only strings inside findings lists require
+`blocked/missing-findings`. The durable finding validator delegates to the same normalized owner.
+Refusal precedence, legacy compatibility and authoritative effect guards are unchanged. Historical
+as-found behavior remains documented above and must not be rewritten as the intended contract.

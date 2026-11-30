@@ -30,18 +30,28 @@
 
 ;; Findings normalization is owned here so the pure decision and the effectful
 ;; resolver share one implementation. A single non-empty string becomes a
-;; one-element list; a non-empty list of non-empty strings is kept verbatim;
-;; blank or non-string findings never authorize a retry.
+;; one-element list; a non-empty list of non-blank strings is kept verbatim;
+;; blank or non-string findings never authorize a retry. A non-blank string
+;; means non-empty after trimming, for both the scalar and list forms.
 (define (normalize-review-findings v)
+  (define (nonblank-string? f)
+    (and (string? f) (positive? (string-length (string-trim f)))))
   (cond
-    [(and (string? v) (positive? (string-length (string-trim v)))) (list v)]
-    [(and (list? v) (pair? v) (andmap (lambda (f) (and (string? f) (positive? (string-length f)))) v))
-     v]
+    [(nonblank-string? v) (list v)]
+    [(and (list? v) (pair? v) (andmap nonblank-string? v)) v]
     [else #f]))
+
+;; Presence is part of identity: absent or explicitly #f fields cannot match.
+;; Equality remains the existing authoritative rule; no new type constraint is
+;; introduced here. The durable marker validators continue to own type checks.
+(define (identity-field-present? h key)
+  (and (hash-has-key? h key) (not (eq? (hash-ref h key) #f))))
 
 (define (receipt-identity-matches? data receipt)
   (for/and ([key '(head branch attempt-id attempt-fence)])
-    (equal? (hash-ref data key #f) (hash-ref receipt key #f))))
+    (and (identity-field-present? data key)
+         (identity-field-present? receipt key)
+         (equal? (hash-ref data key) (hash-ref receipt key)))))
 
 ;; delivery-retry-decision : symbol any/c any/c -> delivery-retry-decision?
 ;;

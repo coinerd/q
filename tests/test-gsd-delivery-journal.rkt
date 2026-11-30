@@ -173,4 +173,18 @@
                                                                     'verified-at
                                                                     1
                                                                     'snapshot-refs
-                                                                    (list "r")))))))))
+                                                                    (list "r"))))))))
+  (test-case "durable review findings validator rejects whitespace-only list members"
+    (with-root (lambda (root)
+                 (define pin (hash-set* receipt 'attempt-id "a" 'attempt-fence 1))
+                 (record-delivery-receipt! root plan 2 pin)
+                 (for ([bad (list '("   ") (list "ok" "   "))])
+                   (check-exn exn:fail?
+                              (lambda ()
+                                (record-review-rejection! root
+                                                          plan
+                                                          2
+                                                          #:findings bad
+                                                          #:expected-attempt-id "a"
+                                                          #:expected-fence 1
+                                                          #:max-rejection-retries 2))))))))
