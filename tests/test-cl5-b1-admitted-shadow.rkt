@@ -19,13 +19,11 @@
          "../util/sha256.rkt")
 
 (define-runtime-path repo-root "..")
-(define workload-path
-  (build-path repo-root "docs" "reports" "CL5-B1-ADMITTED-SHADOW-WORKLOAD.json"))
+(define workload-path (build-path repo-root "docs" "reports" "CL5-B1-ADMITTED-SHADOW-WORKLOAD.json"))
 (define selection-path
   (build-path repo-root "docs" "reports" "CL5-B1-ADMITTED-SHADOW-SELECTION.json"))
 (define design-path (build-path repo-root "docs" "reports" "CL5-B1-ADMITTED-SHADOW-DESIGN.md"))
-(define workflow-path
-  (build-path repo-root ".github" "workflows" "cl5-b1-admitted-shadow.yml"))
+(define workflow-path (build-path repo-root ".github" "workflows" "cl5-b1-admitted-shadow.yml"))
 (define origin-workload-path
   (build-path repo-root "docs" "reports" "CL5-SELECTOR-ORIGIN-WORKLOAD.json"))
 (define registry-path (build-path repo-root "scripts" "cl5" "contract-escalation.rkt"))
@@ -48,8 +46,7 @@
 ;; Admitted authority-table pins from CL5-B1-ADMISSION-PROPOSAL.md ("applied").
 (define registry-sha256 "f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23")
 (define admission-sha256 "49d0bee47922a3225455cb7f3aed6c66b0d169498475c1f882e27e0cdffeb634")
-(define racket-exe-sha256
-  "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c")
+(define racket-exe-sha256 "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c")
 
 (define (contains? haystack needle)
   (and (string-index haystack needle) #t))
@@ -87,8 +84,7 @@
   (check-equal? (hash-ref c 'changed_files) (list changed-file))
   (check-equal? (hash-ref c 'landed_sha) "b1410006eda9a2a2f08eea84137af3c20599e5e6")
   (check-true (contains? (hash-ref c 'source) "admitted owner"))
-  (check-equal? (hash-ref (hash-ref workload 'command) 'runner)
-                "racket scripts/run-tests/runner.rkt")
+  (check-equal? (hash-ref (hash-ref workload 'command) 'runner) "racket scripts/run-tests/runner.rkt")
   (check-equal? (hash-ref (hash-ref workload 'command) 'concurrency) 4)
   (check-equal? (hash-ref (hash-ref workload 'command) 'prepared_environment) "off")
   (check-equal? (hash-ref (hash-ref workload 'command) 'cache) "warm"))
@@ -126,8 +122,7 @@
   (check-equal? (hash-ref selection 'schema) "cl5-selector-origin-selection/1")
   (check-equal? (hash-ref selection 'pinned_tree_sha) pinned-sha)
   (check-equal? (hash-ref selection 'selection_digest) selection-digest)
-  (check-equal? (hash-ref selection 'comprehensive_files)
-                (hash-ref workload 'comprehensive_files))
+  (check-equal? (hash-ref selection 'comprehensive_files) (hash-ref workload 'comprehensive_files))
   (define c (case-by-id selection case-id))
   (check-not-false c)
   ;; The layer resolved the tree's own contract module: not absent, not fallback.
@@ -157,8 +152,7 @@
   (check-not-false (member owner-detector required))
   (check-equal? (length comprehensive) 9)
   (check-equal? (length selected) 14)
-  (check-equal? selected
-                (sorted-unique (append required comprehensive)))
+  (check-equal? selected (sorted-unique (append required comprehensive)))
   (check-true (subset? required selected))
   (check-true (subset? comprehensive selected))
   ;; Every selected and comprehensive file exists in this tree.
@@ -185,12 +179,13 @@
   (check-not-false entry)
   (check-equal? (cdr (assoc 'status (cdr entry))) 'admitted)
   (check-equal? (cdr (assoc 'capability (cdr entry))) #f)
-  (check-equal? (sort (map (lambda (p) (if (string? p) p (format "~a" p)))
+  (check-equal? (sort (map (lambda (p)
+                             (if (string? p)
+                                 p
+                                 (format "~a" p)))
                            (cdr (assoc 'closure (cdr entry))))
                       string<?)
-                (list "extensions/gsd/delivery-outcome.rkt"
-                      changed-file
-                      owner-detector)))
+                (list "extensions/gsd/delivery-outcome.rkt" changed-file owner-detector)))
 
 (test-case "the shadow change set cannot touch an authority table"
   (define lines (string-split workflow "\n"))
@@ -203,23 +198,24 @@
   (define end-index
     (for/first ([line (in-list lines)]
                 [i (in-naturals)]
-                #:when (and start-index
-                            (> i start-index)
-                            (contains? line "test \"$(git diff --name-only")))
+                #:when
+                (and start-index (> i start-index) (contains? line "test \"$(git diff --name-only")))
       i))
   (check-not-false end-index)
   (define allowed-set
     (for/list ([l (in-list (for/list ([i (in-range start-index end-index)])
-                              (list-ref lines i)))])
+                             (list-ref lines i)))])
       (define trimmed (string-trim l))
-      (define bare (if (string-prefix? trimmed "allowed='")
-                       (substring trimmed (string-length "allowed='"))
-                       trimmed))
+      (define bare
+        (if (string-prefix? trimmed "allowed='")
+            (substring trimmed (string-length "allowed='"))
+            trimmed))
       (string-trim (if (string-suffix? bare "'")
                        (substring bare 0 (sub1 (string-length bare)))
                        bare))))
   (check-equal? (sort allowed-set string<?)
                 '(".github/workflows/cl5-b1-admitted-shadow.yml"
+                  "README.md"
                   "docs/reports/CL5-B1-ADMITTED-SHADOW-DESIGN.md"
                   "docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json"
                   "docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json"
@@ -239,8 +235,9 @@
 
 (test-case "workflow dispatches by head, freezes inputs and records provenance"
   (check-true (contains? workflow "workflow_dispatch:"))
-  (check-false (regexp-match? #px"(?m:^  (push|pull_request|pull_request_target|schedule|workflow_call):)"
-                              workflow))
+  (check-false (regexp-match?
+                #px"(?m:^  (push|pull_request|pull_request_target|schedule|workflow_call):)"
+                workflow))
   (check-false (contains? workflow "continue-on-error"))
   (check-false (contains? workflow "|| true"))
   (check-false (regexp-match? #px"(?m:^\\s*([Rr][Ee][Tt][Rr][Yy]|until |for .*attempt|while true))"
@@ -269,10 +266,10 @@
   (check-true (contains? workflow "sha256sum -c -"))
   (check-true (contains? workflow registry-sha256))
   (check-true (contains? workflow admission-sha256))
-  (check-true (contains? workflow (string-append
-                                   "member (hash-ref c (quote instruction)) (quote ("
-                                   "\\\"run-required\\\" \\\"run-comprehensive\\\""
-                                   ")))")))
+  (check-true (contains? workflow
+                         (string-append "member (hash-ref c (quote instruction)) (quote ("
+                                        "\\\"run-required\\\" \\\"run-comprehensive\\\""
+                                        ")))")))
   ;; Fail closed on a missing or malformed input rather than measuring anyway.
   (for ([needle (in-list (list "exact-source selection digest drifted"
                                "case missing from the selected arm's selection record"
@@ -356,41 +353,41 @@
   (define fake-files "tests/fake-a.rkt\ntests/fake-b.rkt\n")
   (define stub-racket
     (string-join
-     (list "#!/usr/bin/env bash"
-           "set -euo pipefail"
-           "out=\"\""
-           "prev=\"\""
-           "for arg in \"$@\"; do"
-           "  case \"$arg\" in"
-           "    *runner.rkt) if [ \"${STUB_RUNNER_RC:-0}\" != 0 ]; then exit \"${STUB_RUNNER_RC}\"; fi;;"
-           "  esac"
-           "done"
-           "out=\"\""
-           "prev=\"\""
-           "for arg in \"$@\"; do"
-           "  if [ \"${prev}\" = --out ] || [ \"${prev}\" = --json-out ]; then out=\"$arg\"; fi"
-           "  prev=\"$arg\""
-           "done"
-           "if [ -n \"$out\" ]; then printf '{}\\n' > \"$out\"; fi"
-           "for arg in \"$@\"; do"
-           "  case \"$arg\" in"
-           "    *selector-origin-selection.rkt) exit 0;;"
-           "    *runner.rkt) printf 'stub runner\\n'; exit 0;;"
-           "  esac"
-           "done"
-           "printf 'tests/fake-a.rkt\\ntests/fake-b.rkt\\n'")
+     (list
+      "#!/usr/bin/env bash"
+      "set -euo pipefail"
+      "out=\"\""
+      "prev=\"\""
+      "for arg in \"$@\"; do"
+      "  case \"$arg\" in"
+      "    *runner.rkt) if [ \"${STUB_RUNNER_RC:-0}\" != 0 ]; then exit \"${STUB_RUNNER_RC}\"; fi;;"
+      "  esac"
+      "done"
+      "out=\"\""
+      "prev=\"\""
+      "for arg in \"$@\"; do"
+      "  if [ \"${prev}\" = --out ] || [ \"${prev}\" = --json-out ]; then out=\"$arg\"; fi"
+      "  prev=\"$arg\""
+      "done"
+      "if [ -n \"$out\" ]; then printf '{}\\n' > \"$out\"; fi"
+      "for arg in \"$@\"; do"
+      "  case \"$arg\" in"
+      "    *selector-origin-selection.rkt) exit 0;;"
+      "    *runner.rkt) printf 'stub runner\\n'; exit 0;;"
+      "  esac"
+      "done"
+      "printf 'tests/fake-a.rkt\\ntests/fake-b.rkt\\n'")
      "\n"))
   (define (stub-clock root)
-    (string-join
-     (list "#!/usr/bin/env bash"
-           "set -euo pipefail"
-           (format "root=~a" root)
-           "n=1000"
-           "if [ -f \"$root/.clock\" ]; then read -r n < \"$root/.clock\"; fi"
-           "n=$((n + 137))"
-           "printf '%s\\n' \"$n\" > \"$root/.clock\""
-           "printf '%s\\n' \"$n\"")
-     "\n"))
+    (string-join (list "#!/usr/bin/env bash"
+                       "set -euo pipefail"
+                       (format "root=~a" root)
+                       "n=1000"
+                       "if [ -f \"$root/.clock\" ]; then read -r n < \"$root/.clock\"; fi"
+                       "n=$((n + 137))"
+                       "printf '%s\\n' \"$n\" > \"$root/.clock\""
+                       "printf '%s\\n' \"$n\"")
+                 "\n"))
   (define stub-cat
     (string-join '("#!/usr/bin/env bash" "printf '0.00 0.00 0.00 1/100 12345\\n'") "\n"))
   (define bash-path (find-executable-path "bash"))
@@ -412,8 +409,7 @@
       (call-with-output-file (build-path root "tests" name)
                              #:exists 'replace
                              (lambda (o) (display ";; stub\n" o))))
-    (for ([name (in-list '("files-selected-expected.txt"
-                           "files-comprehensive-expected.txt"))])
+    (for ([name (in-list '("files-selected-expected.txt" "files-comprehensive-expected.txt"))])
       (call-with-output-file (build-path root "cl5-b1-shadow" name)
                              #:exists 'replace
                              (lambda (o) (display fake-files o)))))
@@ -425,7 +421,9 @@
      (string->bytes/utf-8
       (string-append (path->string (build-path root "bin")) ":" (or (getenv "PATH") ""))))
     (for ([pair (in-list extra-env)])
-      (environment-variables-set! env (string->bytes/utf-8 (car pair)) (string->bytes/utf-8 (cdr pair))))
+      (environment-variables-set! env
+                                  (string->bytes/utf-8 (car pair))
+                                  (string->bytes/utf-8 (cdr pair))))
     (define-values (proc out in err)
       (parameterize ([current-environment-variables env])
         (subprocess #f #f #f bash-path "-c" script)))
@@ -473,22 +471,21 @@
        (if (equal? (hash-ref r "arm") "selected")
            (check-true (> overhead 0))
            (check-equal? overhead 0)))
-     (check-equal? (length (filter (lambda (r) (> (string->number (hash-ref r "selection_overhead_ms")) 0))
+     (check-equal? (length (filter (lambda (r)
+                                     (> (string->number (hash-ref r "selection_overhead_ms")) 0))
                                    records))
                    2)
      (define artifacts (map path->string (directory-list (build-path root "cl5-b1-shadow"))))
      (check-equal? (length (filter (lambda (p) (regexp-match? #px"^selection-.*[.]json$" p))
                                    artifacts))
                    2)
-     (check-equal? (length (filter (lambda (p) (regexp-match? #px"^run-.*[.]json$" p))
-                                   artifacts))
-                   4)
+     (check-equal? (length (filter (lambda (p) (regexp-match? #px"^run-.*[.]json$" p)) artifacts)) 4)
      (check-equal? (length (filter (lambda (p) (regexp-match? #px"^files-selected-b1.*[.]txt$" p))
                                    artifacts))
                    2)
-     (check-equal? (length (filter (lambda (p) (regexp-match? #px"^files-comprehensive-b1.*[.]txt$" p))
-                                   artifacts))
-                   2)
+     (check-equal?
+      (length (filter (lambda (p) (regexp-match? #px"^files-comprehensive-b1.*[.]txt$" p)) artifacts))
+      2)
      (check-true (contains? (file->string (build-path root "cl5-b1-shadow" "schedule.txt"))
                             "load_after=")))
    (lambda () (delete-directory/files root)))
@@ -505,11 +502,11 @@
      (check-equal? (length (filter (lambda (p) (regexp-match? #px"^selection-.*[.]json$" p))
                                    artifacts))
                    1)
-     (check-equal? (filter (lambda (p) (regexp-match? #px"^run-.*[.]json$" p)) artifacts)
-                   '())
+     (check-equal? (filter (lambda (p) (regexp-match? #px"^run-.*[.]json$" p)) artifacts) '())
      (check-equal? (length (filter (lambda (p) (string-prefix? p "invocation="))
-                                   (string-split (file->string
-                                                  (build-path bad-root "cl5-b1-shadow" "schedule.txt"))
+                                   (string-split (file->string (build-path bad-root
+                                                                           "cl5-b1-shadow"
+                                                                           "schedule.txt"))
                                                  "\n")))
                    1))
    (lambda () (delete-directory/files bad-root))))
@@ -531,8 +528,8 @@
    void
    (lambda ()
      (make-directory* (build-path root "cl5-b1-shadow"))
-     (define arm-path (build-path root "cl5-b1-shadow"
-                                 (format "selection-selected-~a-warm0.json" case-id)))
+     (define arm-path
+       (build-path root "cl5-b1-shadow" (format "selection-selected-~a-warm0.json" case-id)))
      (copy-file selection-path arm-path)
      (define substituted
        (for/fold ([e expression])
@@ -547,9 +544,10 @@
      (check-true ok?)
      ;; Same gate on a record whose digest was altered must fail closed.
      (define drifted (call-with-input-file arm-path read-json))
-     (call-with-output-file arm-path
-       (lambda (o) (write-json (hash-set drifted 'selection_digest (make-string 64 #\0)) o))
-       #:exists 'replace)
+     (call-with-output-file
+      arm-path
+      (lambda (o) (write-json (hash-set drifted 'selection_digest (make-string 64 #\0)) o))
+      #:exists 'replace)
      (define drift-ok?
        (parameterize ([current-directory root]
                       [current-error-port (open-output-nowhere)])
