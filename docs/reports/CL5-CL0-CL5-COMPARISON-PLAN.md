@@ -105,9 +105,8 @@ discovery.
 No field, module or test in `scripts/cl5/` produces that quantity, and no artifact defines "relevant".
 What exists is only the *count of all reads before a point* (`files-read-before-first-edit` /
 `-before-answer`) and a separate `owner-location-ms`. There is no point-in-time intersection (reads
-made **before** the first owner-path reference) and no relevance predicate. The upstream analysis
-that motivates this plan reports the same gap: session-metrics has every protocol field except
-files-read-before-owner-location and the relevance predicate.
+made **before** the first owner-path reference) and no relevance predicate. Direct source inspection
+of `scripts/cl5/session-metrics.rkt` is the authority for this gap.
 
 Consequence: **B cannot be decided as pre-registered with the current harness.** Rule B's threshold
 is stated on a metric that does not exist.

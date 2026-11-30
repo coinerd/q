@@ -75,7 +75,7 @@ Each row states what the artifact establishes and — in the same row — what i
 | C REJECT re-confirmed | **pending, documentation-only** | W4 decision report has not been written; no new measurement contradicts CL3 |
 | P3 population ≥ 20 eligible per stratum | **not met** | 7 eligible (3/0/4); S2 is 0 in both cohorts after 32 prospective landed changes |
 | W3.3 mutation machinery | **absent** | no mutant generator, no frozen manifest, no comprehensive-failing verification record (needs N ≥ 60, ≥ 20/stratum, ≥ 12/synthetic class, mixed-hunk rule) |
-| W1 harness completeness for CL0 step 4 | **1 of 10 fields missing** | `files-read-before-owner-location` + relevance predicate; three definitional divergences open (plan §2.1) |
+| W1 harness completeness for comparison quantities | **1 of 10 fields missing** | CL0 step 4 supplies 9 quantities; the 10th (rule-B `files-read-before-owner-location`) comes from `.planning/PLAN-CL5-9982.md`. Gap: `files-read-before-owner-location` + relevance predicate; three definitional divergences open (plan §2.1) |
 | #9976 closure summary + #9982 closeout | **not started** | W4 report (`CL5-VALIDATION-<base-sha>.md/.json`) does not exist |
 
 ## 4. Decisions and holds register
@@ -113,7 +113,8 @@ Each row states what the artifact establishes and — in the same row — what i
    set to the harness *before* the first trial, with a CL0 amendment row (zero data cost while
    `n = 0`). If declined, intervention B is *not decidable* as written.
 2. **E5 in-flight edge case** — the P record for `b1410006` was recorded `E5` while CI run
-   `46337738820` had no conclusion and three null job conclusions. The prereg forbids re-checking, so
+   `46337738820` had no conclusion; its recorded jobs were `lint: null`, `lint-quality: null` and
+   `release-readiness: skipped`. The prereg forbids re-checking, so
    the disposition stands. Whether a later revision should require a *terminal* run state before
    recording E5 is a pre-registration question for future cases only; it must not be applied
    retrospectively.

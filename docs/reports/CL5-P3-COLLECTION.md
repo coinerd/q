@@ -123,8 +123,8 @@ every one of those 32 shas has a disposition. No sha was appended twice.
 Three of the four are documentation/qualification changes that touch no production module, so they
 have no stratum; that is the fail-closed E7 outcome, not a collection failure. `b1410006` touches
 `extensions/gsd` and would be a classifier case, but its own CI run was not green at observation: run
-`46337738820` had no conclusion and its three recorded jobs (`lint`, `lint-quality`,
-`release-readiness`) had null conclusions. Under §2 the E5 disposition is recorded with that
+`46337738820` had no conclusion; its recorded jobs were `lint: null`, `lint-quality: null` and
+`release-readiness: skipped`. Under §2 the E5 disposition is recorded with that
 condition and §3 forbids re-checking it, so the record stands as observed even though the run may
 have completed differently later. Whether a future revision should require a *terminal* run state
 before recording E5 is a pre-registration question for future cases; it must not be applied to this
