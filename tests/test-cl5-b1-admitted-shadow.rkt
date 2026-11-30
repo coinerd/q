@@ -16,7 +16,8 @@
          racket/runtime-path
          racket/string
          racket/system
-         "../util/sha256.rkt")
+         "../util/sha256.rkt"
+         (only-in "../util/version.rkt" q-version))
 
 (define-runtime-path repo-root "..")
 (define workload-path (build-path repo-root "docs" "reports" "CL5-B1-ADMITTED-SHADOW-WORKLOAD.json"))
@@ -214,13 +215,13 @@
                        (substring bare 0 (sub1 (string-length bare)))
                        bare))))
   (check-equal? (sort allowed-set string<?)
-                '(".github/workflows/cl5-b1-admitted-shadow.yml"
-                  "README.md"
-                  "artifacts/tier-ownership/v1.00.32-w0/ownership-matrix.json"
-                  "docs/reports/CL5-B1-ADMITTED-SHADOW-DESIGN.md"
-                  "docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json"
-                  "docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json"
-                  "tests/test-cl5-b1-admitted-shadow.rkt"))
+                (list ".github/workflows/cl5-b1-admitted-shadow.yml"
+                      "README.md"
+                      (format "artifacts/tier-ownership/~a-w0/ownership-matrix.json" (q-version))
+                      "docs/reports/CL5-B1-ADMITTED-SHADOW-DESIGN.md"
+                      "docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json"
+                      "docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json"
+                      "tests/test-cl5-b1-admitted-shadow.rkt"))
   (for ([forbidden (in-list (list "scripts/cl5/contract-escalation.rkt"
                                   "tests/.quick-admission.rktd"
                                   "scripts/cl5/contract-layer.rkt"
