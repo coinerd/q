@@ -31,7 +31,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.source-sha }}
           DISPATCH_SHA: ${{ github.sha }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
-          PINNED_SHA: 876a37d620218a5908491fb4bd394975777b9bad
+          PINNED_SHA: f00b5c7ecdbbec593f11561779a059b617b7e58d
         shell: bash
         run: |
           set -euo pipefail
@@ -40,7 +40,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git merge-base --is-ancestor "$PINNED_SHA" HEAD
           allowed='.github/workflows/cl5-b1-consumer-shadow.yml
-          docs/reports/CL5-B1-CONSUMER-SHADOW-DESIGN.md'
+          docs/reports/CL5-B1-CONSUMER-SHADOW-DESIGN.md
+          docs/reports/CL5-B1-CONSUMER-SHADOW-SELECTION.json
+          docs/reports/CL5-B1-CONSUMER-SHADOW-WORKLOAD.json'
           test "$(git diff --name-only "$PINNED_SHA" HEAD)" = "$allowed"
           test -z "$(git diff --name-only "$PINNED_SHA" HEAD -- \
             scripts/cl5/selector-origin-selection.rkt \
@@ -139,7 +141,7 @@ jobs:
 
       - name: Freeze and verify selector inputs
         env:
-          PINNED_SHA: 876a37d620218a5908491fb4bd394975777b9bad
+          PINNED_SHA: f00b5c7ecdbbec593f11561779a059b617b7e58d
           WORKLOAD_SHA256: ffe1e3dc560d7c3821e93645da36ea0378841ea3365aa11caca0894f32fff7bc
           SELECTION_FILE_SHA256: e4dd1347e42ce4b09f26e169ffa1b171d6ede78a6297f096f4611e9cd48839bf
           SELECTION_DIGEST: bd24468d925527c63441b3fe181b7c597f779a155cc4bb5b57476fd08e366aaa
@@ -174,7 +176,7 @@ jobs:
 
       - name: Run selected and comprehensive arms
         env:
-          PINNED_SHA: 876a37d620218a5908491fb4bd394975777b9bad
+          PINNED_SHA: f00b5c7ecdbbec593f11561779a059b617b7e58d
           SELECTION_DIGEST: bd24468d925527c63441b3fe181b7c597f779a155cc4bb5b57476fd08e366aaa
           CASE_ID: b1-retry-decision
         shell: bash
