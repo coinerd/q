@@ -35,16 +35,17 @@
   (define repo (make-temporary-file "cl5-repo-~a" 'directory))
   (define (git . args)
     (define-values (exit-code _out _err _t)
-      (run-captured (append (list "git" "-c" "user.email=cl5@example.invalid"
-                                  "-c" "user.name=CL5")
+      (run-captured (append (list "git" "-c" "user.email=cl5@example.invalid" "-c" "user.name=CL5")
                             args)
                     #:cwd repo
                     #:timeout-ms 60000))
-    (unless (equal? exit-code 0) (error 'git "failed: ~a" args)))
+    (unless (equal? exit-code 0)
+      (error 'git "failed: ~a" args)))
   (define (git-out . args)
     (define-values (exit-code out _err _t)
       (run-captured (append (list "git") args) #:cwd repo #:timeout-ms 60000))
-    (unless (equal? exit-code 0) (error 'git "failed: ~a" args))
+    (unless (equal? exit-code 0)
+      (error 'git "failed: ~a" args))
     (string-trim out))
   (git "init" "-q")
   (call-with-output-file (build-path repo "tracked.rkt")
@@ -85,8 +86,7 @@
     (check-exn #rx"not the configured arm revision"
                (lambda () (verify-worktree-state "/tmp/wt" "def" '() "abc")))
     (check-exn #rx"worktree is dirty"
-               (lambda ()
-                 (verify-worktree-state "/tmp/wt" "abc" (list " M scripts/x.rkt") "abc"))))
+               (lambda () (verify-worktree-state "/tmp/wt" "abc" (list " M scripts/x.rkt") "abc"))))
 
   (test-case "output inside the disposable worktree is rejected"
     (check-true (path-inside? "/tmp/wt/sessions" "/tmp/wt"))
@@ -101,17 +101,17 @@
      (lambda ()
        (define (git . args)
          (define-values (exit-code _out _err _t)
-           (run-captured (append (list "git" "-c" "user.email=cl5@example.invalid"
-                                       "-c" "user.name=CL5")
-                                 args)
-                         #:cwd repo
-                         #:timeout-ms 60000))
+           (run-captured
+            (append (list "git" "-c" "user.email=cl5@example.invalid" "-c" "user.name=CL5") args)
+            #:cwd repo
+            #:timeout-ms 60000))
          (unless (equal? exit-code 0)
            (error 'git "failed: ~a" args)))
        (define (git-out . args)
          (define-values (exit-code out _err _t)
            (run-captured (append (list "git") args) #:cwd repo #:timeout-ms 60000))
-         (unless (equal? exit-code 0) (error 'git "failed: ~a" args))
+         (unless (equal? exit-code 0)
+           (error 'git "failed: ~a" args))
          (string-trim out))
        (git "init" "-q")
        (call-with-output-file (build-path repo "tracked.rkt")
@@ -120,15 +120,12 @@
        (git "commit" "-q" "-m" "fixture")
        (define head (git-out "rev-parse" "HEAD"))
        ;; A primary checkout is refused without the explicit opt-in.
-       (check-exn #rx"primary checkout"
-                  (lambda () (worktree-preflight repo head)))
+       (check-exn #rx"primary checkout" (lambda () (worktree-preflight repo head)))
        ;; With the opt-in, a clean checkout at the right SHA passes.
-       (check-equal? (hash-ref (worktree-preflight repo head #:allow-primary? #t) 'head)
-                     head)
+       (check-equal? (hash-ref (worktree-preflight repo head #:allow-primary? #t) 'head) head)
        ;; Wrong SHA is rejected.
        (check-exn #rx"not the configured arm revision"
-                  (lambda ()
-                    (worktree-preflight repo (make-string 40 #\0) #:allow-primary? #t)))
+                  (lambda () (worktree-preflight repo (make-string 40 #\0) #:allow-primary? #t)))
        ;; Dirty tree is rejected.
        (call-with-output-file (build-path repo "tracked.rkt")
                               (lambda (out) (display "#lang racket/base\n;; dirty\n" out))
@@ -144,8 +141,7 @@
                                         #:allow-primary? #t
                                         #:session-dir (build-path repo "sessions"))))
        ;; Cleanup refuses a primary checkout without the opt-in.
-       (check-exn #rx"refusing to reset a primary checkout"
-                  (lambda () (reset-worktree! repo head)))
+       (check-exn #rx"refusing to reset a primary checkout" (lambda () (reset-worktree! repo head)))
        (reset-worktree! repo head #:allow-primary? #t)
        (check-equal? (git-out "rev-parse" "HEAD") head)
        (check-equal? (git-out "status" "--porcelain") ""))
@@ -181,90 +177,89 @@
 
   (test-case "write-series! publishes atomically and leaves no temp file"
     (define dir (make-temporary-file "cl5-atomic-~a" 'directory))
-    (dynamic-wind
-     void
-     (lambda ()
-       (define path (build-path dir "series.json"))
-       (define metadata (series-metadata config 'baseline #:host "host-a" #:n 1 #:rotation '(T1)))
-       (write-series! path metadata (list (hash 'task "T1" 'round 0)))
-       (check-true (file-exists? path))
-       (check-equal? (filter (lambda (name) (string-prefix? "." name))
-                             (map path->string (directory-list dir)))
-                     '()))
-     (lambda () (delete-directory/files dir))))
+    (dynamic-wind void
+                  (lambda ()
+                    (define path (build-path dir "series.json"))
+                    (define metadata
+                      (series-metadata config 'baseline #:host "host-a" #:n 1 #:rotation '(T1)))
+                    (write-series! path metadata (list (hash 'task "T1" 'round 0)))
+                    (check-true (file-exists? path))
+                    (check-equal? (filter (lambda (name) (string-prefix? "." name))
+                                          (map path->string (directory-list dir)))
+                                  '()))
+                  (lambda () (delete-directory/files dir))))
 
   (test-case "run-series refuses series output inside the disposable worktree"
     (define-values (repo head _git git-out) (make-git-fixture))
-    (dynamic-wind
-     void
-     (lambda ()
-       (define outside (make-temporary-file "cl5-series-out-~a" 'directory))
-       (define config* (hash-set config 'baseline-revision head))
-       ;; Series output inside the checkout: refused before any session.
-       (check-exn #rx"inside the disposable worktree"
+    (dynamic-wind void
                   (lambda ()
-                    (run-series '(T1)
-                                repo
-                                #:config config*
-                                #:arm 'baseline
-                                #:n 1
-                                #:session-dir (build-path outside "sessions")
-                                #:out-dir (build-path repo "reports")
-                                #:models (list (cons "deepseek" "deepseek-flash"))
-                                #:cli-version "1.6.0"
-                                #:host "host-a"
-                                #:allow-primary? #t)))
-       ;; The refusal did not launch pi, write a checkpoint, or dirty the tree.
-       (check-false (directory-exists? (build-path repo "reports")))
-       (check-equal? (git-out "status" "--porcelain") "")
-       ;; Session dir inside the checkout is refused the same way.
-       (check-exn #rx"inside the disposable worktree"
-                  (lambda ()
-                    (run-series '(T1)
-                                repo
-                                #:config config*
-                                #:arm 'baseline
-                                #:n 1
-                                #:session-dir (build-path repo "sessions")
-                                #:out-dir outside
-                                #:models (list (cons "deepseek" "deepseek-flash"))
-                                #:cli-version "1.6.0"
-                                #:host "host-a"
-                                #:allow-primary? #t)))
-       (check-false (directory-exists? (build-path repo "sessions"))))
-     (lambda () (delete-directory/files repo))))
+                    (define outside (make-temporary-file "cl5-series-out-~a" 'directory))
+                    (define config* (hash-set config 'baseline-revision head))
+                    ;; Series output inside the checkout: refused before any session.
+                    (check-exn #rx"inside the disposable worktree"
+                               (lambda ()
+                                 (run-series '(T1)
+                                             repo
+                                             #:config config*
+                                             #:arm 'baseline
+                                             #:n 1
+                                             #:session-dir (build-path outside "sessions")
+                                             #:out-dir (build-path repo "reports")
+                                             #:models (list (cons "deepseek" "deepseek-flash"))
+                                             #:cli-version "1.6.0"
+                                             #:host "host-a"
+                                             #:allow-primary? #t)))
+                    ;; The refusal did not launch pi, write a checkpoint, or dirty the tree.
+                    (check-false (directory-exists? (build-path repo "reports")))
+                    (check-equal? (git-out "status" "--porcelain") "")
+                    ;; Session dir inside the checkout is refused the same way.
+                    (check-exn #rx"inside the disposable worktree"
+                               (lambda ()
+                                 (run-series '(T1)
+                                             repo
+                                             #:config config*
+                                             #:arm 'baseline
+                                             #:n 1
+                                             #:session-dir (build-path repo "sessions")
+                                             #:out-dir outside
+                                             #:models (list (cons "deepseek" "deepseek-flash"))
+                                             #:cli-version "1.6.0"
+                                             #:host "host-a"
+                                             #:allow-primary? #t)))
+                    (check-false (directory-exists? (build-path repo "sessions"))))
+                  (lambda () (delete-directory/files repo))))
 
   (test-case "an existing series refuses silent restart and resumes only on request"
     (define-values (repo head _git _git-out) (make-git-fixture))
     (define outside (make-temporary-file "cl5-resume-out-~a" 'directory))
-    (dynamic-wind
-     void
-     (lambda ()
-       (define config* (hash-set config 'baseline-revision head))
-       (define metadata (series-metadata config* 'baseline #:host "host-a" #:n 1 #:rotation '(T1)))
-       (define path (series-path-for 'baseline head outside))
-       (write-series! path metadata (list (hash 'task "T1" 'round 0 'arm "baseline")))
-       (define (run #:resume? [resume? #f])
-         (run-series '(T1)
-                     repo
-                     #:config config*
-                     #:arm 'baseline
-                     #:n 1
-                     #:session-dir (build-path outside "sessions")
-                     #:out-dir outside
-                     #:models (list (cons "deepseek" "deepseek-flash"))
-                     #:cli-version "1.6.0"
-                     #:host "host-a"
-                     #:allow-primary? #t
-                     #:resume? resume?))
-       ;; Without #:resume? the runner refuses instead of duplicating trials.
-       (check-exn #rx"series already holds trials" (lambda () (run)))
-       ;; With #:resume? #t the completed (round, task) pair is skipped, so no
-       ;; session is launched for the same workload.
-       (check-equal? (hash-ref (run #:resume? #t) 'trial-count) 1))
-     (lambda ()
-       (delete-directory/files repo)
-       (delete-directory/files outside))))
+    (dynamic-wind void
+                  (lambda ()
+                    (define config* (hash-set config 'baseline-revision head))
+                    (define metadata
+                      (series-metadata config* 'baseline #:host "host-a" #:n 1 #:rotation '(T1)))
+                    (define path (series-path-for 'baseline head outside))
+                    (write-series! path metadata (list (hash 'task "T1" 'round 0 'arm "baseline")))
+                    (define (run #:resume? [resume? #f])
+                      (run-series '(T1)
+                                  repo
+                                  #:config config*
+                                  #:arm 'baseline
+                                  #:n 1
+                                  #:session-dir (build-path outside "sessions")
+                                  #:out-dir outside
+                                  #:models (list (cons "deepseek" "deepseek-flash"))
+                                  #:cli-version "1.6.0"
+                                  #:host "host-a"
+                                  #:allow-primary? #t
+                                  #:resume? resume?))
+                    ;; Without #:resume? the runner refuses instead of duplicating trials.
+                    (check-exn #rx"series already holds trials" (lambda () (run)))
+                    ;; With #:resume? #t the completed (round, task) pair is skipped, so no
+                    ;; session is launched for the same workload.
+                    (check-equal? (hash-ref (run #:resume? #t) 'trial-count) 1))
+                  (lambda ()
+                    (delete-directory/files repo)
+                    (delete-directory/files outside))))
 
   (test-case "write-series! checkpoints metadata and completed trials"
     (define dir (make-temporary-file "cl5-series-~a" 'directory))
@@ -287,4 +282,8 @@
        (define rewritten (string->jsexpr (file->string path)))
        (check-equal? (length (hash-ref rewritten 'trials)) 3)
        (check-equal? (hash-ref (last (hash-ref rewritten 'trials)) 'task) "T2"))
-     (lambda () (delete-directory/files dir)))))
+     (lambda () (delete-directory/files dir))))
+  (test-case "->jsexpr publishes oracle field pairs"
+    (define value (->jsexpr (hash 'reasons (list (cons "kind" #f) (cons "route" "none")))))
+    (define published (string->jsexpr (jsexpr->string value)))
+    (check-equal? (hash-ref published 'reasons) (list (list "kind" #f) (list "route" "none")))))

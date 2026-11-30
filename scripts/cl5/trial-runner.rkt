@@ -483,6 +483,9 @@
        (values key (->jsexpr val)))]
     [(symbol? value) (symbol->string value)]
     [(list? value) (map ->jsexpr value)]
+    ;; Oracle reasons use dotted field/value pairs; publish them as two-element
+    ;; arrays instead of letting jsexpr->string reject a live trial record.
+    [(pair? value) (list (->jsexpr (car value)) (->jsexpr (cdr value)))]
     [(path? value) (path->string value)]
     [else value]))
 
