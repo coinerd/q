@@ -1,0 +1,251 @@
+{
+  "base": "12c21a1c86ea7b90f4369cfbc2d2525893087de0",
+  "experiment": "CL5-W3-E1",
+  "manifest_freeze": "360657c422fea32824608d6b40247ad387b9979dab7dc29efac71f8c3e8a7b28",
+  "preregistration": "34a8b89ec519ae1bf51043dcd01db683c9a65ddf",
+  "records": [
+    {
+      "class": "guard-inversion",
+      "id": "S1-guard-inversion-21",
+      "modules": [
+        "agent/blackboard-follower.rkt"
+      ],
+      "operators": [
+        "guard-and-or"
+      ],
+      "patch_sha256": "dc4d377496ce0783fcb3d90a33a34a9e298c3b41806a8be270a6758e3878f0e3",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S1"
+    },
+    {
+      "class": "boundary-shift",
+      "id": "S1-boundary-shift-3",
+      "modules": [
+        "agent/event-json.rkt"
+      ],
+      "operators": [
+        "boundary-comparison"
+      ],
+      "patch_sha256": "0e616c00784400d1b0f6c64939b224f8ad4da00b29c91b649addb04ff7ccb64c",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S1"
+    },
+    {
+      "apply": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "",
+        "wall_ms": 8
+      },
+      "baseline": {
+        "tests/test-agent-loop-fsm.rkt": {
+          "exit": 0,
+          "stderr": "",
+          "stdout": "raco test: \"tests/test-agent-loop-fsm.rkt\"\n17 success(es) 0 failure(s) 0 error(s) 17 test(s) run\n0\n17 tests passed\n",
+          "wall_ms": 1786
+        }
+      },
+      "class": "error-path-removal",
+      "dirty_after_restore": "",
+      "failed_tests": [],
+      "failure_count": 0,
+      "id": "S1-error-path-removal-13",
+      "modules": [
+        "agent/loop-fsm.rkt"
+      ],
+      "mutant": {
+        "tests/test-agent-loop-fsm.rkt": {
+          "exit": 0,
+          "stderr": "",
+          "stdout": "raco test: \"tests/test-agent-loop-fsm.rkt\"\n17 success(es) 0 failure(s) 0 error(s) 17 test(s) run\n0\n17 tests passed\n",
+          "wall_ms": 1534
+        }
+      },
+      "operators": [
+        "error-raise-to-return"
+      ],
+      "patch_sha256": "62554e07f818d330c77d94e7af09f9f7cbf7bd57d4f9bdc820cfa1c3d8184a76",
+      "reference_surface": [
+        "tests/test-agent-loop-fsm.rkt"
+      ],
+      "restore": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "",
+        "wall_ms": 5
+      },
+      "status": "no-failure",
+      "stratum": "S1",
+      "wall_ms": 3320
+    },
+    {
+      "class": "vocabulary-keyword-change",
+      "id": "S1-vocabulary-keyword-change-31",
+      "modules": [
+        "agent/roles/base.rkt"
+      ],
+      "operators": [
+        "vocabulary-quoted"
+      ],
+      "patch_sha256": "ec777773ab957ca34cbac1e75d3974030879085027f36660ed0885c8155780b7",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S1"
+    },
+    {
+      "class": "guard-inversion",
+      "id": "S2-guard-inversion-57",
+      "modules": [
+        "agent/blackboard-follower.rkt"
+      ],
+      "operators": [
+        "guard-and-or"
+      ],
+      "patch_sha256": "5d3cc35cac1e8613422f3d350a636ebf11f9664c27421a2ce6e5a69d07bec354",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S2"
+    },
+    {
+      "class": "boundary-shift",
+      "id": "S2-boundary-shift-44",
+      "modules": [
+        "agent/loop-messages.rkt"
+      ],
+      "operators": [
+        "boundary-comparison"
+      ],
+      "patch_sha256": "cc57c90742d058e18841f1d7b81ee9bcbc991045179402e9edf8f25acc5ea952",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S2"
+    },
+    {
+      "baseline": {
+        "tests/test-gsd-author-repair-go.rkt": {
+          "exit": null,
+          "stderr": "Preparing worktree (detached HEAD 21168c1)\nPreparing worktree (detached HEAD 822cf13)\n",
+          "stdout": "raco test: (submod \"tests/test-gsd-author-repair-go.rkt\" test)\n",
+          "timeout": true,
+          "wall_ms": 180089
+        },
+        "tests/test-gsd-go-orchestrator.rkt": {
+          "exit": null,
+          "stderr": "",
+          "stdout": "raco test: \"tests/test-gsd-go-orchestrator.rkt\"\n\u0007\u0007\u0007\u0007\u0007\u0007\u0007\u0007\u0007",
+          "timeout": true,
+          "wall_ms": 180099
+        },
+        "tests/test-gsd-lost-author-finish-contract.rkt": {
+          "exit": null,
+          "stderr": "Preparing worktree (detached HEAD ac2ba1f)\nPreparing worktree (detached HEAD 425dee8)\n",
+          "stdout": "raco test: (submod \"tests/test-gsd-lost-author-finish-contract.rkt\" test)\n",
+          "timeout": true,
+          "wall_ms": 180052
+        },
+        "tests/test-gsd-review-runtime.rkt": {
+          "exit": 0,
+          "stderr": "",
+          "stdout": "raco test: (submod \"tests/test-gsd-review-runtime.rkt\" test)\nraco test: (submod \"/home/user/src/q-agent/wt-cl5-e1-run/tests/test-gsd-review-runtime.rkt\" test)\n15 tests passed\n1 test passed\n",
+          "wall_ms": 173498
+        }
+      },
+      "class": "error-path-removal",
+      "id": "S2-error-path-removal-53",
+      "modules": [
+        "extensions/gsd/campaign-budgets.rkt"
+      ],
+      "operators": [
+        "error-raise-to-return"
+      ],
+      "patch_sha256": "69b277883203256047ab97e73652d6e21f51d3299a94e6e1ce76e34f16b9e59a",
+      "reference_surface": [
+        "tests/test-gsd-author-repair-go.rkt",
+        "tests/test-gsd-go-orchestrator.rkt",
+        "tests/test-gsd-review-runtime.rkt",
+        "tests/test-gsd-lost-author-finish-contract.rkt"
+      ],
+      "status": "baseline-surface-failure",
+      "stratum": "S2"
+    },
+    {
+      "class": "mixed",
+      "id": "S2-mixed-70",
+      "modules": [
+        "agent/loop-phases.rkt"
+      ],
+      "operators": [
+        "boundary-comparison",
+        "guard-literal"
+      ],
+      "patch_sha256": "88f59289641ccc1403e8df214dfbb027c0a810d048b963b9357a24ecbf843027",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S2"
+    },
+    {
+      "class": "guard-inversion",
+      "id": "S3-guard-inversion-101",
+      "modules": [
+        "agent/distributed/remote-executor.rkt",
+        "agent/distributed/remote-ipc.rkt"
+      ],
+      "operators": [
+        "guard-literal"
+      ],
+      "patch_sha256": "41d69a13a8151baf459ac8721a5dac30eb62571942de0c8c4467345cb9c05ba2",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S3"
+    },
+    {
+      "class": "boundary-shift",
+      "id": "S3-boundary-shift-83",
+      "modules": [
+        "agent/iteration/loop-phases.rkt",
+        "agent/loop-dispatch.rkt"
+      ],
+      "operators": [
+        "boundary-comparison"
+      ],
+      "patch_sha256": "3b60133dd484093f5a3f94f398f5b5200c04ef82f716fa46af318688c7165b51",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S3"
+    },
+    {
+      "class": "vocabulary-keyword-change",
+      "id": "S3-vocabulary-keyword-change-115",
+      "modules": [
+        "agent/verification/verifier-types.rkt",
+        "extensions/compact-context.rkt"
+      ],
+      "operators": [
+        "vocabulary-quoted"
+      ],
+      "patch_sha256": "8982db907af5e6b7bdb4c0b55c0b13b7c9830d1a485a7eeefd5a91d7a8bdcea3",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S3"
+    },
+    {
+      "class": "mixed",
+      "id": "S3-mixed-112",
+      "modules": [
+        "agent/iteration/loop-config.rkt",
+        "agent/roles/base.rkt"
+      ],
+      "operators": [
+        "guard-literal",
+        "vocabulary-quoted"
+      ],
+      "patch_sha256": "47676690d41e2507e1c7d2f74e7bce97411c1e37f413d915c36eac9004380d41",
+      "reference_surface": [],
+      "status": "no-reference-tests",
+      "stratum": "S3"
+    }
+  ],
+  "total_wall_ms": 717552
+}
