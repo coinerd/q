@@ -107,7 +107,10 @@
          ;; R3c (#9948): the W3 pure-production pilot owner moves to its
          ;; extracted pure module (delivery-outcome.rkt); its closure drops
          ;; from the delivery-coordinator graph to one near-zero-hit module.
-         "tests/test-gsd-delivery-stop-decision.rkt")))
+         "tests/test-gsd-delivery-stop-decision.rkt"
+         ;; B1 corrected retry-eligibility owner: pure closure, zero capability
+         ;; hits, and an already-required CI fast-lane detector.
+         "tests/test-gsd-delivery-retry-decision.rkt")))
 
 ;; The owner set as a function (parameterized for fixture tests; the
 ;; production value is the reviewed table).

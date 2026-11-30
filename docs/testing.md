@@ -95,9 +95,9 @@ it. Full sample tables, selected owners and baseline setup:
 | Focused red-green (`./qt quick <file>`) | pooled p50 2.0 s, p90 5.0 s — 21 samples over three small owners (tests/test-ansi.rkt 23 tests p90 2.2 s; tests/test-agent-state.rkt 7 tests p90 2.0 s; tests/test-gsd-campaign-decision-pure.rkt 6 tests p90 5.4 s) | ≤ 3 s — **missed** on the pooled p90: 17 of 21 samples are ≤ 2.2 s; the GSD owner misses because its fresh child recompiles a `typed/racket` closure from source each run (source-only loading), ≈ 3 s of child-side compile alone |
 | Committed attributable impact (`./qt quick --changed BASE..HEAD`) | per-area p90 12.5 s (TUI, 9 owners), 13.9 s (GSD, 9 owners), 25.4 s (agent, 11 owners) — 5 samples each | ≤ 15 s — **missed** for the agent hub sample: `agent/state.rkt` is a dependency hub, so the graph correctly fans out to 11 owners, two of which are heavy (≈ 13 s and ≈ 5.6 s alone) under source-only child loading |
 | Uncommitted attributable impact (`./qt quick --changed HEAD`) | per-area p90 12.5 s (TUI, 9 owners), 13.1 s (GSD, 9 owners), 25.2 s (agent, 12 owners) — 5/2/2 samples | ≤ 15 s — same verdict as the committed row: the fan-out, not the diff input, is the cost |
-| Admission refresh after an ordinary content edit | p50 1.6 s, p90 2.1 s — 5 samples of the production record (23 owners) | — (measured; a one-time step per edit that touches a closure file) |
-| Deliberate broad fallback (`./qt quick` after an escalation) | p50 22.4 s, p90 23.1 s — 3 samples (23 files / 228 tests) | — (reported separately, as required: an escalation runs the whole audited lane) |
-| Complete audited loop (`./qt quick`, no diff) | ≈ 22 s (23 files / 228 tests) | — |
+| Admission refresh after an ordinary content edit | p50 1.6 s, p90 2.1 s — 5 samples of the production record (24 owners) | — (measured; a one-time step per edit that touches a closure file) |
+| Deliberate broad fallback (`./qt quick` after an escalation) | p50 22.4 s, p90 23.1 s — 3 samples (24 files / 243 tests) | — (reported separately, as required: an escalation runs the whole audited lane) |
+| Complete audited loop (`./qt quick`, no diff) | ≈ 22 s (24 files / 243 tests) | — |
 
 An edit to an admitted owner's closure must be followed by one admission
 refresh before `quick` runs that owner again:
@@ -129,7 +129,7 @@ gap with a zero-test green. The verified behaviors:
   open): the diff is reproduced by the complete audited loop, never by
   nothing. Demonstrated on an untracked scratch module, then removed.
 - Owners with no `@covers` attribution of their own ride along in every
-  selection (fail open) — 2 of the 23 current owners, all deliberate:
+  selection (fail open) — 2 of the 24 current owners, all deliberate:
   - `tests/test-agent-memory-decoupling.rkt` is a recursive source-scan
     owner over layer directories (`runtime/`, `tui/`, `extensions/`, `llm/`,
     `agent/`, `util/`); a fixed module list would silently miss every newly
@@ -157,7 +157,7 @@ gap with a zero-test green. The verified behaviors:
 record (`tests/.quick-admission.rktd`): a versioned capability-denylist scan
 over each owner and its reviewed closure gates admission.
 `./qt quick --audit` prints the live report — `admitted`, `review-required`,
-`rejected`, with reasons (23 owners / 228 tests at the time of writing; the
+`rejected`, with reasons (24 owners / 243 tests at the time of writing; the
 audit view scans every candidate and costs ≈ 30 s). A
 stale record, a closure-structure change, or a denylist hit is
 `review-required`; `quick` refuses to run such an owner (exit 1), and
@@ -185,7 +185,7 @@ hits reviewed in `reviewed-hits`); R3c then extracted the pure
 R3d (#9948) retired the recursive arch source-scan owners and the v09945
 archival audit owners from `quick` — they keep their tier and `default`
 selection, so full CI still runs them.
-The audited set is now 23 owners / 228 tests. A future expansion must arrive as pure decision code
+The audited set is now 24 owners / 243 tests. A future expansion must arrive as pure decision code
 through this same reviewed scan-plus-record path — a metadata tag alone
 admits nothing, and integration contracts stay out of `quick` even when
 they carry `@speed fast`.
@@ -285,7 +285,7 @@ never used for a single-change claim.
 | Uncommitted attributable (`agent/state.rkt`) | `./qt quick --changed HEAD` | 8.621 s | 8.863 s | ≤ 15 s | PASS |
 | CLI startup | `./qt --help` | 0.913 s | 0.994 s | — | lazy `full-plan.rkt` load; baseline ~1.98 s |
 | CLI selection | `./qt quick --explain` | 1.705 s | 1.886 s | — | baseline ~3.26 s |
-| Broad fallback | `./qt quick` | 22.4 s | 23.1 s | — | 23 files / 228 tests; not a typical changed-code claim |
+| Broad fallback | `./qt quick` | 22.4 s | 23.1 s | — | 24 files / 243 tests; not a typical changed-code claim |
 
 Standard development workflow after this point:
 

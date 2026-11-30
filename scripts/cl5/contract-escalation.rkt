@@ -429,7 +429,17 @@
                       "extensions/gsd/go-orchestrator.rkt"
                       "extensions/gsd/delivery-finalize.rkt")
                 'tests
-                (list "tests/test-gsd-delivery-stop-decision.rkt"))))
+                (list "tests/test-gsd-delivery-stop-decision.rkt"))
+        (hasheq 'module
+                "extensions/gsd/delivery-retry-decision.rkt"
+                'kind
+                'protocol
+                'consumers
+                (list "extensions/gsd/review-checkpoint.rkt"
+                      "extensions/gsd/review-rejection.rkt"
+                      "extensions/gsd/delivery-journal.rkt")
+                'tests
+                (list "tests/test-gsd-delivery-retry-decision.rkt"))))
 
 ;; ---- repository adapter (read-only; no execution) ------------------------------------
 
