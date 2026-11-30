@@ -105,20 +105,19 @@
 ;; the measurement machinery is never a mutation target, so a mutant can never
 ;; rewrite the experiment that grades it.
 (define universe-prefixes
-  '("agent/"
-    "llm/"
-    "runtime/"
-    "tools/"
-    "util/"
-    "interfaces/"
-    "extensions/"
-    "cli/"
-    "sandbox/"
-    "wiring/"
-    "ui-core/"
-    "tui/"
-    "skills/"
-    "scripts/testing/"))
+  '("agent/" "llm/"
+             "runtime/"
+             "tools/"
+             "util/"
+             "interfaces/"
+             "extensions/"
+             "cli/"
+             "sandbox/"
+             "wiring/"
+             "ui-core/"
+             "tui/"
+             "skills/"
+             "scripts/testing/"))
 
 (define (forbidden-path? path)
   (or (regexp-match? #rx"^tests/" path)
@@ -147,114 +146,123 @@
 ;; the mutant stays lexically well formed (same symbol/string category) while
 ;; carrying the wrong contract word — the D5 failure mode.
 (define vocabulary-tokens
-  '("run-required"
-    "run-comprehensive"
-    "run-all"
-    "covered"
-    "escalate"
-    "unresolved"
-    "required"
-    "selected"
-    "comprehensive"
-    "unavailable"
-    "detected"))
+  '("run-required" "run-comprehensive"
+                   "run-all"
+                   "covered"
+                   "escalate"
+                   "unresolved"
+                   "required"
+                   "selected"
+                   "comprehensive"
+                   "unavailable"
+                   "detected"))
 
 (define vocabulary-substitutions
-  '(("run-required" . "run-comprehensive")
-    ("run-comprehensive" . "run-required")
-    ("run-all" . "run-required")
-    ("covered" . "escalate")
-    ("escalate" . "covered")
-    ("unresolved" . "covered")
-    ("required" . "selected")
-    ("selected" . "required")
-    ("comprehensive" . "required")
-    ("unavailable" . "detected")
-    ("detected" . "unavailable")))
+  '(("run-required" . "run-comprehensive") ("run-comprehensive" . "run-required")
+                                           ("run-all" . "run-required")
+                                           ("covered" . "escalate")
+                                           ("escalate" . "covered")
+                                           ("unresolved" . "covered")
+                                           ("required" . "selected")
+                                           ("selected" . "required")
+                                           ("comprehensive" . "required")
+                                           ("unavailable" . "detected")
+                                           ("detected" . "unavailable")))
 
 ;; Quotas: 2x the protocol minima (60 total, 20/stratum, 12/class).
 (define pure-quotas '(("S1" . 10) ("S2" . 8) ("S3" . 8)))
 (define mixed-quotas '(("S2" . 8) ("S3" . 8)))
-(define minima '((total . 60) (stratum . 20) (class . 12)))
-(define targets '((total . 120) (stratum . 40) (class . 24)))
+(define minima
+  '((total . 60) (stratum . 20)
+                 (class .
+                   12)))
+(define targets
+  '((total . 120) (stratum . 40)
+                  (class .
+                    24)))
 
-(define site-cap 3)        ; sites taken per (module, operator)
-(define module-cap 5)      ; candidates a single module may host
-(define context-lines 3)   ; unified-diff context
-(define merge-gap 7)       ; changed lines closer than this share one hunk block
+(define site-cap 3) ; sites taken per (module, operator)
+(define module-cap 5) ; candidates a single module may host
+(define context-lines 3) ; unified-diff context
+(define merge-gap 7) ; changed lines closer than this share one hunk block
 
 (define operator-table
-  (list (hash "id"
-              "guard-and-or"
-              "class"
-              "guard-inversion"
-              "rewrite"
-              "and <-> or on a recognized code carrier (boolean connective token; usually, but not provably, a guard test)"
-              "rationale"
-              (string-append "A conjunction becomes a disjunction (or the reverse): "
-                             "the condition it feeds is loosened or tightened without touching the paren "
-                             "structure, so the mutant still reads and compiles.")
-              "paren-neutral"
-              #t)
-        (hash "id"
-              "guard-literal"
-              "class"
-              "guard-inversion"
-              "rewrite"
-              "#t <-> #f on a recognized code carrier (boolean literal/type position; usually, but not provably, a guard test)"
-              "rationale"
-              (string-append "A boolean literal is inverted: where the literal is a guard or a "
-                             "default the decision it feeds flips, elsewhere the value is simply the "
-                             "wrong constant.")
-              "paren-neutral"
-              #t)
-        (hash "id"
-              "boundary-comparison"
-              "class"
-              "boundary-shift"
-              "rewrite"
-              "(< <= > >=) shift by one strictness step"
-              "rationale"
-              (string-append "A comparison moves across its own boundary (<-> <=, > <-> >=), which "
-                             "changes behaviour exactly at the boundary value.")
-              "paren-neutral"
-              #t)
-        (hash "id"
-              "error-raise-to-return"
-              "class"
-              "error-path-removal"
-              "rewrite"
-              "(error ...) / (raise ...) -> (values ...)"
-              "rationale"
-              (string-append "The raise site returns instead of failing: the error path is removed "
-                             "while every argument and the paren structure are preserved.")
-              "paren-neutral"
-              #t)
-        (hash "id"
-              "vocabulary-quoted"
-              "class"
-              "vocabulary-keyword-change"
-              "rewrite"
-              "one quoted contract keyword replaced by another member of the closed vocabulary"
-              "rationale"
-              (string-append "Contract/selection vocabulary carried as a quoted symbol is changed to "
-                             "a wrong but well-formed member of the same closed vocabulary.")
-              "paren-neutral"
-              #t)
-        (hash "id"
-              "vocabulary-string"
-              "class"
-              "vocabulary-keyword-change"
-              "rewrite"
-              "one string-literal contract keyword replaced by another member of the closed vocabulary"
-              "rationale"
-              "The same vocabulary change on a string carrier (escalation code, verdict label, schema keyword)."
-              "paren-neutral"
-              #t)))
+  (list
+   (hash
+    "id"
+    "guard-and-or"
+    "class"
+    "guard-inversion"
+    "rewrite"
+    "and <-> or on a recognized code carrier (boolean connective token; usually, but not provably, a guard test)"
+    "rationale"
+    (string-append "A conjunction becomes a disjunction (or the reverse): "
+                   "the condition it feeds is loosened or tightened without touching the paren "
+                   "structure, so the mutant still reads and compiles.")
+    "paren-neutral"
+    #t)
+   (hash
+    "id"
+    "guard-literal"
+    "class"
+    "guard-inversion"
+    "rewrite"
+    "#t <-> #f on a recognized code carrier (boolean literal/type position; usually, but not provably, a guard test)"
+    "rationale"
+    (string-append "A boolean literal is inverted: where the literal is a guard or a "
+                   "default the decision it feeds flips, elsewhere the value is simply the "
+                   "wrong constant.")
+    "paren-neutral"
+    #t)
+   (hash "id"
+         "boundary-comparison"
+         "class"
+         "boundary-shift"
+         "rewrite"
+         "(< <= > >=) shift by one strictness step"
+         "rationale"
+         (string-append "A comparison moves across its own boundary (<-> <=, > <-> >=), which "
+                        "changes behaviour exactly at the boundary value.")
+         "paren-neutral"
+         #t)
+   (hash "id"
+         "error-raise-to-return"
+         "class"
+         "error-path-removal"
+         "rewrite"
+         "(error ...) / (raise ...) -> (values ...)"
+         "rationale"
+         (string-append "The raise site returns instead of failing: the error path is removed "
+                        "while every argument and the paren structure are preserved.")
+         "paren-neutral"
+         #t)
+   (hash "id"
+         "vocabulary-quoted"
+         "class"
+         "vocabulary-keyword-change"
+         "rewrite"
+         "one quoted contract keyword replaced by another member of the closed vocabulary"
+         "rationale"
+         (string-append "Contract/selection vocabulary carried as a quoted symbol is changed to "
+                        "a wrong but well-formed member of the same closed vocabulary.")
+         "paren-neutral"
+         #t)
+   (hash
+    "id"
+    "vocabulary-string"
+    "class"
+    "vocabulary-keyword-change"
+    "rewrite"
+    "one string-literal contract keyword replaced by another member of the closed vocabulary"
+    "rationale"
+    "The same vocabulary change on a string carrier (escalation code, verdict label, schema keyword)."
+    "paren-neutral"
+    #t)))
 
 ;; ---- text utilities ---------------------------------------------------------------
 
-(define (sha256-text text) (sha256-hex (string->bytes/utf-8 text)))
+(define (sha256-text text)
+  (sha256-hex (string->bytes/utf-8 text)))
 
 (define (split-text-lines text)
   (define length* (string-length text))
@@ -269,15 +277,16 @@
 
 (define (join-lines lines final-newline?)
   (define body (string-join lines "\n"))
-  (if final-newline? (string-append body "\n") body))
+  (if final-newline?
+      (string-append body "\n")
+      body))
 
 (define (strip-language-line text)
   ;; `read` cannot handle `#lang` outside a module context; the directive carries
   ;; no structural information, so it is dropped before the structural read.
   (define lines (string-split text "\n" #:trim? #f))
   (cond
-    [(and (pair? lines) (regexp-match? #px"^#lang " (car lines)))
-     (string-join (cdr lines) "\n")]
+    [(and (pair? lines) (regexp-match? #px"^#lang " (car lines))) (string-join (cdr lines) "\n")]
     [else text]))
 
 (define (read-datums text)
@@ -286,15 +295,22 @@
   (define in (open-input-string (strip-language-line text)))
   (let loop ([count 0])
     (define datum (read in))
-    (if (eof-object? datum) count (loop (add1 count)))))
+    (if (eof-object? datum)
+        count
+        (loop (add1 count)))))
 
 (define (group-by-string key items)
   ;; `items` must be sorted by `key`; returns ((key . items) ...) in order with
   ;; each group's items in their original order.
-  (let loop ([items items] [current-key #f] [current '()] [acc '()])
+  (let loop ([items items]
+             [current-key #f]
+             [current '()]
+             [acc '()])
     (cond
       [(null? items)
-       (reverse (if current-key (cons (cons current-key (reverse current)) acc) acc))]
+       (reverse (if current-key
+                    (cons (cons current-key (reverse current)) acc)
+                    acc))]
       [else
        (define k (key (car items)))
        (cond
@@ -304,7 +320,9 @@
           (loop (cdr items)
                 k
                 (list (car items))
-                (if current-key (cons (cons current-key (reverse current)) acc) acc))])])))
+                (if current-key
+                    (cons (cons current-key (reverse current)) acc)
+                    acc))])])))
 
 (define (alist->table pairs)
   (for/fold ([acc (hash)]) ([pair (in-list pairs)])
@@ -335,7 +353,10 @@
       (cond
         [(eq? mode 'code)
          (cond
-           [(char=? ch #\;) (vector-set! kinds i 2) (set! mode 'comment) (loop (add1 i))]
+           [(char=? ch #\;)
+            (vector-set! kinds i 2)
+            (set! mode 'comment)
+            (loop (add1 i))]
            [(and (char=? ch #\#) next (char=? next #\|))
             (vector-set! kinds i 2)
             (vector-set! kinds (add1 i) 2)
@@ -353,26 +374,62 @@
             (vector-set! kinds i 0)
             (vector-set! kinds (add1 i) 0)
             (loop (+ i 2))]
-           [(char=? ch #\|) (vector-set! kinds i 1) (set! mode 'bar) (set! escaped? #f) (loop (add1 i))]
-           [(char=? ch #\") (vector-set! kinds i 3) (set! mode 'string) (set! escaped? #f) (loop (add1 i))]
-           [else (vector-set! kinds i 0) (loop (add1 i))])]
+           [(char=? ch #\|)
+            (vector-set! kinds i 1)
+            (set! mode 'bar)
+            (set! escaped? #f)
+            (loop (add1 i))]
+           [(char=? ch #\")
+            (vector-set! kinds i 3)
+            (set! mode 'string)
+            (set! escaped? #f)
+            (loop (add1 i))]
+           [else
+            (vector-set! kinds i 0)
+            (loop (add1 i))])]
         [(eq? mode 'comment)
          (vector-set! kinds i 2)
-         (when (char=? ch #\newline) (set! mode 'code))
+         (when (char=? ch #\newline)
+           (set! mode 'code))
          (loop (add1 i))]
         [(eq? mode 'string)
          (cond
-           [escaped? (vector-set! kinds i 1) (set! escaped? #f) (loop (add1 i))]
-           [(char=? ch #\\) (vector-set! kinds i 1) (set! escaped? #t) (loop (add1 i))]
-           [(char=? ch #\") (vector-set! kinds i 3) (set! mode 'code) (loop (add1 i))]
-           [(char=? ch #\newline) (vector-set! kinds i 2) (set! mode 'code) (loop (add1 i))]
-           [else (vector-set! kinds i 1) (loop (add1 i))])]
+           [escaped?
+            (vector-set! kinds i 1)
+            (set! escaped? #f)
+            (loop (add1 i))]
+           [(char=? ch #\\)
+            (vector-set! kinds i 1)
+            (set! escaped? #t)
+            (loop (add1 i))]
+           [(char=? ch #\")
+            (vector-set! kinds i 3)
+            (set! mode 'code)
+            (loop (add1 i))]
+           [(char=? ch #\newline)
+            (vector-set! kinds i 2)
+            (set! mode 'code)
+            (loop (add1 i))]
+           [else
+            (vector-set! kinds i 1)
+            (loop (add1 i))])]
         [(eq? mode 'bar)
          (cond
-           [escaped? (vector-set! kinds i 1) (set! escaped? #f) (loop (add1 i))]
-           [(char=? ch #\\) (vector-set! kinds i 1) (set! escaped? #t) (loop (add1 i))]
-           [(char=? ch #\|) (vector-set! kinds i 1) (set! mode 'code) (loop (add1 i))]
-           [else (vector-set! kinds i 1) (loop (add1 i))])]
+           [escaped?
+            (vector-set! kinds i 1)
+            (set! escaped? #f)
+            (loop (add1 i))]
+           [(char=? ch #\\)
+            (vector-set! kinds i 1)
+            (set! escaped? #t)
+            (loop (add1 i))]
+           [(char=? ch #\|)
+            (vector-set! kinds i 1)
+            (set! mode 'code)
+            (loop (add1 i))]
+           [else
+            (vector-set! kinds i 1)
+            (loop (add1 i))])]
         [else ;; block comment
          (cond
            [(and (char=? ch #\#) next (char=? next #\|))
@@ -384,15 +441,20 @@
             (vector-set! kinds i 2)
             (vector-set! kinds (add1 i) 2)
             (set! depth (sub1 depth))
-            (when (zero? depth) (set! mode 'code))
+            (when (zero? depth)
+              (set! mode 'code))
             (loop (+ i 2))]
-           [else (vector-set! kinds i 2) (loop (add1 i))])])))
+           [else
+            (vector-set! kinds i 2)
+            (loop (add1 i))])])))
   kinds)
 
 (define (line-masks text)
   (define kinds (text-kind-vector text))
   (define-values (lines _final?) (split-text-lines text))
-  (let loop ([lines lines] [offset 0] [acc '()])
+  (let loop ([lines lines]
+             [offset 0]
+             [acc '()])
     (cond
       [(null? lines) (reverse acc)]
       [else
@@ -405,13 +467,15 @@
   (and (>= start 0)
        (<= end (vector-length mask))
        (<= start end)
-       (for/and ([i (in-range start end)]) (zero? (vector-ref mask i)))))
+       (for/and ([i (in-range start end)])
+         (zero? (vector-ref mask i)))))
 
 (define (string-span? mask start end)
   (and (>= start 0)
        (<= end (vector-length mask))
        (<= start end)
-       (for/and ([i (in-range start end)]) (= 1 (vector-ref mask i)))))
+       (for/and ([i (in-range start end)])
+         (= 1 (vector-ref mask i)))))
 
 (define (delimiter-at? mask i)
   (and (>= i 0) (< i (vector-length mask)) (= 3 (vector-ref mask i))))
@@ -431,12 +495,14 @@
   (pregexp (format "(^|[\\s('])(~a)(?![\\w-])" (string-join vocabulary-tokens "|"))))
 (define string-literal-rx #px"\"([^\"\\\\]*)\"")
 
-(define binding-header-rx #px"\\((define|define/contract|define-values|lambda|case-lambda)\\s+\\(?\\s*$")
+(define binding-header-rx
+  #px"\\((define|define/contract|define-values|lambda|case-lambda)\\s+\\(?\\s*$")
 
 (define (match-groups rx line)
   ;; list of (full-span group-spans ...) per match, offsets in `line`.
   (define length* (string-length line))
-  (let loop ([pos 0] [acc '()])
+  (let loop ([pos 0]
+             [acc '()])
     (cond
       [(>= pos length*) (reverse acc)]
       [else
@@ -445,9 +511,10 @@
          [(not m) (reverse acc)]
          [else
           (define full (car m))
-          (define next (if (= (car full) (cdr full))
-                           (add1 (cdr full))
-                           (max (cdr full) (add1 (car full)))))
+          (define next
+            (if (= (car full) (cdr full))
+                (add1 (cdr full))
+                (max (cdr full) (add1 (car full)))))
           (loop (min next length*) (cons m acc))])])))
 
 (define (scan-and-or line mask)
@@ -498,7 +565,8 @@
 
 (define (scan-vocabulary-string line mask)
   (for/list ([m (in-list (match-groups string-literal-rx line))]
-             #:when (let ([full (car m)] [content (last m)])
+             #:when (let ([full (car m)]
+                          [content (last m)])
                       (and (delimiter-at? mask (car full))
                            (delimiter-at? mask (sub1 (cdr full)))
                            (string-span? mask (car content) (cdr content))
@@ -538,13 +606,16 @@
   (define-values (lines final?) (split-text-lines text))
   (define masks (line-masks text))
   (define rejected (make-hash))
-  (define (reject! reason) (hash-update! rejected reason add1 0))
+  (define (reject! reason)
+    (hash-update! rejected reason add1 0))
   (define sites '())
   ;; One cap budget per (module, operator): the hash lives OUTSIDE the line loop so
   ;; `site-cap` bounds the operator's sites for the whole module, not per line.
   (define per-operator (make-hash))
-  (for ([line (in-list lines)] [mask (in-list masks)] [index (in-naturals 1)])
-    (define used '())              ; spans already rewritten on this line
+  (for ([line (in-list lines)]
+        [mask (in-list masks)]
+        [index (in-naturals 1)])
+    (define used '()) ; spans already rewritten on this line
     (for ([op (in-list operators)])
       (define op-id (car op))
       (define class (cadr op))
@@ -553,24 +624,22 @@
         (match-define (list start end replacement) triple)
         (cond
           [(overlaps? used start end) (reject! "overlapping-site")]
-          [(>= (hash-ref per-operator op-id 0) site-cap)
-           (reject! "site-cap")]
+          [(>= (hash-ref per-operator op-id 0) site-cap) (reject! "site-cap")]
           [else
            (set! used (cons (cons start end) used))
            (hash-update! per-operator op-id add1 0)
-           (set! sites
-                 (cons (site path
-                             index
-                             start
-                             op-id
-                             class
-                             (substring line start end)
-                             replacement
-                             line
-                             (string-append (substring line 0 start)
-                                            replacement
-                                            (substring line end)))
-                       sites))]))))
+           (set!
+            sites
+            (cons (site path
+                        index
+                        start
+                        op-id
+                        class
+                        (substring line start end)
+                        replacement
+                        line
+                        (string-append (substring line 0 start) replacement (substring line end)))
+                  sites))]))))
   (values (sort sites site<?) rejected))
 
 ;; ---- strata (single classification authority) -------------------------------------
@@ -579,8 +648,9 @@
   ;; module -> (listof test paths), from the pinned coverage manifest blob.
   ;; Delegated to the frozen W3 cone definition: a module with a declared owner
   ;; detector belongs to that owner's cone, otherwise it is its own cone.
-  (define manifest (with-handlers ([exn:fail? (lambda (e) (error 'coverage-manifest "~a" (exn-message e)))])
-                     (read-json (open-input-string coverage-text))))
+  (define manifest
+    (with-handlers ([exn:fail? (lambda (e) (error 'coverage-manifest "~a" (exn-message e)))])
+      (read-json (open-input-string coverage-text))))
   (define entries (hash-ref manifest 'entries '()))
   (for/fold ([acc (hash)]) ([entry (in-list entries)])
     (define test (hash-ref entry 'test ""))
@@ -591,7 +661,9 @@
   (cone-key module owner-map))
 
 (define (classify-stratum hunks owner-map)
-  (define cones (unique-sorted (for/list ([h (in-list hunks)]) (cone-of owner-map (site-path h)))))
+  (define cones
+    (unique-sorted (for/list ([h (in-list hunks)])
+                     (cone-of owner-map (site-path h)))))
   (cond
     [(> (length cones) 1) "S3"]
     [(= (length hunks) 1) "S1"]
@@ -603,14 +675,22 @@
   (sort (filter (lambda (s) (string=? (site-class s) class)) sites) site<?))
 
 (define (module-paths sites)
-  (unique-sorted (for/list ([s (in-list sites)]) (site-path s))))
+  (unique-sorted (for/list ([s (in-list sites)])
+                   (site-path s))))
 
 (define (sites-at sites path)
-  (for/list ([s (in-list sites)] #:when (string=? (site-path s) path)) s))
+  (for/list ([s (in-list sites)]
+             #:when (string=? (site-path s) path))
+    s))
 
-(define (take-up items n) (if (> (length items) n) (take items n) items))
+(define (take-up items n)
+  (if (> (length items) n)
+      (take items n)
+      items))
 
-(define operator-order (for/list ([op (in-list operators)]) (car op)))
+(define operator-order
+  (for/list ([op (in-list operators)])
+    (car op)))
 
 (define (order-sites-by-operator sites)
   ;; Prefer operator diversity inside a module: a class that has two carriers
@@ -620,17 +700,18 @@
         (lambda (a b)
           (define ia (or (index-of operator-order (site-op a)) 0))
           (define ib (or (index-of operator-order (site-op b)) 0))
-          (or (< ia ib)
-              (and (= ia ib) (site<? a b))))))
+          (or (< ia ib) (and (= ia ib) (site<? a b))))))
 
 (define (disjoint-pairs items)
-  (let loop ([items items] [acc '()])
+  (let loop ([items items]
+             [acc '()])
     (cond
       [(or (null? items) (null? (cdr items))) (reverse acc)]
       [else (loop (cddr items) (cons (list (car items) (cadr items)) acc))])))
 
 (define (consecutive-pairs items)
-  (let loop ([items items] [acc '()])
+  (let loop ([items items]
+             [acc '()])
     (cond
       [(or (null? items) (null? (cdr items))) (reverse acc)]
       [else (loop (cdr items) (cons (list (car items) (cadr items)) acc))])))
@@ -649,21 +730,20 @@
     (list site)))
 
 (define (s2-stream sites owner-map)
-  (append
-   (for*/list ([path (in-list (module-paths sites))]
-               [pair (in-list (disjoint-pairs (take-up (order-sites-by-operator (sites-at sites path)) 4)))])
-     pair)
-   (for*/list ([group (in-list (owner-groups sites owner-map))]
-               #:when (>= (length (cdr group)) 2)
-               [pair (in-list (disjoint-pairs (take-up (cdr group) 4)))])
-     (list (car (sites-at sites (car pair))) (car (sites-at sites (cadr pair)))))))
+  (append (for*/list ([path (in-list (module-paths sites))]
+                      [pair (in-list (disjoint-pairs
+                                      (take-up (order-sites-by-operator (sites-at sites path)) 4)))])
+            pair)
+          (for*/list ([group (in-list (owner-groups sites owner-map))]
+                      #:when (>= (length (cdr group)) 2)
+                      [pair (in-list (disjoint-pairs (take-up (cdr group) 4)))])
+            (list (car (sites-at sites (car pair))) (car (sites-at sites (cadr pair)))))))
 
 (define (next-different-cone paths path owner-map index)
   (let loop ([i (add1 index)])
     (cond
       [(>= i (length paths)) #f]
-      [(string=? (cone-of owner-map (list-ref paths i)) (cone-of owner-map path))
-       (loop (add1 i))]
+      [(string=? (cone-of owner-map (list-ref paths i)) (cone-of owner-map path)) (loop (add1 i))]
       [else (list-ref paths i)])))
 
 (define (s3-stream sites owner-map)
@@ -675,12 +755,11 @@
           (car (sites-at sites (next-different-cone paths path owner-map index))))))
 
 (define mixed-pairs
-  '(("guard-inversion" "boundary-shift")
-    ("boundary-shift" "error-path-removal")
-    ("error-path-removal" "vocabulary-keyword-change")
-    ("guard-inversion" "error-path-removal")
-    ("boundary-shift" "vocabulary-keyword-change")
-    ("guard-inversion" "vocabulary-keyword-change")))
+  '(("guard-inversion" "boundary-shift") ("boundary-shift" "error-path-removal")
+                                         ("error-path-removal" "vocabulary-keyword-change")
+                                         ("guard-inversion" "error-path-removal")
+                                         ("boundary-shift" "vocabulary-keyword-change")
+                                         ("guard-inversion" "vocabulary-keyword-change")))
 
 (define (first-different-cone paths path owner-map)
   (for/first ([p (in-list paths)]
@@ -710,25 +789,24 @@
     (list-ref mixed-pairs (modulo index (length mixed-pairs))))
   (define (partners-for pair path)
     (different-cone-modules (module-paths (class-sites sites (cadr pair))) path owner-map))
-  (append
-   (for/list ([path (in-list all-paths)]
-              [index (in-naturals)]
-              #:when (let* ([pair (pair-for index)]
-                            [partners (partners-for pair path)])
-                       (and (pair? (sites-at (class-sites sites (car pair)) path))
-                            (pair? partners))))
-     (define pair (pair-for index))
-     (list (car (sites-at (class-sites sites (car pair)) path))
-           (car (sites-at (class-sites sites (cadr pair)) (car (partners-for pair path))))))
-   (for/list ([path (in-list all-paths)]
-              [index (in-naturals)]
-              #:when (let* ([pair (pair-for index)]
-                            [partners (partners-for pair path)])
-                       (and (pair? (sites-at (class-sites sites (car pair)) path))
-                            (>= (length partners) 2))))
-     (define pair (pair-for index))
-     (list (car (sites-at (class-sites sites (car pair)) path))
-           (car (sites-at (class-sites sites (cadr pair)) (cadr (partners-for pair path))))))))
+  (append (for/list ([path (in-list all-paths)]
+                     [index (in-naturals)]
+                     #:when (let* ([pair (pair-for index)]
+                                   [partners (partners-for pair path)])
+                              (and (pair? (sites-at (class-sites sites (car pair)) path))
+                                   (pair? partners))))
+            (define pair (pair-for index))
+            (list (car (sites-at (class-sites sites (car pair)) path))
+                  (car (sites-at (class-sites sites (cadr pair)) (car (partners-for pair path))))))
+          (for/list ([path (in-list all-paths)]
+                     [index (in-naturals)]
+                     #:when (let* ([pair (pair-for index)]
+                                   [partners (partners-for pair path)])
+                              (and (pair? (sites-at (class-sites sites (car pair)) path))
+                                   (>= (length partners) 2))))
+            (define pair (pair-for index))
+            (list (car (sites-at (class-sites sites (car pair)) path))
+                  (car (sites-at (class-sites sites (cadr pair)) (cadr (partners-for pair path))))))))
 
 ;; ---- patches ----------------------------------------------------------------------
 ;;
@@ -757,11 +835,13 @@
         (define idx (sub1 line-no))
         (define line (list-ref lines idx))
         (define replacements
-          (for/list ([s (in-list sites)] #:when (= (site-line s) line-no))
+          (for/list ([s (in-list sites)]
+                     #:when (= (site-line s) line-no))
             s))
         (if (null? replacements)
-            (begin (set! old-lines (cons line old-lines))
-                   (set! new-lines (cons line new-lines)))
+            (begin
+              (set! old-lines (cons line old-lines))
+              (set! new-lines (cons line new-lines)))
             (begin
               (set! old-lines (cons line old-lines))
               (set! new-lines (cons (rewrite-line line replacements) new-lines)))))
@@ -774,17 +854,17 @@
   (cond
     [(null? numbers) '()]
     [else
-     (let loop ([rest (cdr numbers)] [current (list (car numbers))] [acc '()])
+     (let loop ([rest (cdr numbers)]
+                [current (list (car numbers))]
+                [acc '()])
        (cond
          [(null? rest) (reverse (cons (reverse current) acc))]
-         [(<= (- (car rest) (car current)) merge-gap)
-          (loop (cdr rest) (cons (car rest) current) acc)]
+         [(<= (- (car rest) (car current)) merge-gap) (loop (cdr rest) (cons (car rest) current) acc)]
          [else (loop (cdr rest) (list (car rest)) (cons (reverse current) acc))]))]))
 
 (define (rewrite-line line replacements)
   ;; Apply the (non-overlapping) replacements of one line from right to left.
-  (define ordered
-    (sort replacements (lambda (a b) (> (site-column a) (site-column b)))))
+  (define ordered (sort replacements (lambda (a b) (> (site-column a) (site-column b)))))
   (for/fold ([acc line]) ([s (in-list ordered)])
     (define start (site-column s))
     (define end (+ start (string-length (site-old s))))
@@ -796,24 +876,20 @@
     (for/list ([group (in-list by-path)])
       (define path (car group))
       (define hs (cdr group))
-      (string-join
-       (append
-        (list (format "diff --git a/~a b/~a" path path)
-              (format "--- a/~a" path)
-              (format "+++ b/~a" path))
-        (for/list ([h (in-list hs)])
-          (define old-count (length (hunk-old-lines h)))
-          (define new-count (length (hunk-new-lines h)))
-          (string-join
-           (append
-            (list (format "@@ -~a,~a +~a,~a @@"
-                          (hunk-old-start h)
-                          old-count
-                          (hunk-new-start h)
-                          new-count))
-            (patch-body (hunk-old-lines h) (hunk-new-lines h)))
-           "\n")))
-       "\n")))
+      (string-join (append (list (format "diff --git a/~a b/~a" path path)
+                                 (format "--- a/~a" path)
+                                 (format "+++ b/~a" path))
+                           (for/list ([h (in-list hs)])
+                             (define old-count (length (hunk-old-lines h)))
+                             (define new-count (length (hunk-new-lines h)))
+                             (string-join (append (list (format "@@ -~a,~a +~a,~a @@"
+                                                                (hunk-old-start h)
+                                                                old-count
+                                                                (hunk-new-start h)
+                                                                new-count))
+                                                  (patch-body (hunk-old-lines h) (hunk-new-lines h)))
+                                          "\n")))
+                   "\n")))
   ;; a unified diff is a text file: it always ends with a newline
   (string-append (string-join body "\n") "\n"))
 
@@ -828,8 +904,7 @@
     (define new (list-ref new-lines index))
     (if (string=? old new)
         (set! body (cons (string-append " " old) body))
-        (set! body (cons (string-append "+" new)
-                         (cons (string-append "-" old) body)))))
+        (set! body (cons (string-append "+" new) (cons (string-append "-" old) body)))))
   ;; Tail lines (only reached when counts differ; not produced by this generator,
   ;; but the applier stays total).
   (for ([old (in-list (drop old-lines counts))])
@@ -851,27 +926,29 @@
   (define in-hunk? #f)
   (define (flush-hunk!)
     (when in-hunk?
-      (set! hunks
-            (cons (hunk path old-start new-start (reverse old-acc) (reverse new-acc)) hunks))
+      (set! hunks (cons (hunk path old-start new-start (reverse old-acc) (reverse new-acc)) hunks))
       (set! in-hunk? #f)
       (set! old-acc '())
       (set! new-acc '())))
   (define (flush-file!)
     (flush-hunk!)
-    (when path (set! files (cons (cons path (reverse hunks)) files)))
+    (when path
+      (set! files (cons (cons path (reverse hunks)) files)))
     (set! path #f)
     (set! hunks '()))
   (for ([line (in-list lines)])
     (cond
       [(regexp-match? #rx"^diff --git " line) (flush-file!)]
       [(regexp-match #rx"^--- a/(.*)$" line)
-       => (lambda (m) (set! path (cadr m)))]
+       =>
+       (lambda (m) (set! path (cadr m)))]
       [(regexp-match #px"^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@" line)
-       => (lambda (m)
-            (flush-hunk!)
-            (set! old-start (string->number (cadr m)))
-            (set! new-start (string->number (caddr m)))
-            (set! in-hunk? #t))]
+       =>
+       (lambda (m)
+         (flush-hunk!)
+         (set! old-start (string->number (cadr m)))
+         (set! new-start (string->number (caddr m)))
+         (set! in-hunk? #t))]
       [(regexp-match? #rx"^\\\\ No newline" line) (void)]
       [(and in-hunk? (string-prefix? line " "))
        (set! old-acc (cons (substring line 1) old-acc))
@@ -883,7 +960,9 @@
   (reverse files))
 
 (define (apply-hunk-list lines hunks)
-  (let loop ([pos 0] [out '()] [hunks hunks])
+  (let loop ([pos 0]
+             [out '()]
+             [hunks hunks])
     (cond
       [(null? hunks) (append (reverse out) (drop lines pos))]
       [else
@@ -895,9 +974,7 @@
        (define new (hunk-new-lines h))
        (define segment (take (drop lines from) (length old)))
        (unless (equal? segment old)
-         (error 'apply-patch
-                "patch does not apply at line ~a (context mismatch)"
-                (hunk-old-start h)))
+         (error 'apply-patch "patch does not apply at line ~a (context mismatch)" (hunk-old-start h)))
        (define unchanged (take (drop lines pos) (- from pos)))
        (loop (+ from (length old))
              (append (reverse new) (append (reverse unchanged) out))
@@ -907,7 +984,8 @@
   (for/fold ([acc (hash)]) ([entry (in-list (parse-patch patch))])
     (define path (car entry))
     (define hunks (cdr entry))
-    (define text (hash-ref base-texts path (lambda () (error 'apply-patch "no base text for ~a" path))))
+    (define text
+      (hash-ref base-texts path (lambda () (error 'apply-patch "no base text for ~a" path))))
     (define-values (lines final?) (split-text-lines text))
     (define oriented
       (if reverse?
@@ -924,14 +1002,23 @@
 
 ;; ---- candidate records ------------------------------------------------------------
 
-(struct candidate (class classes stratum hunks modules cone-keys patch patch-sha)
+(struct candidate
+        (class classes
+          stratum
+          hunks
+          modules
+          cone-keys
+          patch
+          patch-sha)
   #:transparent)
 
 (define (build-candidate sites owner-map texts)
   ;; -> candidate, or (cons 'rejected reason) when the patch/read validation fails.
   (define sorted (sort sites site<?))
   (define by-path (group-by-string site-path sorted))
-  (define paths (for/list ([group (in-list by-path)]) (car group)))
+  (define paths
+    (for/list ([group (in-list by-path)])
+      (car group)))
   ;; Unified diffs of a file with no trailing newline need the "\ No newline"
   ;; marker on both sides; rather than emit a diff whose application could differ
   ;; between the in-memory applier and git, a candidate whose hunk context touches
@@ -945,22 +1032,26 @@
              (or (= (site-line site) (length lines))
                  (>= (+ (site-line site) context-lines) (length lines)))))))
   (cond
-    [no-final-newline? (cons 'rejected "no-final-newline: hunk context reaches a final line without a newline")]
-    [else
-     (build-candidate* sorted by-path paths owner-map texts)]))
+    [no-final-newline?
+     (cons 'rejected "no-final-newline: hunk context reaches a final line without a newline")]
+    [else (build-candidate* sorted by-path paths owner-map texts)]))
 
 (define (build-candidate* sorted by-path paths owner-map texts)
   (define patch
-    (with-handlers ([exn:fail?
-                     (lambda (e) (cons 'rejected (string-append "patch-build: " (exn-message e))))])
-      (render-patch (append* (build-hunks (for/hash ([group (in-list by-path)]) (values (car group) (cdr group))) texts)))))
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (cons 'rejected (string-append "patch-build: " (exn-message e))))])
+      (render-patch (append* (build-hunks (for/hash ([group (in-list by-path)])
+                                            (values (car group) (cdr group)))
+                                          texts)))))
   (cond
     [(pair? patch) patch]
     [else
-     (define base-texts (for/hash ([path (in-list paths)]) (values path (hash-ref texts path))))
+     (define base-texts
+       (for/hash ([path (in-list paths)])
+         (values path (hash-ref texts path))))
      (define mutated
-       (with-handlers ([exn:fail?
-                        (lambda (e) (cons 'rejected (string-append "patch-apply: " (exn-message e))))])
+       (with-handlers
+           ([exn:fail? (lambda (e) (cons 'rejected (string-append "patch-apply: " (exn-message e))))])
          (define result (apply-candidate-patch patch base-texts))
          ;; structural validation: the mutated module re-reads to the same datum
          ;; count as its pinned base blob.
@@ -980,14 +1071,17 @@
                              (string=? (site-class s) (site-class (car sorted))))
                            (site-class (car sorted))
                            mixed-class)]
-                [class-list (unique-sorted (for/list ([s (in-list sorted)]) (site-class s)))]
+                [class-list (unique-sorted (for/list ([s (in-list sorted)])
+                                             (site-class s)))]
                 [stratum (classify-stratum sorted owner-map)])
            (candidate class
                       class-list
                       stratum
                       sorted
-                      (unique-sorted (for/list ([s (in-list sorted)]) (site-path s)))
-                      (unique-sorted (for/list ([s (in-list sorted)]) (cone-of owner-map (site-path s))))
+                      (unique-sorted (for/list ([s (in-list sorted)])
+                                       (site-path s)))
+                      (unique-sorted (for/list ([s (in-list sorted)])
+                                       (cone-of owner-map (site-path s))))
                       patch
                       (sha256-text patch))))]))
 
@@ -1000,12 +1094,15 @@
   (define table (make-hash))
   (for ([item (in-list items)])
     (define k (key item))
-    (unless (hash-ref table k #f) (set! order (cons k order)))
+    (unless (hash-ref table k #f)
+      (set! order (cons k order)))
     (hash-update! table k (lambda (bucket) (append bucket (list item))) '()))
-  (for/list ([k (in-list (reverse order))]) (hash-ref table k)))
+  (for/list ([k (in-list (reverse order))])
+    (hash-ref table k)))
 
 (define (round-robin buckets)
-  (let loop ([buckets buckets] [acc '()])
+  (let loop ([buckets buckets]
+             [acc '()])
     (define active (filter pair? buckets))
     (cond
       [(null? active) (reverse acc)]
@@ -1015,25 +1112,30 @@
   ;; Round-robin over the first module of each candidate, so the first `quota`
   ;; picks touch as many distinct modules as the stream allows. Selection stays a
   ;; pure function of the deterministic stream order.
-  (round-robin
-   (bucket-preserving (lambda (sites) (site-path (car (sort sites site<?)))) stream)))
+  (round-robin (bucket-preserving (lambda (sites) (site-path (car (sort sites site<?)))) stream)))
 
 (define (select-cell stream quota usage)
   ;; Greedy, in stream order, subject to the per-module cap. When the capped pass
   ;; cannot fill the cell, the cap is relaxed (recorded) rather than the quota
   ;; abandoned: a shortfall is only reported when the stream itself runs out.
-  (define (modules-of sites) (unique-sorted (for/list ([s (in-list sites)]) (site-path s))))
+  (define (modules-of sites)
+    (unique-sorted (for/list ([s (in-list sites)])
+                     (site-path s))))
   (define (capped-pass)
-    (let loop ([rest (spread-stream stream)] [chosen '()] [skipped '()])
+    (let loop ([rest (spread-stream stream)]
+               [chosen '()]
+               [skipped '()])
       (cond
         [(= (length chosen) quota) (values (reverse chosen) (reverse skipped))]
         [(null? rest) (values (reverse chosen) (reverse skipped))]
         [else
          (define candidate-sites (car rest))
          (define mods (modules-of candidate-sites))
-         (if (for/and ([m (in-list mods)]) (< (hash-ref usage m 0) module-cap))
+         (if (for/and ([m (in-list mods)])
+               (< (hash-ref usage m 0) module-cap))
              (begin
-               (for ([m (in-list mods)]) (hash-update! usage m add1 0))
+               (for ([m (in-list mods)])
+                 (hash-update! usage m add1 0))
                (loop (cdr rest) (cons candidate-sites chosen) skipped))
              (loop (cdr rest) chosen (cons candidate-sites skipped)))])))
   (define-values (chosen skipped) (capped-pass))
@@ -1041,19 +1143,23 @@
     [(= (length chosen) quota) (values chosen '())]
     [else
      ;; relax the cap on the previously skipped candidates, in stream order
-     (let loop ([rest skipped] [chosen* chosen] [relaxed '()])
+     (let loop ([rest skipped]
+                [chosen* chosen]
+                [relaxed '()])
        (cond
          [(= (length chosen*) quota) (values (reverse chosen*) relaxed)]
          [(null? rest) (values (reverse chosen*) relaxed)]
          [else
           (define candidate-sites (car rest))
-          (for ([m (in-list (modules-of candidate-sites))]) (hash-update! usage m add1 0))
+          (for ([m (in-list (modules-of candidate-sites))])
+            (hash-update! usage m add1 0))
           (loop (cdr rest) (cons candidate-sites chosen*) (cons candidate-sites relaxed))]))]))
 
 (define (compose-candidates sites owner-map texts)
   ;; -> (values candidates cell-shortfalls exclusions)
   (define exclusions (make-hash))
-  (define (reject! reason) (hash-update! exclusions reason add1 0))
+  (define (reject! reason)
+    (hash-update! exclusions reason add1 0))
   (define usage (make-hash))
   (define seen-patches (make-hash))
   (define chosen '())
@@ -1076,8 +1182,9 @@
                [else "read-validation-failure"])))
          (reject! reason)
          (when (< (length diagnostics) 5)
-           (set! diagnostics (cons (format "~a: ~a: ~a" reason (map site-path site-list) (cdr built))
-                                   diagnostics)))]
+           (set! diagnostics
+                 (cons (format "~a: ~a: ~a" reason (map site-path site-list) (cdr built))
+                       diagnostics)))]
         [(hash-ref seen-patches (candidate-patch-sha built) #f) (reject! "duplicate-patch")]
         [else
          (hash-set! seen-patches (candidate-patch-sha built) #t)
@@ -1095,14 +1202,16 @@
       (define-values (chosen-sites relaxed) (select-cell (cdr stream-cell) quota usage))
       (unless (= (length chosen-sites) quota)
         (set! shortfalls
-              (cons (format "~a/~a: ~a of ~a" class stratum (length chosen-sites) quota)
-                    shortfalls)))
+              (cons (format "~a/~a: ~a of ~a" class stratum (length chosen-sites) quota) shortfalls)))
       (when (pair? relaxed)
-        (for ([_ (in-list relaxed)]) (reject! "module-cap-relaxed-candidate"))
+        (for ([_ (in-list relaxed)])
+          (reject! "module-cap-relaxed-candidate"))
         (hash-update! relaxations (car key) (lambda (v) (+ v (length relaxed))) 0))
-      (accept! (for/list ([s (in-list chosen-sites)]) (cons key s)))))
+      (accept! (for/list ([s (in-list chosen-sites)])
+                 (cons key s)))))
   (for ([stream-cell (in-list (list (cons (cons "S2" mixed-class) (mixed-s2-stream sites owner-map))
-                                    (cons (cons "S3" mixed-class) (mixed-s3-stream sites owner-map))))])
+                                    (cons (cons "S3" mixed-class)
+                                          (mixed-s3-stream sites owner-map))))])
     (define key (car stream-cell))
     (define stratum (car key))
     (define quota (cdr (assoc stratum mixed-quotas)))
@@ -1111,14 +1220,18 @@
       (set! shortfalls
             (cons (format "mixed/~a: ~a of ~a" stratum (length chosen-sites) quota) shortfalls)))
     (when (pair? relaxed)
-      (for ([_ (in-list relaxed)]) (reject! "module-cap-relaxed-candidate"))
+      (for ([_ (in-list relaxed)])
+        (reject! "module-cap-relaxed-candidate"))
       (hash-update! relaxations key (lambda (v) (+ v (length relaxed))) 0))
-    (accept! (for/list ([s (in-list chosen-sites)]) (cons key s))))
+    (accept! (for/list ([s (in-list chosen-sites)])
+               (cons key s))))
   (values (sort chosen candidate<?)
           (reverse shortfalls)
-          (for/hash ([(k v) (in-hash exclusions)]) (values k v))
+          (for/hash ([(k v) (in-hash exclusions)])
+            (values k v))
           (reverse diagnostics)
-          (for/hash ([(k v) (in-hash relaxations)]) (values k v))))
+          (for/hash ([(k v) (in-hash relaxations)])
+            (values k v))))
 
 (define (candidate-sort-key c)
   (format "~a|~a|~a|~a|~a"
@@ -1141,7 +1254,10 @@
   (define paths (sort (hash-keys path->text) string<?))
   (source paths path->text coverage-text base))
 
-(define (repo-string repo) (if (path? repo) (path->string repo) repo))
+(define (repo-string repo)
+  (if (path? repo)
+      (path->string repo)
+      repo))
 
 (define (git-bytes repo . args)
   (define git (or (find-executable-path "git") (error 'git "git executable not found")))
@@ -1154,7 +1270,8 @@
     (error 'git "git ~a failed: ~a" args (string-trim (bytes->string/utf-8 err))))
   out)
 
-(define (git-text repo . args) (bytes->string/utf-8 (apply git-bytes repo args)))
+(define (git-text repo . args)
+  (bytes->string/utf-8 (apply git-bytes repo args)))
 
 (define (bytes-newline-index bs from)
   (let loop ([i from])
@@ -1180,7 +1297,9 @@
   (unless (zero? (subprocess-status proc))
     (error 'git-blobs "git cat-file --batch failed"))
   (define length* (bytes-length all))
-  (let loop ([pos 0] [remaining paths] [acc (hash)])
+  (let loop ([pos 0]
+             [remaining paths]
+             [acc (hash)])
     (cond
       [(null? remaining) acc]
       [else
@@ -1202,10 +1321,7 @@
   ;; repository-relative, whichever directory the caller is in.
   (define root (string-trim (git-text repo "rev-parse" "--show-toplevel")))
   (define listing
-    (string-split
-     (string-trim
-      (git-text root "ls-tree" "-r" "--name-only" revision))
-     "\n"))
+    (string-split (string-trim (git-text root "ls-tree" "-r" "--name-only" revision)) "\n"))
   (define universe
     (for/list ([path (in-list listing)]
                #:when (and (string-suffix? path ".rkt")
@@ -1213,15 +1329,21 @@
                              (string-prefix? path prefix))))
       path))
   (define texts (git-blobs root revision universe))
-  (define coverage-text (git-text root "cat-file" "blob" (format "~a:~a" revision coverage-manifest-path)))
+  (define coverage-text
+    (git-text root "cat-file" "blob" (format "~a:~a" revision coverage-manifest-path)))
   (define tree (string-trim (git-text root "rev-parse" (format "~a^{tree}" revision))))
   (hash-source texts
                coverage-text
-               (hash 'revision revision
-                     'short (substring revision 0 8)
-                     'tree tree
-                     'baseline-run baseline-run
-                     'baseline-record baseline-record)))
+               (hash 'revision
+                     revision
+                     'short
+                     (substring revision 0 8)
+                     'tree
+                     tree
+                     'baseline-run
+                     baseline-run
+                     'baseline-record
+                     baseline-record)))
 
 (define (default-artifact-path)
   (build-path artifact-directory (format "~a-~a.json" artifact-prefix base-short)))
@@ -1229,7 +1351,8 @@
 (define (scan-all src)
   ;; -> (values sites exclusions files-scanned files-with-sites)
   (define exclusions (make-hash))
-  (define (reject! reason n) (hash-update! exclusions reason (lambda (v) (+ v n)) 0))
+  (define (reject! reason n)
+    (hash-update! exclusions reason (lambda (v) (+ v n)) 0))
   (define sites '())
   (define with-sites 0)
   (for ([path (in-list (source-paths src))])
@@ -1239,15 +1362,21 @@
       [(string-contains? text "#<<") (reject! "here-string" 1)]
       [(with-handlers ([exn:fail? (lambda (e) #t)])
          (define count (read-datums text))
-         (unless (and (exact-integer? count) (positive? count)) (error 'scan "no datum"))
+         (unless (and (exact-integer? count) (positive? count))
+           (error 'scan "no datum"))
          #f)
        (reject! "base-read-failure" 1)]
       [else
        (define-values (file-sites rejected) (scan-source path text))
-       (for ([(reason n) (in-hash rejected)]) (reject! reason n))
-       (when (pair? file-sites) (set! with-sites (add1 with-sites)))
+       (for ([(reason n) (in-hash rejected)])
+         (reject! reason n))
+       (when (pair? file-sites)
+         (set! with-sites (add1 with-sites)))
        (set! sites (append sites file-sites))]))
-  (values sites (for/hash ([(k v) (in-hash exclusions)]) (values k v)) with-sites))
+  (values sites
+          (for/hash ([(k v) (in-hash exclusions)])
+            (values k v))
+          with-sites))
 
 (define (explain-candidates src)
   (define owner-map (coverage-owner-map (source-coverage-text src)))
@@ -1281,202 +1410,214 @@
          (for/and ([s (in-list '("S1" "S2" "S3"))])
            (>= (hash-ref by-stratum s 0) (cdr (assoc 'stratum targets))))
          (for/and ([cls (in-list classes)])
-           (>= (hash-ref pure-by-class cls 0) (cdr (assoc 'class targets)))))
-    )
+           (>= (hash-ref pure-by-class cls 0) (cdr (assoc 'class targets))))))
   (define obstruction
     (cond
       [(null? shortfalls) 'null]
       [else (string-append "quota shortfall: " (string-join shortfalls "; "))]))
   (define manifest
-    (hash "schema"
-          schema
-          "generator"
-          (hash "path" "scripts/cl5/w3-mutants.rkt" "version" 1)
-          "protocol"
-          (hash "design" design-doc "frozen" frozen-protocol)
-          "base"
-          (hash "revision"
-                (hash-ref base 'revision)
-                "short"
-                (hash-ref base 'short)
-                "tree"
-                (hash-ref base 'tree)
-                "green-baseline"
-                (hash "run" (hash-ref base 'baseline-run) "record" (hash-ref base 'baseline-record)))
-          "inputs"
-          (hash "coverage-manifest"
-                (hash "path" coverage-manifest-path
-                      "sha256" (sha256-text (source-coverage-text src))))
-          "universe"
-          (hash "prefixes"
-                (for/list ([p (in-list universe-prefixes)]) p)
-                "files"
-                (length (source-paths src))
-                "files-with-sites"
-                files-with-sites
-                "modules-hosting-candidates"
-                (length (unique-sorted (for*/list ([c (in-list candidates)]
-                                                   [m (in-list (candidate-modules c))])
-                                         m)))
-                "max-candidates-per-module"
-                (let ([counts
-                       (for/fold ([acc (hash)]) ([c (in-list candidates)])
-                         (for/fold ([acc* acc]) ([m (in-list (candidate-modules c))])
-                           (hash-update acc* m add1 0)))])
-                  (for/fold ([best 0]) ([(m n) (in-hash counts)]) (max best n))))
-          "operators"
-          (for/list ([op (in-list operator-table)]) op)
-          "classes"
-          (for/fold ([acc (hash)])
-                    ([cls (in-list classes)])
-            (hash-set acc
-                      cls
-                      (hash "target" (cdr (assoc 'class targets))
-                            "minimum" (cdr (assoc 'class minima))
-                            "candidates" (hash-ref by-class cls 0)
-                            "hunk-class-uses" (hash-ref pure-by-class cls 0))))
-          "strata"
-          (hash "classification-authority"
-                (string-append "scripts/cl5/w3-corpus.rkt cone-key (owner-detector arm): a module "
-                               "belongs to its declared owner detector's cone, otherwise it is its own "
-                               "cone; the coverage manifest is pinned by blob sha256 above")
-                "definitions"
-                (hash "S1" "one hunk in one module (one cone)"
-                      "S2" "more than one hunk within exactly one cone (one module, or modules sharing one owner detector)"
-                      "S3" "hunks spanning two or more cones")
-                "target"
-                (cdr (assoc 'stratum targets))
-                "minimum"
-                (cdr (assoc 'stratum minima))
-                "candidates"
-                (for/fold ([acc (hash)]) ([(k v) (in-hash by-stratum)]) (hash-set acc k v)))
-          "mixed-hunk-rule"
-          (string-append
-           "A candidate is one atomic patch. A mixed candidate combines two hunks from different "
-           "synthetic classes; the hunks must live in different files, or in different lines of one "
-           "file, and they are grouped into one @@ block when closer than 7 lines. The mixed candidate "
-           "is graded as a single unit (comprehensive fails or passes for the whole patch), its class "
-           "is recorded as \"mixed\" and its component classes are listed. Mixed candidates only fill "
-           "S2 and S3: a single-hunk candidate cannot mix classes.")
-          "selection"
-          (hash "strategy"
-                (string-append
-                 "deterministic stream order: modules sorted lexicographically; inside a module, sites "
-                 "ordered by operator (fixed operator-table order, which is also the dedupe precedence), "
-                 "then line, then column; per-cell greedy fill to quota under a per-module cap of 5, "
-                 "relaxing the cap only when the quota cannot otherwise be met (counted); duplicate "
-                 "patches dropped (counted).")
-                "vocabulary-tokens"
-                (for/list ([token (in-list vocabulary-tokens)]) token)
-                "vocabulary-substitutions"
-                (for/list ([pair (in-list vocabulary-substitutions)])
-                  (hash "from" (car pair) "to" (cdr pair)))
-                "pure-quotas"
-                (alist->table pure-quotas)
-                "mixed-quotas"
-                (alist->table mixed-quotas)
-                "site-cap-per-module-operator"
-                site-cap
-                "module-cap"
-                module-cap
-                "outcome-inputs"
-                'null
-                "no-outcome-driven-selection"
-                #t)
-          "population"
-          (hash "total"
-                (length candidates)
-                "target-total"
-                (cdr (assoc 'total targets))
-                "minimum-total"
-                (cdr (assoc 'total minima))
-                "cells"
-                (for*/list ([stratum (in-list '("S1" "S2" "S3"))]
-                            [cls (in-list (append classes (list mixed-class)))])
-                  (hash "stratum"
-                        stratum
-                        "class"
-                        cls
-                        "count"
-                        (length (filter (lambda (c)
-                                          (and (string=? (candidate-stratum c) stratum)
-                                               (string=? (candidate-class c) cls)))
-                                        candidates))
-                        "module-cap-relaxed"
-                        (hash-ref relaxations
-                                  (cons stratum cls)
-                                  0)))
-                "operator-uses"
-                (for/fold ([acc (hash)])
-                          ([op (in-list operator-order)])
-                  (hash-set acc
-                            op
-                            (length (for*/list ([c (in-list candidates)]
-                                               [h (in-list (candidate-hunks c))]
-                                               #:when (string=? (site-op h) op))
-                                      h))))
-                "feasibility"
-                (if feasibility "met" "shortfall")
-                "obstruction"
-                obstruction)
-          "validation"
-          (hash "read"
-                "every mutated module re-reads to the same datum count as its base blob (racket/base reader, #lang line stripped)"
-                "paren-neutral"
-                "every operator rewrite preserves the paren count of the replaced text by construction"
-                "patch"
-                "unified diff; applies exactly once and reverses to byte-identical base (in-generator applier)"
-                "compile"
-                (hash "coverage"
-                      "proportionate"
-                      "gate"
-                      (string-append
-                       "generation gate is read+patch validation; compile validation is a documented "
-                       "sample (one candidate per class/stratum cell) executed against a scratch tree "
-                       "extracted from the pinned base with `raco make`, never inside this repository")
-                      "required-before-qualification"
-                      #t))
-          "freeze-stages"
-          (list (hash "stage"
-                      "candidates"
-                      "status"
-                      "frozen (this manifest)"
-                      "hash-field"
-                      "freeze.sha256"
-                      "covers"
-                      "canonical JSON of this manifest with freeze.sha256 replaced by the empty string"
-                      "condition"
-                      "frozen before any evaluation exists; no trial may run on a different candidate set")
-                (hash "stage"
-                      "qualified"
-                      "status"
-                      "not-executed"
-                      "schema"
-                      "cl5-w3-mutants-qualified/1"
-                      "covers"
-                      "the candidates whose comprehensive run fails on a base-pinned scratch tree, with the candidate freeze hash recorded"
-                      "condition"
-                      "frozen before any selector evaluation; comprehensive-inadequate candidates excluded and counted"))
-          "candidates"
-          (for/list ([c (in-list candidates)] [index (in-naturals)])
-            (candidate->json c index))
-          "exclusions"
-          (for/hash ([(reason n) (in-hash exclusions)]) (values reason n))
-          "freeze"
-          (hash "stage"
-                "candidates"
-                "canonicalization"
-                "util/json/canonical-json.rkt (sorted keys, restricted JSON model)"
-                "sha256"
-                "")))
+    (hash
+     "schema"
+     schema
+     "generator"
+     (hash "path" "scripts/cl5/w3-mutants.rkt" "version" 1)
+     "protocol"
+     (hash "design" design-doc "frozen" frozen-protocol)
+     "base"
+     (hash "revision"
+           (hash-ref base 'revision)
+           "short"
+           (hash-ref base 'short)
+           "tree"
+           (hash-ref base 'tree)
+           "green-baseline"
+           (hash "run" (hash-ref base 'baseline-run) "record" (hash-ref base 'baseline-record)))
+     "inputs"
+     (hash "coverage-manifest"
+           (hash "path" coverage-manifest-path "sha256" (sha256-text (source-coverage-text src))))
+     "universe"
+     (hash "prefixes"
+           (for/list ([p (in-list universe-prefixes)])
+             p)
+           "files"
+           (length (source-paths src))
+           "files-with-sites"
+           files-with-sites
+           "modules-hosting-candidates"
+           (length (unique-sorted (for*/list ([c (in-list candidates)]
+                                              [m (in-list (candidate-modules c))])
+                                    m)))
+           "max-candidates-per-module"
+           (let ([counts (for/fold ([acc (hash)]) ([c (in-list candidates)])
+                           (for/fold ([acc* acc]) ([m (in-list (candidate-modules c))])
+                             (hash-update acc* m add1 0)))])
+             (for/fold ([best 0]) ([(m n) (in-hash counts)])
+               (max best n))))
+     "operators"
+     (for/list ([op (in-list operator-table)])
+       op)
+     "classes"
+     (for/fold ([acc (hash)]) ([cls (in-list classes)])
+       (hash-set acc
+                 cls
+                 (hash "target"
+                       (cdr (assoc 'class targets))
+                       "minimum"
+                       (cdr (assoc 'class minima))
+                       "candidates"
+                       (hash-ref by-class cls 0)
+                       "hunk-class-uses"
+                       (hash-ref pure-by-class cls 0))))
+     "strata"
+     (hash
+      "classification-authority"
+      (string-append "scripts/cl5/w3-corpus.rkt cone-key (owner-detector arm): a module "
+                     "belongs to its declared owner detector's cone, otherwise it is its own "
+                     "cone; the coverage manifest is pinned by blob sha256 above")
+      "definitions"
+      (hash
+       "S1"
+       "one hunk in one module (one cone)"
+       "S2"
+       "more than one hunk within exactly one cone (one module, or modules sharing one owner detector)"
+       "S3"
+       "hunks spanning two or more cones")
+      "target"
+      (cdr (assoc 'stratum targets))
+      "minimum"
+      (cdr (assoc 'stratum minima))
+      "candidates"
+      (for/fold ([acc (hash)]) ([(k v) (in-hash by-stratum)])
+        (hash-set acc k v)))
+     "mixed-hunk-rule"
+     (string-append
+      "A candidate is one atomic patch. A mixed candidate combines two hunks from different "
+      "synthetic classes; the hunks must live in different files, or in different lines of one "
+      "file, and they are grouped into one @@ block when closer than 7 lines. The mixed candidate "
+      "is graded as a single unit (comprehensive fails or passes for the whole patch), its class "
+      "is recorded as \"mixed\" and its component classes are listed. Mixed candidates only fill "
+      "S2 and S3: a single-hunk candidate cannot mix classes.")
+     "selection"
+     (hash
+      "strategy"
+      (string-append
+       "deterministic stream order: modules sorted lexicographically; S1/S2 sites ordered "
+       "by operator (fixed operator-table order, which is also the dedupe precedence), then "
+       "line, then column; S3/mixed take the first qualifying site per module and class in "
+       "line, column, operator order; per-cell greedy fill to quota under a per-module cap of 5, "
+       "relaxing the cap only when the quota cannot otherwise be met (counted); duplicate "
+       "patches dropped (counted).")
+      "vocabulary-tokens"
+      (for/list ([token (in-list vocabulary-tokens)])
+        token)
+      "vocabulary-substitutions"
+      (for/list ([pair (in-list vocabulary-substitutions)])
+        (hash "from" (car pair) "to" (cdr pair)))
+      "pure-quotas"
+      (alist->table pure-quotas)
+      "mixed-quotas"
+      (alist->table mixed-quotas)
+      "site-cap-per-module-operator"
+      site-cap
+      "module-cap"
+      module-cap
+      "outcome-inputs"
+      'null
+      "no-outcome-driven-selection"
+      #t)
+     "population"
+     (hash "total"
+           (length candidates)
+           "target-total"
+           (cdr (assoc 'total targets))
+           "minimum-total"
+           (cdr (assoc 'total minima))
+           "cells"
+           (for*/list ([stratum (in-list '("S1" "S2" "S3"))]
+                       [cls (in-list (append classes (list mixed-class)))])
+             (hash "stratum"
+                   stratum
+                   "class"
+                   cls
+                   "count"
+                   (length (filter (lambda (c)
+                                     (and (string=? (candidate-stratum c) stratum)
+                                          (string=? (candidate-class c) cls)))
+                                   candidates))
+                   "module-cap-relaxed"
+                   (hash-ref relaxations (cons stratum cls) 0)))
+           "operator-uses"
+           (for/fold ([acc (hash)]) ([op (in-list operator-order)])
+             (hash-set acc
+                       op
+                       (length (for*/list ([c (in-list candidates)]
+                                           [h (in-list (candidate-hunks c))]
+                                           #:when (string=? (site-op h) op))
+                                 h))))
+           "feasibility"
+           (if feasibility "met" "shortfall")
+           "obstruction"
+           obstruction)
+     "validation"
+     (hash
+      "read"
+      "every mutated module re-reads to the same datum count as its base blob (racket/base reader, #lang line stripped)"
+      "paren-neutral"
+      "every operator rewrite preserves the paren count of the replaced text by construction"
+      "patch"
+      "unified diff; applies exactly once and reverses to byte-identical base (in-generator applier)"
+      "compile"
+      (hash
+       "coverage"
+       "proportionate"
+       "gate"
+       (string-append "generation gate is read+patch validation; compile validation is a documented "
+                      "sample (one candidate per class/stratum cell) executed against a scratch tree "
+                      "extracted from the pinned base with `raco make`, never inside this repository")
+       "required-before-qualification"
+       #t))
+     "freeze-stages"
+     (list
+      (hash "stage"
+            "candidates"
+            "status"
+            "frozen (this manifest)"
+            "hash-field"
+            "freeze.sha256"
+            "covers"
+            "canonical JSON of this manifest with freeze.sha256 replaced by the empty string"
+            "condition"
+            "frozen before any evaluation exists; no trial may run on a different candidate set")
+      (hash
+       "stage"
+       "qualified"
+       "status"
+       "not-executed"
+       "schema"
+       "cl5-w3-mutants-qualified/1"
+       "covers"
+       "the candidates whose comprehensive run fails on a base-pinned scratch tree, with the candidate freeze hash recorded"
+       "condition"
+       "frozen before any selector evaluation; comprehensive-inadequate candidates excluded and counted"))
+     "candidates"
+     (for/list ([c (in-list candidates)]
+                [index (in-naturals)])
+       (candidate->json c index))
+     "exclusions"
+     (for/hash ([(reason n) (in-hash exclusions)])
+       (values reason n))
+     "freeze"
+     (hash "stage"
+           "candidates"
+           "canonicalization"
+           "util/json/canonical-json.rkt (sorted keys, restricted JSON model)"
+           "sha256"
+           "")))
   (finalize-manifest manifest))
 
 (define (candidate->json c index)
   (hash "id"
-        (format "~a-~a-~a"
-                (candidate-stratum c)
-                (candidate-class c)
-                (number->string (add1 index)))
+        (format "~a-~a-~a" (candidate-stratum c) (candidate-class c) (number->string (add1 index)))
         "order"
         index
         "class"
@@ -1517,7 +1658,9 @@
 ;; ---- freeze -----------------------------------------------------------------------
 
 (define (finalize-manifest manifest)
-  (hash-set manifest "freeze" (hash-set (hash-ref manifest "freeze") "sha256" (freeze-sha256 manifest))))
+  (hash-set manifest
+            "freeze"
+            (hash-set (hash-ref manifest "freeze") "sha256" (freeze-sha256 manifest))))
 
 (define (freeze-sha256 manifest)
   (canonical-json-sha256
@@ -1529,7 +1672,10 @@
   (cond
     [(hash? value)
      (for/hash ([(k v) (in-hash value)])
-       (values (if (symbol? k) (symbol->string k) k) (string-keyed v)))]
+       (values (if (symbol? k)
+                   (symbol->string k)
+                   k)
+               (string-keyed v)))]
     [(list? value) (map string-keyed value)]
     [else value]))
 
@@ -1550,15 +1696,17 @@
    #:once-each [("-r" "--revision") v "Pinned base revision" (revision v)]
    [("--repo") v "Repository (default: git toplevel of cwd)" (repo v)]
    [("-o" "--out") v "Artifact path" (out v)]
-   [("--verify-git-apply") "Verify every patch with git apply (check/apply/reverse)" (verify-git-apply? #t)]
+   [("--verify-git-apply")
+    "Verify every patch with git apply (check/apply/reverse)"
+    (verify-git-apply? #t)]
    [("--verify-compile")
     v
     "Compile-validation sample size (0 = none, 'all' = every candidate)"
     (verify-compile v)]
    [("--summary") "Print the summary only (no artifact write)" (print-summary? #t)]
    #:args ()
-   (define repo* (or (repo)
-                     (string-trim (git-text (current-directory) "rev-parse" "--show-toplevel"))))
+   (define repo*
+     (or (repo) (string-trim (git-text (current-directory) "rev-parse" "--show-toplevel"))))
    (define src (git-source repo* #:revision (revision)))
    (define manifest (generate-manifest src))
    (define population (hash-ref manifest "population"))
@@ -1580,17 +1728,19 @@
       (define path (or (out) (path->string (default-artifact-path))))
       (call-with-output-file path
                              (lambda (output) (write-bytes (manifest-bytes manifest) output))
-                             #:exists
-                             'replace)
+                             #:exists 'replace)
       (printf "wrote ~a\n" path)])
    (when (verify-git-apply?)
      (define failures (verify-all-git-apply manifest (source-text src)))
      (printf "git-apply verification: ~a failure(s)\n" failures)
-     (unless (zero? failures) (exit 1)))
+     (unless (zero? failures)
+       (exit 1)))
    (when (verify-compile)
-     (define failures (verify-compile-sample manifest (source-text src) repo* (revision) (verify-compile)))
+     (define failures
+       (verify-compile-sample manifest (source-text src) repo* (revision) (verify-compile)))
      (printf "compile verification: ~a failure(s)\n" failures)
-     (unless (zero? failures) (exit 1)))))
+     (unless (zero? failures)
+       (exit 1)))))
 
 ;; ---- verification helpers (CLI only) ----------------------------------------------
 
@@ -1600,23 +1750,18 @@
     (define patch (hash-ref candidate "patch"))
     (define paths (hash-ref candidate "modules"))
     (define dir (make-temporary-file "w3mutant~a" 'directory))
-    (with-handlers ([exn:fail?
-                     (lambda (e)
-                       (eprintf "FAIL ~a: ~a\n" (hash-ref candidate "id") (exn-message e))
-                       (delete-directory/files dir)
-                       (add1 failures))])
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (eprintf "FAIL ~a: ~a\n" (hash-ref candidate "id") (exn-message e))
+                                 (delete-directory/files dir)
+                                 (add1 failures))])
       (for ([path (in-list paths)])
         (define target (build-path dir path))
         (make-parent-directory* target)
         (call-with-output-file target
                                (lambda (o) (write-string (hash-ref texts path) o))
-                               #:exists
-                               'replace))
+                               #:exists 'replace))
       (define patch-file (build-path dir "candidate.patch"))
-      (call-with-output-file patch-file
-                             (lambda (o) (write-string patch o))
-                             #:exists
-                             'replace)
+      (call-with-output-file patch-file (lambda (o) (write-string patch o)) #:exists 'replace)
       (define (run! . args)
         (parameterize ([current-directory dir])
           (define-values (proc out in err) (apply subprocess #f #f #f git args))
@@ -1624,15 +1769,22 @@
           (define out-text (port->string out))
           (subprocess-wait proc)
           (unless (zero? (subprocess-status proc))
-            (error 'git-apply "git ~a failed: ~a ~a" args (string-trim err-text) (string-trim out-text)))))
+            (error 'git-apply
+                   "git ~a failed: ~a ~a"
+                   args
+                   (string-trim err-text)
+                   (string-trim out-text)))))
       (run! "apply" "--check" "-p1" "candidate.patch")
       (run! "apply" "-p1" "candidate.patch")
-      (define applied (for/and ([path (in-list paths)])
-                        (define mutated (apply-candidate-patch patch
-                                                               (for/hash ([p (in-list paths)])
-                                                                 (values p (hash-ref texts p)))))
-                        (string=? (file->string (build-path dir path)) (hash-ref mutated path))))
-      (unless applied (error 'git-apply "git apply result differs from the in-memory result"))
+      (define applied
+        (for/and ([path (in-list paths)])
+          (define mutated
+            (apply-candidate-patch patch
+                                   (for/hash ([p (in-list paths)])
+                                     (values p (hash-ref texts p)))))
+          (string=? (file->string (build-path dir path)) (hash-ref mutated path))))
+      (unless applied
+        (error 'git-apply "git apply result differs from the in-memory result"))
       (run! "apply" "-R" "-p1" "candidate.patch")
       (for ([path (in-list paths)])
         (unless (string=? (file->string (build-path dir path)) (hash-ref texts path))
@@ -1657,10 +1809,13 @@
        (define cells (make-hash))
        (for ([c (in-list (hash-ref manifest "candidates"))])
          (define key (format "~a/~a" (hash-ref c "stratum") (hash-ref c "class")))
-         (unless (hash-ref cells key #f) (hash-set! cells key c)))
+         (unless (hash-ref cells key #f)
+           (hash-set! cells key c)))
        (define first-per-cell
          (sort (hash-values cells) (lambda (a b) (< (hash-ref a "order") (hash-ref b "order")))))
-       (if (<= limit 0) '() (take first-per-cell (min limit (length first-per-cell))))]))
+       (if (<= limit 0)
+           '()
+           (take first-per-cell (min limit (length first-per-cell))))]))
   (define scratch (make-temporary-file "w3mutant-base~a" 'directory))
   (define compile-failures 0)
   (dynamic-wind
@@ -1670,7 +1825,8 @@
        (let-values ([(proc out in err) (subprocess #f #f #f git "-C" repo "archive" revision)])
          (define bytes* (port->bytes out))
          (subprocess-wait proc)
-         (unless (zero? (subprocess-status proc)) (error 'compile "git archive failed"))
+         (unless (zero? (subprocess-status proc))
+           (error 'compile "git archive failed"))
          bytes*))
      (define-values (tar-proc tar-out tar-in tar-err)
        (subprocess #f #f #f tar "-x" "-C" (path->string scratch)))
@@ -1686,11 +1842,12 @@
      (unless (zero? (subprocess-status tar-proc))
        (error 'compile "tar failed: ~a" (string-trim err-text)))
      (define warm-paths
-       (unique-sorted (for*/list ([c (in-list sample)] [p (in-list (hash-ref c "modules"))]) p)))
+       (unique-sorted (for*/list ([c (in-list sample)]
+                                  [p (in-list (hash-ref c "modules"))])
+                        p)))
      (when (pair? warm-paths)
        (parameterize ([current-directory scratch])
-         (define-values (proc out in err)
-           (apply subprocess #f #f #f raco "make" "-j" "4" warm-paths))
+         (define-values (proc out in err) (apply subprocess #f #f #f raco "make" "-j" "4" warm-paths))
          (define err-text (port->string err))
          (port->string out)
          (subprocess-wait proc)
@@ -1700,28 +1857,31 @@
        (define paths (hash-ref c "modules"))
        (define mutated
          (apply-candidate-patch (hash-ref c "patch")
-                                (for/hash ([p (in-list paths)]) (values p (hash-ref texts p)))))
+                                (for/hash ([p (in-list paths)])
+                                  (values p (hash-ref texts p)))))
        (for ([p (in-list paths)])
          (call-with-output-file (build-path scratch p)
                                 (lambda (o) (write-string (hash-ref mutated p) o))
-                                #:exists
-                                'replace))
+                                #:exists 'replace))
        (define status
          (parameterize ([current-directory scratch])
-           (define-values (proc out in err)
-             (apply subprocess #f #f #f raco "make" "-j" "4" paths))
+           (define-values (proc out in err) (apply subprocess #f #f #f raco "make" "-j" "4" paths))
            (define err-text (port->string err))
            (port->string out)
            (subprocess-wait proc)
-           (printf "compile ~a: ~a\n" (hash-ref c "id") (if (zero? (subprocess-status proc)) "ok" "FAILED"))
+           (printf "compile ~a: ~a\n"
+                   (hash-ref c "id")
+                   (if (zero? (subprocess-status proc)) "ok" "FAILED"))
            (unless (zero? (subprocess-status proc))
              (eprintf "  ~a\n" (string-trim err-text)))
            (subprocess-status proc)))
        (for ([p (in-list paths)])
          (call-with-output-file (build-path scratch p)
                                 (lambda (o) (write-string (hash-ref texts p) o))
-                                #:exists
-                                'replace))
-       (unless (zero? status) (set! compile-failures (add1 compile-failures)))))
-   (lambda () (when (directory-exists? scratch) (delete-directory/files scratch))))
+                                #:exists 'replace))
+       (unless (zero? status)
+         (set! compile-failures (add1 compile-failures)))))
+   (lambda ()
+     (when (directory-exists? scratch)
+       (delete-directory/files scratch))))
   compile-failures)

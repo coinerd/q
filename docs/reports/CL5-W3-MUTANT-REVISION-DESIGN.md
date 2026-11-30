@@ -8,7 +8,7 @@ run, no admission or CI change.
 - Generator (single source of truth): `scripts/cl5/w3-mutants.rkt`.
 - Tests: `tests/test-cl5-w3-mutants.rkt` (21: 20 `test-case` forms plus the artifact-name assertion).
 - Frozen artifact: `docs/reports/CL5-W3-MUTANTS-CANDIDATES-12c21a1c.json`
-  (schema `cl5-w3-mutants-candidates/1`, freeze sha256 `fef80dbf12484809746379ffacec53478ef3ab4b87a11fa70e4892ce509dd357`).
+  (schema `cl5-w3-mutants-candidates/1`, freeze sha256 `360657c422fea32824608d6b40247ad387b9979dab7dc29efac71f8c3e8a7b28`).
 - Parent protocol: `docs/reports/CL5-W3-DESIGN.md` (W3b section). This document refines W3b's
   construction rules; it does not relax any of its gates.
 
@@ -101,8 +101,10 @@ turn a definition name into an unbound identifier.
 - At most **3 sites per (module, operator)** (`site-cap`, a module-wide budget across all lines, not a
   per-line budget); positions already rewritten on the same line are not reused
   (`overlapping-site`).
-- Sites inside one module are ordered by operator first, then line, then column, so a class with two
-  carriers contributes both rather than only the one that happens to come first.
+- For S1/S2 streams, sites inside one module are ordered by operator first, then line, then column,
+  so a class with two carriers contributes both rather than only the one that happens to come first.
+  S3 and mixed streams take the first qualifying site per module and class in line, column, operator
+  order; both deterministic orders are recorded in `selection.strategy`.
 
 ### 2.3 Candidate composition
 
@@ -225,9 +227,10 @@ change is disclosed:
    `selection.vocabulary-substitutions` (`{"from", "to"}` rows) together with
    `selection.vocabulary-tokens` (the closed list). A test compares the frozen table to the generator
    table and proves every row stays inside the closed vocabulary and changes the token.
-3. **`selection.strategy` described the wrong site order.** It said line → column → operator; the
-   generator orders modules lexicographically and then sites by operator (fixed operator-table order,
-   which is also the dedupe precedence), then line, then column.
+3. **`selection.strategy` described the wrong site order.** It used one order for all streams. The
+   generator orders modules lexicographically; S1/S2 use operator → line → column, while S3/mixed use
+   the first qualifying site per module and class in line → column → operator order. Both orders are
+   now stated explicitly in `selection.strategy`.
 4. **The guard operators claimed guard positions they cannot prove.** `guard-and-or` and
    `guard-literal` match lexical carrier positions (boolean connective tokens, boolean literals) in
    code; the class name describes the intended defect, not a parsed control-flow position. The
@@ -240,7 +243,7 @@ quotas. The only counted change is `exclusions.site-cap` (138 → 10 047: the ea
 per-line overflow only). Items 2–4 change manifest *text* (`selection.vocabulary-tokens`,
 `selection.vocabulary-substitutions`, `selection.strategy`, the `guard-*` operator rewrites and
 rationales), so they move the freeze hash without moving a single mutant. The new freeze hash is
-`fef80dbf12484809746379ffacec53478ef3ab4b87a11fa70e4892ce509dd357`, quoted at the top of this
+`360657c422fea32824608d6b40247ad387b9979dab7dc29efac71f8c3e8a7b28`, quoted at the top of this
 document; r1's `a0065267…` is superseded and must not be cited by W3.4.
 
 ## 6. Comprehensive-failure qualification (stage 2, not executed)
