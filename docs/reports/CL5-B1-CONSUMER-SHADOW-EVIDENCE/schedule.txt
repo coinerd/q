@@ -1,0 +1,9 @@
+load_before=3.72 3.10 1.76 2/261 3018
+invocation=selected-b1-retry-decision-warm0 arm=selected case=b1-retry-decision files=7 process_wall_ms=274097 selection_overhead_ms=1612 full_cost_ms=275709 rc=0
+load_before=2.44 2.71 1.95 1/261 7150
+invocation=comprehensive-b1-retry-decision-warm0 arm=comprehensive case=b1-retry-decision files=9 process_wall_ms=210035 selection_overhead_ms=0 full_cost_ms=210035 rc=0
+load_before=4.97 4.86 3.05 1/258 14261
+invocation=comprehensive-b1-retry-decision-pair1 arm=comprehensive case=b1-retry-decision files=9 process_wall_ms=212689 selection_overhead_ms=0 full_cost_ms=212689 rc=0
+load_before=4.79 5.75 3.87 1/258 21399
+invocation=selected-b1-retry-decision-pair1 arm=selected case=b1-retry-decision files=7 process_wall_ms=278028 selection_overhead_ms=1835 full_cost_ms=279863 rc=0
+load_after=2.47 3.72 3.48 1/259 25514
