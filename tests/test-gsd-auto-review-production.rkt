@@ -60,15 +60,12 @@
                                         "0"
                                         (number->string generation))
                            #:timeout 600))
-         (check-equal? (subprocess-result-exit-code setup)
-                       0
-                       (subprocess-result-stderr setup))
+         (check-equal? (subprocess-result-exit-code setup) 0 (subprocess-result-stderr setup))
          (define world (string->jsexpr (subprocess-result-stdout setup)))
          (define readiness (hash-ref world 'readiness))
          (check-not-false (member (hash-ref readiness 'code)
-                                  '("missing-meaningful-red-proof"
-                                    "legacy-red-ready"
-                                    "registered-probe-ready"))
+                                  '("missing-meaningful-red-proof" "legacy-red-ready"
+                                                                   "registered-probe-ready"))
                           (format "underlying fixture readiness: ~s" readiness))
          (define root (string->path (hash-ref world 'root)))
          (check-true (directory-exists? (build-path root "q")))

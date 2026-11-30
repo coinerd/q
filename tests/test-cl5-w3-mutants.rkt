@@ -28,23 +28,44 @@
   (and (find-executable-path "git")
        (let ([git (find-executable-path "git")])
          (define-values (proc _out _in _err)
-           (subprocess #f #f #f git "-C"
+           (subprocess #f
+                       #f
+                       #f
+                       git
+                       "-C"
                        (path->string (current-directory))
-                       "cat-file" "-e" (string-append base-revision "^{commit}")))
+                       "cat-file"
+                       "-e"
+                       (string-append base-revision "^{commit}")))
          (subprocess-wait proc)
          (zero? (subprocess-status proc)))))
 
 (define (skip! what)
   (eprintf "SKIP: ~a (needs git history at ~a)\n" what base-short))
 
-(define (sha256-text text) (sha256-hex (string->bytes/utf-8 text)))
+(define (sha256-text text)
+  (sha256-hex (string->bytes/utf-8 text)))
 
 (define (delimiter-count text chars)
-  (for/fold ([n 0]) ([c (in-string text)]) (if (memv c chars) (add1 n) n)))
+  (for/fold ([n 0]) ([c (in-string text)])
+    (if (memv c chars)
+        (add1 n)
+        n)))
 
-(define (coverage-text entries) (with-output-to-string (lambda () (write-json (hasheq 'entries entries)))))
+(define (coverage-text entries)
+  (with-output-to-string (lambda () (write-json (hasheq 'entries entries)))))
 
-(define (base-info) (hash 'revision base-revision 'short base-short 'tree "test-tree" 'baseline-run "0" 'baseline-record "test"))
+(define (base-info)
+  (hash 'revision
+        base-revision
+        'short
+        base-short
+        'tree
+        "test-tree"
+        'baseline-run
+        "0"
+        'baseline-record
+        "test"))
 
 (define synthetic-coverage
   (coverage-text
@@ -66,29 +87,28 @@
                  "  (unless x (raise-argument-error 'check \"x\" x)))\n"))
 
 (define (synthetic-source [extra (hash)])
-  (define texts (for/fold ([acc (hash "agent/a.rkt" synthetic-a "agent/b.rkt" synthetic-b)])
-                          ([(path text) (in-hash extra)])
-                  (hash-set acc path text)))
+  (define texts
+    (for/fold ([acc (hash "agent/a.rkt" synthetic-a "agent/b.rkt" synthetic-b)])
+              ([(path text) (in-hash extra)])
+      (hash-set acc path text)))
   (hash-source texts synthetic-coverage (base-info)))
 
 ;; ---- forbidden paths ---------------------------------------------------------------
 
 (test-case "forbidden paths cover tests, CI, workflow and manifest carriers"
-  (for ([path (in-list '("tests/test-cl5-w3-mutants.rkt"
-                         "tests/.coverage-manifest.json"
-                         "tests/.quick-admission.rktd"
-                         ".github/workflows/ci.yml"
-                         "ci/registry.json"
-                         "docs/reports/x.md"
-                         "artifacts/mutation-pilot/run-1/findings.md"
-                         "scripts/cl5/w3-mutants.rkt"
-                         "scripts/metrics.rkt"
-                         "scripts/run-tests.rkt"))])
+  (for ([path (in-list '("tests/test-cl5-w3-mutants.rkt" "tests/.coverage-manifest.json"
+                                                         "tests/.quick-admission.rktd"
+                                                         ".github/workflows/ci.yml"
+                                                         "ci/registry.json"
+                                                         "docs/reports/x.md"
+                                                         "artifacts/mutation-pilot/run-1/findings.md"
+                                                         "scripts/cl5/w3-mutants.rkt"
+                                                         "scripts/metrics.rkt"
+                                                         "scripts/run-tests.rkt"))])
     (check-true (forbidden-path? path) path))
-  (for ([path (in-list '("agent/loop.rkt"
-                         "scripts/testing/full-plan.rkt"
-                         "extensions/gsd/workflow-status.rkt"
-                         "util/version.rkt"))])
+  (for ([path (in-list '("agent/loop.rkt" "scripts/testing/full-plan.rkt"
+                                          "extensions/gsd/workflow-status.rkt"
+                                          "util/version.rkt"))])
     (check-false (forbidden-path? path) path)))
 
 (test-case "a test file in the universe is excluded and never mutated"
@@ -116,25 +136,20 @@
   (define (rewrites class)
     (for/list ([site (in-list (hash-ref by-class class '()))])
       (list (site-op site) (site-old site) (site-new site))))
-  (check-true
-   (and (member (list "guard-and-or" "and" "or") (rewrites "guard-inversion")) #t))
-  (check-true
-   (and (member (list "boundary-comparison" ">" ">=") (rewrites "boundary-shift")) #t))
-  (check-true
-   (and (member (list "vocabulary-quoted" "required" "selected")
-                (rewrites "vocabulary-keyword-change"))
-        #t))
-  (check-true
-   (and (member (list "vocabulary-string" "covered" "escalate")
-                (rewrites "vocabulary-keyword-change"))
-        #t))
+  (check-true (and (member (list "guard-and-or" "and" "or") (rewrites "guard-inversion")) #t))
+  (check-true (and (member (list "boundary-comparison" ">" ">=") (rewrites "boundary-shift")) #t))
+  (check-true (and (member (list "vocabulary-quoted" "required" "selected")
+                           (rewrites "vocabulary-keyword-change"))
+                   #t))
+  (check-true (and (member (list "vocabulary-string" "covered" "escalate")
+                           (rewrites "vocabulary-keyword-change"))
+                   #t))
   ;; the raise site on agent/b.rkt becomes a return
   (define-values (b-sites _b-rejected) (scan-source "agent/b.rkt" synthetic-b))
-  (check-true
-   (and (member (list "error-raise-to-return" "(error" "(values")
-                (for/list ([site (in-list b-sites)])
-                  (list (site-op site) (site-old site) (site-new site))))
-        #t)))
+  (check-true (and (member (list "error-raise-to-return" "(error" "(values")
+                           (for/list ([site (in-list b-sites)])
+                             (list (site-op site) (site-old site) (site-new site))))
+                   #t)))
 
 (test-case "every rewrite is paren-neutral"
   (for ([path (in-list (list "agent/a.rkt" "agent/b.rkt"))]
@@ -167,7 +182,8 @@
   (define manifest (generate-manifest (synthetic-source)))
   (define selection (hash-ref manifest "selection"))
   (define table (hash-ref selection "vocabulary-substitutions"))
-  (define (row->pair row) (cons (hash-ref row "from") (hash-ref row "to")))
+  (define (row->pair row)
+    (cons (hash-ref row "from") (hash-ref row "to")))
   (check-equal? (map row->pair table) vocabulary-substitutions)
   (check-equal? (hash-ref selection "vocabulary-tokens") vocabulary-tokens)
   ;; every substitution stays inside the closed vocabulary and changes the token
@@ -189,8 +205,7 @@
 
 (test-case "synthetic generation is byte-identical across runs"
   (define src (synthetic-source))
-  (check-equal? (manifest-bytes (generate-manifest src))
-                (manifest-bytes (generate-manifest src))))
+  (check-equal? (manifest-bytes (generate-manifest src)) (manifest-bytes (generate-manifest src))))
 
 (test-case "a small pool reports a shortfall rather than fabricating candidates"
   (define manifest (generate-manifest (synthetic-source)))
@@ -200,8 +215,7 @@
   ;; every produced candidate is real and valid; none are invented to fill a quota
   (for ([candidate (in-list (hash-ref manifest "candidates"))])
     (check-true (hash-ref (hash-ref candidate "validation") "applies-exactly-once"))
-    (check-equal? (hash-ref candidate "patch-sha256")
-                  (sha256-text (hash-ref candidate "patch")))))
+    (check-equal? (hash-ref candidate "patch-sha256") (sha256-text (hash-ref candidate "patch")))))
 
 (test-case "an outcome cannot influence the candidate set: no outcome inputs declared"
   (define manifest (generate-manifest (synthetic-source)))
@@ -216,8 +230,7 @@
   (define parsed (string-keyed (read-json (open-input-string (string-trim text)))))
   (check-equal? (hash-ref (hash-ref parsed "freeze") "sha256") (freeze-sha256 parsed))
   ;; a single changed byte changes the freeze hash
-  (check-not-equal? (freeze-sha256 (hash-set parsed "schema" "tampered"))
-                    (freeze-sha256 parsed)))
+  (check-not-equal? (freeze-sha256 (hash-set parsed "schema" "tampered")) (freeze-sha256 parsed)))
 
 (test-case "strata follow the frozen cone classification"
   (define manifest (generate-manifest (synthetic-source)))
@@ -244,9 +257,17 @@
     (define manifest (string-keyed (read-json (open-input-string (file->string artifact)))))
     (check-equal? (hash-ref manifest "schema") schema)
     (check-equal? (hash-ref (hash-ref manifest "base") "revision") base-revision)
-    (for ([key (in-list '("protocol" "operators" "classes" "strata" "mixed-hunk-rule"
-                          "selection" "population" "validation" "freeze-stages"
-                          "candidates" "exclusions" "freeze"))])
+    (for ([key (in-list '("protocol" "operators"
+                                     "classes"
+                                     "strata"
+                                     "mixed-hunk-rule"
+                                     "selection"
+                                     "population"
+                                     "validation"
+                                     "freeze-stages"
+                                     "candidates"
+                                     "exclusions"
+                                     "freeze"))])
       (check-true (hash-has-key? manifest key) key))))
 
 (test-case "the frozen artifact meets the pre-registered population minimums"
@@ -283,18 +304,18 @@
                   16)
     (check-equal? (length (for*/list ([c (in-list candidates)]
                                       [h (in-list (hash-ref c "hunks"))])
-                              h))
+                            h))
                   200)))
 
 (test-case "no candidate touches a forbidden path and all orders/ids are unique"
   (when artifact-present?
     (define manifest (string-keyed (read-json (open-input-string (file->string artifact)))))
     (define candidates (hash-ref manifest "candidates"))
-    (check-equal? (map (lambda (c) (hash-ref c "order")) candidates)
-                  (range (length candidates)))
+    (check-equal? (map (lambda (c) (hash-ref c "order")) candidates) (range (length candidates)))
     (check-equal? (length (remove-duplicates (map (lambda (c) (hash-ref c "id")) candidates)))
                   (length candidates))
-    (check-equal? (length (remove-duplicates (map (lambda (c) (hash-ref c "patch-sha256")) candidates)))
+    (check-equal? (length (remove-duplicates (map (lambda (c) (hash-ref c "patch-sha256"))
+                                                  candidates)))
                   (length candidates))
     (for ([candidate (in-list candidates)])
       (for ([module (in-list (hash-ref candidate "modules"))])
@@ -303,14 +324,12 @@
                            (string-prefix? module prefix))
                          #t)
                     module))
-      (check-equal? (hash-ref candidate "patch-sha256")
-                    (sha256-text (hash-ref candidate "patch"))))))
+      (check-equal? (hash-ref candidate "patch-sha256") (sha256-text (hash-ref candidate "patch"))))))
 
 (test-case "the committed freeze hash matches its own canonical content"
   (when artifact-present?
     (define manifest (string-keyed (read-json (open-input-string (file->string artifact)))))
-    (check-equal? (hash-ref (hash-ref manifest "freeze") "sha256")
-                  (freeze-sha256 manifest))))
+    (check-equal? (hash-ref (hash-ref manifest "freeze") "sha256") (freeze-sha256 manifest))))
 
 (test-case "regeneration is byte-for-byte identical to the committed artifact"
   (cond
@@ -332,7 +351,9 @@
      (for ([candidate (in-list (hash-ref manifest "candidates"))])
        (define patch (hash-ref candidate "patch"))
        (define paths (hash-ref candidate "modules"))
-       (define base-texts (for/hash ([path (in-list paths)]) (values path (hash-ref texts path))))
+       (define base-texts
+         (for/hash ([path (in-list paths)])
+           (values path (hash-ref texts path))))
        ;; the mutated module re-reads, and differs only where declared
        (define mutated (apply-candidate-patch patch base-texts))
        (for ([path (in-list paths)])
@@ -346,7 +367,8 @@
        ;; reversible: the reverse patch restores the base bytes
        (define restored (restore-candidate-patch patch mutated))
        (for ([path (in-list paths)])
-         (check-equal? (hash-ref restored path) (hash-ref base-texts path)
+         (check-equal? (hash-ref restored path)
+                       (hash-ref base-texts path)
                        (hash-ref candidate "id"))))]))
 
 (test-case "the frozen artifact pins the generator's operator usage"
@@ -357,14 +379,14 @@
     ;; contributes no hunk is recorded as 0 rather than omitted
     (for ([op (in-list operator-table)])
       (check-true (hash-has-key? uses (hash-ref op "id")) (hash-ref op "id")))
-    (check-equal? (for/fold ([n 0]) ([(id count) (in-hash uses)]) (+ n count))
+    (check-equal? (for/fold ([n 0]) ([(id count) (in-hash uses)])
+                    (+ n count))
                   200)))
 
 (test-case "the two-stage freeze is declared and stage 2 has not been executed"
   (when artifact-present?
     (define manifest (string-keyed (read-json (open-input-string (file->string artifact)))))
     (define stages (hash-ref manifest "freeze-stages"))
-    (check-equal? (map (lambda (s) (hash-ref s "stage")) stages)
-                  '("candidates" "qualified"))
+    (check-equal? (map (lambda (s) (hash-ref s "stage")) stages) '("candidates" "qualified"))
     (check-equal? (hash-ref (second stages) "status") "not-executed")
     (check-true (string? (hash-ref (second stages) "covers")))))

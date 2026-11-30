@@ -625,16 +625,16 @@
   ;; (b) pending payload: the recorded exit-2 shape + reason
   ;; ============================================================
   (test-case "pending readback keeps the recorded exit-2 payload shape and reason text"
-    (with-bare-root
-     (lambda (root env marker)
-       (define result (delivery-readback root plan-id wave))
-       (check-equal? (sort (map symbol->string (hash-keys result)) string<?) '("reason" "status"))
-       (check-equal? (hash-ref result 'status) "delivery-pending")
-       ;; The reason is the RECORDED one (recorded from the Python controller at
-       ;; its final revision, which the Phase B final deletion removed); it is
-       ;; pinned here rather than re-derived from a live oracle, so the native
-       ;; refusal must keep that exact text.
-       (check-equal? (hash-ref result 'reason) missing-journal-reason))))
+    (with-bare-root (lambda (root env marker)
+                      (define result (delivery-readback root plan-id wave))
+                      (check-equal? (sort (map symbol->string (hash-keys result)) string<?)
+                                    '("reason" "status"))
+                      (check-equal? (hash-ref result 'status) "delivery-pending")
+                      ;; The reason is the RECORDED one (recorded from the Python controller at
+                      ;; its final revision, which the Phase B final deletion removed); it is
+                      ;; pinned here rather than re-derived from a live oracle, so the native
+                      ;; refusal must keep that exact text.
+                      (check-equal? (hash-ref result 'reason) missing-journal-reason))))
 
   ;; ============================================================
   ;; (b) delivered payload: the exact Python shape, end to end

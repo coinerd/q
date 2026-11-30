@@ -28,7 +28,9 @@
 (define-runtime-path status-controller "../scripts/gsd-delivery-status.rkt")
 (define racket-executable
   (let ([found (find-executable-path "racket")])
-    (if found (path->string found) "racket")))
+    (if found
+        (path->string found)
+        "racket")))
 
 (define classification-group "gsd-delivery-failure-classification")
 

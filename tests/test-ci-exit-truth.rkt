@@ -308,15 +308,13 @@
                   "the aggregate evaluates even after an upstream failure or skip")
       (check-true (and (member "    needs: [test, test-platform]" aggregate-lines) #t)
                   "the pinned needs pair precedes the dependency gate")
-      (define gate-at
-        (car (car (regexp-match-positions #rx"Gate on the required producers" ci-yml))))
+      (define gate-at (car (car (regexp-match-positions #rx"Gate on the required producers" ci-yml))))
       ;; ordering: dependency gate < bundle producer < truth verifier
       (define producer-at
         (car (car (regexp-match-positions #rx"Produce fast-suite proof bundle" ci-yml))))
       (define verifier-at
         (car (car (regexp-match-positions #rx"scripts/ci/verify-result-truth[.]rkt" ci-yml))))
-      (check-true (< gate-at producer-at)
-                  "the producer gate precedes the bundle producer")
+      (check-true (< gate-at producer-at) "the producer gate precedes the bundle producer")
       (check-true (< producer-at verifier-at) "the bundle producer still precedes the truth verifier")
       ;; the verifier invocation itself is unchanged
       (check-true (string-contains? ci-yml "--aggregate \"$SUMMARY\"")

@@ -68,16 +68,16 @@
   (define code
     (parameterize ([current-output-port so]
                    [current-error-port se])
-      (apply system*/exit-code
-             (find-executable-path "racket")
-             (list (path->string
-                    (build-path repo-root "scripts" "ci" "ci-recovery-benchmark-report.rkt"))
-                   "--envelopes"
-                   (path->string envelopes-path)
-                   "--actions"
-                   (path->string actions-path)
-                   "--out"
-                   (path->string out-path)))))
+      (apply
+       system*/exit-code
+       (find-executable-path "racket")
+       (list (path->string (build-path repo-root "scripts" "ci" "ci-recovery-benchmark-report.rkt"))
+             "--envelopes"
+             (path->string envelopes-path)
+             "--actions"
+             (path->string actions-path)
+             "--out"
+             (path->string out-path)))))
   (unless (zero? code)
     (eprintf "report CLI failed (~a): ~a\n" code (get-output-string se)))
   (values code out-path))

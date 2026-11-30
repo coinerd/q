@@ -169,8 +169,8 @@
 ;; verbatim legacy [COMPLETED]/[CANCELLED] spellings). This accessor keeps the
 ;; historical wave-docs export shape.
 ;; COMPATIBILITY WRAPPER (W5): pure delegation, no policy of its own.
-;; TODO(#v1.00.40): remove this accessor and have the remaining callers import
-;; WAVE-STATUS-MARKERS from wave-status.rkt directly.
+;; Retained intentionally as the historical wave-docs export shape; the
+;; canonical vocabulary remains WAVE-STATUS-MARKERS in wave-status.rkt.
 (define (wave-status-markers)
   WAVE-STATUS-MARKERS)
 
@@ -687,8 +687,7 @@
 ;; status->symbol : (or/c string? symbol?) -> any/c
 ;; COMPATIBILITY WRAPPER (W5): pure delegation to wave-status.rkt's
 ;; `wave-status-comparison-key`; it holds no table and no fallback of its own.
-;; TODO(#v1.00.40): remove once the remaining wave-docs call sites name the
-;; wave-status function directly.
+;; Retained intentionally for the existing wave-docs export contract.
 ;; Canonical COMPARISON key, DELEGATED to wave-status.rkt (the single
 ;; vocabulary owner). Semantically IDENTICAL statuses spelled differently
 ;; ("Inbox" row vs "PENDING" doc header) compare equal: the same meaning is

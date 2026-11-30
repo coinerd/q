@@ -57,7 +57,8 @@
 ;; The REAL git the shims delegate to (resolved before any PATH override).
 (define real-git
   (let ([found (find-executable-path "git")])
-    (unless found (error 'fixture "git is required for the publish-head fixtures"))
+    (unless found
+      (error 'fixture "git is required for the publish-head fixtures"))
     (path->string found)))
 
 ;; ============================================================
@@ -99,9 +100,11 @@
 ;; ONE cached world, copied per case
 ;; ============================================================
 
-(define-struct world (root work origin head tree branch plan) #:transparent)
+(define-struct world (root work origin head tree branch plan)
+  #:transparent)
 
-(define (world-origin-url w) (path->string (world-origin w)))
+(define (world-origin-url w)
+  (path->string (world-origin w)))
 
 (define (build-template!)
   (define root (make-temporary-file "publish-template-~a" 'directory))
@@ -138,24 +141,23 @@
 ;; survive a directory copy).
 (define (with-world proc)
   (define case-root (make-temporary-file "publish-case-~a" 'directory))
-  (dynamic-wind
-   void
-   (lambda ()
-     (define case-world (build-path case-root "world"))
-     (define template (world-template))
-     (copy-directory/files (world-root template) case-world)
-     (define work (build-path case-world "work"))
-     (define origin (build-path case-world "origin.git"))
-     (parameterize ([current-environment-variables (fixture-env case-root)])
-       (git work "config" "remote.origin.url" (path->string origin))
-       (proc (world case-root
-                    work
-                    origin
-                    (world-head template)
-                    (world-tree template)
-                    (world-branch template)
-                    (world-plan template)))))
-   (lambda () (delete-directory/files case-root))))
+  (dynamic-wind void
+                (lambda ()
+                  (define case-world (build-path case-root "world"))
+                  (define template (world-template))
+                  (copy-directory/files (world-root template) case-world)
+                  (define work (build-path case-world "work"))
+                  (define origin (build-path case-world "origin.git"))
+                  (parameterize ([current-environment-variables (fixture-env case-root)])
+                    (git work "config" "remote.origin.url" (path->string origin))
+                    (proc (world case-root
+                                 work
+                                 origin
+                                 (world-head template)
+                                 (world-tree template)
+                                 (world-branch template)
+                                 (world-plan template)))))
+                (lambda () (delete-directory/files case-root))))
 
 ;; ============================================================
 ;; PATH shims: log every argv vector, optionally inject a fault
@@ -241,16 +243,21 @@
         (list "-C" r "rev-parse" (string-append h "^{tree}"))))
 
 (define (pushes log)
-  (for/list ([args (in-list log)] #:when (member "push" args)) args))
+  (for/list ([args (in-list log)]
+             #:when (member "push" args))
+    args))
 
 ;; Read a logging-shim argv log back into argument vectors.
 (define (logged-argv log)
   (if (file-exists? log)
-      (for/list ([line (in-list (file->lines log))]) (string-split line))
+      (for/list ([line (in-list (file->lines log))])
+        (string-split line))
       '()))
 
 (define (has-command? log name)
-  (and (for/or ([args (in-list log)]) (member name args)) #t))
+  (and (for/or ([args (in-list log)])
+         (member name args))
+       #t))
 
 (define (refusal-message thunk)
   (with-handlers ([exn:fail:delivery-action? exn-message])
@@ -268,20 +275,30 @@
                   #:plan [plan missing]
                   #:wave [wave missing])
   (delivery-publish-head! (world-work w)
-                          (if (eq? branch missing) (world-branch w) branch)
-                          (if (eq? head missing) (world-head w) head)
+                          (if (eq? branch missing)
+                              (world-branch w)
+                              branch)
+                          (if (eq? head missing)
+                              (world-head w)
+                              head)
                           #:expected-origin (if (eq? expected-origin missing)
                                                 (world-origin-url w)
                                                 expected-origin)
                           #:expected-tree (if (eq? expected-tree missing)
                                               (world-tree w)
                                               expected-tree)
-                          #:plan (if (eq? plan missing) (world-plan w) plan)
+                          #:plan (if (eq? plan missing)
+                                     (world-plan w)
+                                     plan)
                           #:wave (if (eq? wave missing) 0 wave)))
 
 (define (remote-tip w)
-  (define out (git (world-work w) "ls-remote" "--heads" (world-origin-url w)
-                   (string-append "refs/heads/" (world-branch w))))
+  (define out
+    (git (world-work w)
+         "ls-remote"
+         "--heads"
+         (world-origin-url w)
+         (string-append "refs/heads/" (world-branch w))))
   (and (not (string=? out "")) (car (string-split out))))
 
 (define (run-cli root . args)
@@ -294,19 +311,29 @@
 
 (define (cli-args w)
   (list "publish-head"
-        "--repo" (path->string (world-work w))
-        "--plan" (world-plan w)
-        "--wave" "0"
-        "--expected-branch" (world-branch w)
-        "--expected-head" (world-head w)
-        "--expected-origin" (world-origin-url w)
-        "--expected-tree" (world-tree w)))
+        "--repo"
+        (path->string (world-work w))
+        "--plan"
+        (world-plan w)
+        "--wave"
+        "0"
+        "--expected-branch"
+        (world-branch w)
+        "--expected-head"
+        (world-head w)
+        "--expected-origin"
+        (world-origin-url w)
+        "--expected-tree"
+        (world-tree w)))
 
 ;; Remove a flag AND its value from a CLI argv list.
 (define (except-flag args flag)
   (cond
     [(null? args) '()]
-    [(equal? (car args) flag) (if (null? (cdr args)) '() (except-flag (cddr args) flag))]
+    [(equal? (car args) flag)
+     (if (null? (cdr args))
+         '()
+         (except-flag (cddr args) flag))]
     [else (cons (car args) (except-flag (cdr args) flag))]))
 
 ;; Replace the value that follows a flag in a CLI argv list.
@@ -321,47 +348,44 @@
   ;; Happy path: exact payload + exact argv order + one write
   ;; ----------------------------------------------------------------
   (test-case "happy path publishes the exact approved head with the exact argv order"
-    (with-world
-     (lambda (w)
-       (check-false (remote-tip w) "the fixture starts unpublished")
-       (define head-before (git (world-work w) "rev-parse" "HEAD"))
-       (define log
-         (with-logging-git
-          w
-          (lambda ()
-            (define result (publish! w))
-            (check-equal? result
-                          (hasheq 'status "published"
-                                  'branch (world-branch w)
-                                  'head (world-head w))))))
-       ;; byte-exact command order
-       (check-equal? (map argv->line log)
-                     (map argv->line (expected-publish-argv w)))
-       ;; exactly ONE push, after the complete pre-publication proof chain
-       (check-equal? (length (pushes log)) 1)
-       (check-true (has-command? log "ls-remote"))
-       (check-equal? (remote-tip w) (world-head w))
-       ;; no local mutation and no local file written by the action
-       (check-equal? (git (world-work w) "rev-parse" "HEAD") head-before)
-       (check-equal? (git (world-work w) "status" "--porcelain") "")
-       (check-false (directory-exists? (build-path (world-work w) ".planning"))))))
+    (with-world (lambda (w)
+                  (check-false (remote-tip w) "the fixture starts unpublished")
+                  (define head-before (git (world-work w) "rev-parse" "HEAD"))
+                  (define log
+                    (with-logging-git
+                     w
+                     (lambda ()
+                       (define result (publish! w))
+                       (check-equal?
+                        result
+                        (hasheq 'status "published" 'branch (world-branch w) 'head (world-head w))))))
+                  ;; byte-exact command order
+                  (check-equal? (map argv->line log) (map argv->line (expected-publish-argv w)))
+                  ;; exactly ONE push, after the complete pre-publication proof chain
+                  (check-equal? (length (pushes log)) 1)
+                  (check-true (has-command? log "ls-remote"))
+                  (check-equal? (remote-tip w) (world-head w))
+                  ;; no local mutation and no local file written by the action
+                  (check-equal? (git (world-work w) "rev-parse" "HEAD") head-before)
+                  (check-equal? (git (world-work w) "status" "--porcelain") "")
+                  (check-false (directory-exists? (build-path (world-work w) ".planning"))))))
 
   (test-case "already-published is idempotent: one readback, zero writes"
     (with-world
      (lambda (w)
        ;; A prior attempt's effect is already on the origin.
-       (git (world-work w) "push" "origin"
+       (git (world-work w)
+            "push"
+            "origin"
             (string-append (world-head w) ":refs/heads/" (world-branch w)))
        (define log
          (with-logging-git
           w
           (lambda ()
-            (check-equal? (publish! w)
-                          (hasheq 'status "already-published"
-                                  'branch (world-branch w)
-                                  'head (world-head w))))))
-       (check-equal? (map argv->line log)
-                     (map argv->line (expected-already-published-argv w)))
+            (check-equal?
+             (publish! w)
+             (hasheq 'status "already-published" 'branch (world-branch w) 'head (world-head w))))))
+       (check-equal? (map argv->line log) (map argv->line (expected-already-published-argv w)))
        (check-equal? (pushes log) '())
        (check-equal? (remote-tip w) (world-head w)))))
 
@@ -369,20 +393,19 @@
   ;; Unapproved head / wrong source identity / wrong branch-base
   ;; ----------------------------------------------------------------
   (test-case "an unapproved head refuses before any remote read and never pushes"
-    (with-world
-     (lambda (w)
-       (define unapproved (make-string 40 #\f))
-       (define log
-         (with-logging-git
-          w
-          (lambda ()
-            (define reason (refusal-message (lambda () (publish! w #:head unapproved))))
-            (check-true (string-contains? reason "unknown-ref") reason)
-            (check-true (string-contains? reason "git") reason))))
-       ;; the local-object proof failed BEFORE the remote readback/push
-       (check-false (has-command? log "ls-remote"))
-       (check-equal? (pushes log) '())
-       (check-false (remote-tip w)))))
+    (with-world (lambda (w)
+                  (define unapproved (make-string 40 #\f))
+                  (define log
+                    (with-logging-git
+                     w
+                     (lambda ()
+                       (define reason (refusal-message (lambda () (publish! w #:head unapproved))))
+                       (check-true (string-contains? reason "unknown-ref") reason)
+                       (check-true (string-contains? reason "git") reason))))
+                  ;; the local-object proof failed BEFORE the remote readback/push
+                  (check-false (has-command? log "ls-remote"))
+                  (check-equal? (pushes log) '())
+                  (check-false (remote-tip w)))))
 
   (test-case "wrong source identity (origin/tree) and wrong ref/base refuse with the Python reasons"
     (with-world
@@ -391,11 +414,10 @@
        (define head (world-head w))
        (define tree (world-tree w))
        ;; expected origin identity drifted
-       (check-equal?
-        (refusal-message
-         (lambda ()
-           (publish! w #:expected-origin (string-append (world-origin-url w) "-other"))))
-        "origin drifted before publication")
+       (check-equal? (refusal-message
+                      (lambda ()
+                        (publish! w #:expected-origin (string-append (world-origin-url w) "-other"))))
+                     "origin drifted before publication")
        ;; expected tree identity drifted
        (check-equal? (refusal-message (lambda () (publish! w #:expected-tree (make-string 40 #\c))))
                      "approved tree drifted before publication")
@@ -406,9 +428,8 @@
        (check-equal? (refusal-message (lambda () (publish! w #:head main-head)))
                      "local branch ref drifted before publication")
        ;; branch/campaign-wave binding drift
-       (check-equal?
-        (refusal-message (lambda () (publish! w #:wave 1)))
-        "publish-head branch is not bound to campaign/wave")
+       (check-equal? (refusal-message (lambda () (publish! w #:wave 1)))
+                     "publish-head branch is not bound to campaign/wave")
        (check-equal? (refusal-message (lambda () (publish! w #:plan "not-a-plan")))
                      "publish-head requires exact campaign plan id")
        (check-equal? (refusal-message (lambda () (publish! w #:wave -1)))
@@ -429,17 +450,16 @@
        (check-false (remote-tip w)))))
 
   (test-case "a missing configured origin is the typed command failure, never a publish"
-    (with-world
-     (lambda (w)
-       (git (world-work w) "config" "--unset" "remote.origin.url")
-       (define log
-         (with-logging-git
-          w
-          (lambda ()
-            (define reason (refusal-message (lambda () (publish! w))))
-            (check-true (string-contains? reason "delivery command failed") reason))))
-       (check-equal? (pushes log) '())
-       (check-false (has-command? log "ls-remote")))))
+    (with-world (lambda (w)
+                  (git (world-work w) "config" "--unset" "remote.origin.url")
+                  (define log
+                    (with-logging-git
+                     w
+                     (lambda ()
+                       (define reason (refusal-message (lambda () (publish! w))))
+                       (check-true (string-contains? reason "delivery command failed") reason))))
+                  (check-equal? (pushes log) '())
+                  (check-false (has-command? log "ls-remote")))))
 
   ;; ----------------------------------------------------------------
   ;; Protected-commit / ancestry rules: ancestor fast-forward only
@@ -452,12 +472,11 @@
        ;; The remote tip is an ANCESTOR of the approved head: fast-forward.
        (git (world-work w) "push" "origin" (string-append "main:refs/heads/" branch))
        (define log
-         (with-logging-git
-          w
-          (lambda ()
-            ;; legacy/unbound direct-helper shape (no campaign binding args)
-            (check-equal? (publish! w #:plan #f #:wave #f)
-                          (hasheq 'status "published" 'branch branch 'head head)))))
+         (with-logging-git w
+                           (lambda ()
+                             ;; legacy/unbound direct-helper shape (no campaign binding args)
+                             (check-equal? (publish! w #:plan #f #:wave #f)
+                                           (hasheq 'status "published" 'branch branch 'head head)))))
        (check-equal? (length (pushes log)) 1)
        (check-equal? (remote-tip w) head)))
     (with-world
@@ -470,8 +489,7 @@
        (git (world-work w) "add" "other.txt")
        (git (world-work w) "commit" "-m" "divergent remote commit")
        (define divergent (git (world-work w) "rev-parse" "HEAD"))
-       (git (world-work w) "push" "origin"
-            (string-append divergent ":refs/heads/" branch))
+       (git (world-work w) "push" "origin" (string-append divergent ":refs/heads/" branch))
        (git (world-work w) "checkout" "-q" branch)
        (define log
          (with-logging-git
@@ -488,25 +506,24 @@
   (test-case "a readback without the expected fields refuses and never pushes"
     (with-world
      (lambda (w)
-       (define log
-         (build-path (world-root w) "argv.log"))
+       (define log (build-path (world-root w) "argv.log"))
        (define script
-         (format (string-append "#!/bin/sh\n"
-                                "printf '%s\\n' \"$*\" >> '~a'\n"
-                                "case \" $* \" in\n"
-                                "  *\" ls-remote \"*) printf '%s\\t%s\\n' '~a' 'refs/heads/other'; exit 0 ;;\n"
-                                "esac\n"
-                                "exec '~a' \"$@\"\n")
+         (format (string-append
+                  "#!/bin/sh\n"
+                  "printf '%s\\n' \"$*\" >> '~a'\n"
+                  "case \" $* \" in\n"
+                  "  *\" ls-remote \"*) printf '%s\\t%s\\n' '~a' 'refs/heads/other'; exit 0 ;;\n"
+                  "esac\n"
+                  "exec '~a' \"$@\"\n")
                  log
                  (make-string 40 #\1)
                  real-git))
        (define bin (install-shim! (world-root w) script))
-       (with-path
-        bin
-        (lambda ()
-          (check-equal?
-           (refusal-message (lambda () (publish! w)))
-           (format "malformed remote readback for refs/heads/~a" (world-branch w)))))
+       (with-path bin
+                  (lambda ()
+                    (check-equal? (refusal-message (lambda () (publish! w)))
+                                  (format "malformed remote readback for refs/heads/~a"
+                                          (world-branch w)))))
        (define logged (logged-argv log))
        (check-equal? (pushes logged) '())
        (check-false (remote-tip w))))
@@ -514,25 +531,26 @@
      (lambda (w)
        (define log (build-path (world-root w) "argv.log"))
        (define script
-         (format (string-append "#!/bin/sh\n"
-                                "printf '%s\\n' \"$*\" >> '~a'\n"
-                                "case \" $* \" in\n"
-                                "  *\" ls-remote \"*) printf '%s\\t%s\\n%s\\t%s\\n' '~a' 'refs/heads/~a' '~a' 'refs/heads/~a'; exit 0 ;;\n"
-                                "esac\n"
-                                "exec '~a' \"$@\"\n")
-                 log
-                 (make-string 40 #\1)
-                 (world-branch w)
-                 (make-string 40 #\2)
-                 (world-branch w)
-                 real-git))
+         (format
+          (string-append
+           "#!/bin/sh\n"
+           "printf '%s\\n' \"$*\" >> '~a'\n"
+           "case \" $* \" in\n"
+           "  *\" ls-remote \"*) printf '%s\\t%s\\n%s\\t%s\\n' '~a' 'refs/heads/~a' '~a' 'refs/heads/~a'; exit 0 ;;\n"
+           "esac\n"
+           "exec '~a' \"$@\"\n")
+          log
+          (make-string 40 #\1)
+          (world-branch w)
+          (make-string 40 #\2)
+          (world-branch w)
+          real-git))
        (define bin (install-shim! (world-root w) script))
-       (with-path
-        bin
-        (lambda ()
-          (check-equal?
-           (refusal-message (lambda () (publish! w)))
-           (format "ambiguous remote readback for refs/heads/~a" (world-branch w)))))
+       (with-path bin
+                  (lambda ()
+                    (check-equal? (refusal-message (lambda () (publish! w)))
+                                  (format "ambiguous remote readback for refs/heads/~a"
+                                          (world-branch w)))))
        (check-equal? (pushes (logged-argv log)) '())
        (check-false (remote-tip w)))))
 
@@ -544,13 +562,14 @@
      (lambda (w)
        (define log (build-path (world-root w) "argv.log"))
        (define script
-         (format (string-append "#!/bin/sh\n"
-                                "printf '%s\\n' \"$*\" >> '~a'\n"
-                                "case \" $* \" in\n"
-                                "  *\" push \"*) '~a' \"$@\" || exit $?; "
-                                "printf 'fatal: connection reset while awaiting response\\n' >&2; exit 128 ;;\n"
-                                "esac\n"
-                                "exec '~a' \"$@\"\n")
+         (format (string-append
+                  "#!/bin/sh\n"
+                  "printf '%s\\n' \"$*\" >> '~a'\n"
+                  "case \" $* \" in\n"
+                  "  *\" push \"*) '~a' \"$@\" || exit $?; "
+                  "printf 'fatal: connection reset while awaiting response\\n' >&2; exit 128 ;;\n"
+                  "esac\n"
+                  "exec '~a' \"$@\"\n")
                  log
                  real-git
                  real-git))
@@ -564,13 +583,11 @@
           (check-equal? (remote-tip w) (world-head w) "the single push landed")
           ;; A FRESH invocation re-reads the remote and is idempotent — it does
           ;; NOT push a second time.
-          (check-equal? (publish! w)
-                        (hasheq 'status "already-published"
-                                'branch (world-branch w)
-                                'head (world-head w)))
+          (check-equal?
+           (publish! w)
+           (hasheq 'status "already-published" 'branch (world-branch w) 'head (world-head w)))
           (define logged (map string-split (file->lines log)))
-          (check-equal? (length (pushes logged)) 1
-                        "exactly one push attempt across both invocations")
+          (check-equal? (length (pushes logged)) 1 "exactly one push attempt across both invocations")
           (check-equal? (remote-tip w) (world-head w)))))))
 
   ;; ----------------------------------------------------------------
@@ -579,7 +596,9 @@
   (test-case "local-ref drift during the already-published readback refuses"
     (with-world
      (lambda (w)
-       (git (world-work w) "push" "origin"
+       (git (world-work w)
+            "push"
+            "origin"
             (string-append (world-head w) ":refs/heads/" (world-branch w)))
        (define marker (build-path (world-root w) "readback-seen"))
        (define script
@@ -599,16 +618,16 @@
        (with-path
         (install-shim! (world-root w) script)
         (lambda ()
-          (check-equal?
-           (refusal-message (lambda () (publish! w)))
-           "local branch ref drifted during the already-published readback")
-          (check-equal? (remote-tip w) (world-head w)
-                        "the idempotent readback mutated nothing"))))))
+          (check-equal? (refusal-message (lambda () (publish! w)))
+                        "local branch ref drifted during the already-published readback")
+          (check-equal? (remote-tip w) (world-head w) "the idempotent readback mutated nothing"))))))
 
   (test-case "tree drift during the already-published readback refuses"
     (with-world
      (lambda (w)
-       (git (world-work w) "push" "origin"
+       (git (world-work w)
+            "push"
+            "origin"
             (string-append (world-head w) ":refs/heads/" (world-branch w)))
        (define marker (build-path (world-root w) "readback-seen"))
        (define script
@@ -628,11 +647,9 @@
        (with-path
         (install-shim! (world-root w) script)
         (lambda ()
-          (check-equal?
-           (refusal-message (lambda () (publish! w)))
-           "approved tree drifted during the already-published readback")
-          (check-equal? (remote-tip w) (world-head w)
-                        "the idempotent readback mutated nothing"))))))
+          (check-equal? (refusal-message (lambda () (publish! w)))
+                        "approved tree drifted during the already-published readback")
+          (check-equal? (remote-tip w) (world-head w) "the idempotent readback mutated nothing"))))))
 
   (test-case "origin drift after the final readback refuses even though the push landed"
     (with-world
@@ -642,26 +659,26 @@
        (define head (world-head w))
        (define count (build-path (world-root w) "config-count"))
        (define script
-         (format (string-append "#!/bin/sh\n"
-                                "case \" $* \" in\n"
-                                "  *\" config --get remote.origin.url \"*)\n"
-                                "     n=0; [ -f '~a' ] && n=$(cat '~a'); n=$((n + 1)); "
-                                "printf '%s' \"$n\" > '~a'\n"
-                                "     if [ \"$n\" -ge 3 ]; then printf '%s-drifted\\n' '~a'; exit 0; fi ;;\n"
-                                "esac\n"
-                                "exec '~a' \"$@\"\n")
-                 count
-                 count
-                 count
-                 (world-origin-url w)
-                 real-git))
+         (format
+          (string-append "#!/bin/sh\n"
+                         "case \" $* \" in\n"
+                         "  *\" config --get remote.origin.url \"*)\n"
+                         "     n=0; [ -f '~a' ] && n=$(cat '~a'); n=$((n + 1)); "
+                         "printf '%s' \"$n\" > '~a'\n"
+                         "     if [ \"$n\" -ge 3 ]; then printf '%s-drifted\\n' '~a'; exit 0; fi ;;\n"
+                         "esac\n"
+                         "exec '~a' \"$@\"\n")
+          count
+          count
+          count
+          (world-origin-url w)
+          real-git))
        (with-path
         (install-shim! (world-root w) script)
         (lambda ()
           (check-equal? (refusal-message (lambda () (publish! w)))
                         "origin drifted after the final readback")
-          (check-equal? (remote-tip w) (world-head w)
-                        "the push landed but was never confirmed"))))))
+          (check-equal? (remote-tip w) (world-head w) "the push landed but was never confirmed"))))))
 
   ;; ----------------------------------------------------------------
   ;; CLI contract (same JSON / exit status as the Python action)
@@ -672,8 +689,7 @@
        (define published
          (parameterize ([current-environment-variables (fixture-env (world-root w))])
            (apply run-cli (world-root w) (cli-args w))))
-       (check-equal? (subprocess-result-exit-code published) 0
-                     (subprocess-result-stderr published))
+       (check-equal? (subprocess-result-exit-code published) 0 (subprocess-result-stderr published))
        (define payload (string->jsexpr (subprocess-result-stdout published)))
        (check-equal? (hash-ref payload 'status) "published")
        (check-equal? (hash-ref payload 'branch) (world-branch w))
@@ -681,9 +697,7 @@
        ;; a refusal is the exact delivery-pending shape on stdout, exit 2
        (define refused
          (parameterize ([current-environment-variables (fixture-env (world-root w))])
-           (apply run-cli
-                  (world-root w)
-                  (except-flag (cli-args w) "--expected-tree"))))
+           (apply run-cli (world-root w) (except-flag (cli-args w) "--expected-tree"))))
        (check-equal? (subprocess-result-exit-code refused) 2)
        (check-equal? (subprocess-result-stderr refused) "")
        (define refused-json (string->jsexpr (subprocess-result-stdout refused)))
@@ -695,9 +709,7 @@
      (lambda (w)
        (define refused
          (parameterize ([current-environment-variables (fixture-env (world-root w))])
-           (apply run-cli
-                  (world-root w)
-                  (set-flag-value (cli-args w) "--expected-branch" "main"))))
+           (apply run-cli (world-root w) (set-flag-value (cli-args w) "--expected-branch" "main"))))
        (check-equal? (subprocess-result-exit-code refused) 2)
        (check-equal? (hash-ref (string->jsexpr (subprocess-result-stdout refused)) 'reason)
                      "publish-head refuses protected branch main")
@@ -719,9 +731,7 @@
        (define first-run
          (parameterize ([current-environment-variables (fixture-env (world-root w))])
            (apply run-cli (world-root w) (cli-args w))))
-       (check-equal? (subprocess-result-exit-code first-run)
-                     0
-                     (subprocess-result-stderr first-run))
+       (check-equal? (subprocess-result-exit-code first-run) 0 (subprocess-result-stderr first-run))
        (define payload (string->jsexpr (subprocess-result-stdout first-run)))
        (check-equal? payload (hasheq 'status "published" 'branch branch 'head head))
        (check-equal? (sort (map symbol->string (hash-keys payload)) string<?)
@@ -747,11 +757,16 @@
         (lambda ()
           (define plan (world-plan w))
           (define identity
-            (hasheq 'repo (path->string (world-work w))
-                    'branch (world-branch w)
-                    'head (world-head w)
-                    'tree (world-tree w)
-                    'origin (world-origin-url w)))
+            (hasheq 'repo
+                    (path->string (world-work w))
+                    'branch
+                    (world-branch w)
+                    'head
+                    (world-head w)
+                    'tree
+                    (world-tree w)
+                    'origin
+                    (world-origin-url w)))
           (define attempt (campaign-attempt "attempt-1" 7 0))
           (define (authorized-record)
             (define rec
@@ -777,33 +792,31 @@
           (file-or-directory-permissions spy #o700)
           (define head-before (git (world-work w) "rev-parse" "HEAD"))
           (define result
-            (parameterize ([current-environment-variables
-                            (fixture-env (world-root w)
-                                         (format "~a:/usr/bin:/bin" (path->string bin)))])
-              (verify-with-delivery-receipt
-               base
-               plan
-               0
-               base
-               (lambda () approved-verification)
-               #:approved? (lambda (v)
-                             (and (delivery-verification? v)
-                                  (delivery-verification-approved? v)))
-               #:evidence delivery-verification-evidence
-               #:attempt attempt
-               #:current-record authorized-record
-               #:coordinator-fence 9
-               #:publish-approved-head publish-approved-head!
-               #:remote-published (lambda (_repo _branch _head) #f)
-               #:snapshot (lambda (_) identity))))
+            (parameterize ([current-environment-variables (fixture-env (world-root w)
+                                                                       (format "~a:/usr/bin:/bin"
+                                                                               (path->string bin)))])
+              (verify-with-delivery-receipt base
+                                            plan
+                                            0
+                                            base
+                                            (lambda () approved-verification)
+                                            #:approved? (lambda (v)
+                                                          (and (delivery-verification? v)
+                                                               (delivery-verification-approved? v)))
+                                            #:evidence delivery-verification-evidence
+                                            #:attempt attempt
+                                            #:current-record authorized-record
+                                            #:coordinator-fence 9
+                                            #:publish-approved-head publish-approved-head!
+                                            #:remote-published (lambda (_repo _branch _head) #f)
+                                            #:snapshot (lambda (_) identity))))
           (check-equal? result approved-verification)
           ;; the caller's durable evidence binding is unchanged and exact
           (define publication (load-approved-publication base plan 0))
           (check-equal? (hash-ref publication 'status) "confirmed")
           (check-equal? (hash-ref publication 'branch) (world-branch w))
           (check-equal? (hash-ref publication 'head) (world-head w))
-          (check-equal? (hash-ref (hash-ref publication 'receipt-candidate) 'evidence)
-                        evidence)
+          (check-equal? (hash-ref (hash-ref publication 'receipt-candidate) 'evidence) evidence)
           (define receipt (hash-ref (load-delivery-journal base plan 0) 'receipt))
           (check-equal? (hash-ref receipt 'head) (world-head w))
           (check-equal? (hash-ref receipt 'branch) (world-branch w))

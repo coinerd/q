@@ -244,9 +244,8 @@
     (define step (cdr entry))
     ;; §11.2: fixed suites are `./qt --lane NAME`; a repo-relative
     ;; `scripts/run-tests.rkt --suite NAME` declaration stays valid too.
-    (check-regexp-match
-     (pregexp (format "(?:\\./qt|run-tests\\.rkt).*--(?:lane|suite) ~a" suite))
-     step)
+    (check-regexp-match (pregexp (format "(?:\\./qt|run-tests\\.rkt).*--(?:lane|suite) ~a" suite))
+                        step)
     (check-true (string-contains? step "set -o pipefail")
                 (format "~a step must preserve the runner exit through tee" suite))
     (for ([forbidden (in-list (list "|| true" "[warn]" "continuing" "exit 0"))])

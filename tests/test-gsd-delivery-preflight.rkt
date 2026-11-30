@@ -482,8 +482,7 @@
        ;; native run too.
        (environment-variables-set! (current-environment-variables)
                                    #"PATH"
-                                   (string->bytes/utf-8 (format "~a:/usr/bin:/bin"
-                                                                racket-bin-dir)))
+                                   (string->bytes/utf-8 (format "~a:/usr/bin:/bin" racket-bin-dir)))
        ;; The only dynamic value in the recorded answers is the wave head.
        (define parity-tokens (list (cons "head" head)))
        ;; The recorded oracle answer for one parity case: the exit code plus the
@@ -510,9 +509,8 @@
                          parity-tokens
                          label
                          (oracle-spec fixture-state branch)))
-       (define recorded-ready (oracle "wave branch published at the expected head"
-                                      "preflight-ready"
-                                      "campaign/w1"))
+       (define recorded-ready
+         (oracle "wave branch published at the expected head" "preflight-ready" "campaign/w1"))
        (define native-ready
          (run-cli root
                   "preflight"

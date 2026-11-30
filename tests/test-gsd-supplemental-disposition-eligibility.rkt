@@ -351,16 +351,13 @@
          (define empty-proof-root (build-path base "negative-empty-proofs"))
          (make-directory empty-proof-root)
          (with-file-change
-          (car (find-files (lambda (p) (and (file-exists? p) (regexp-match? #rx"[.]md$" p)))
-                           frozen))
+          (car (find-files (lambda (p) (and (file-exists? p) (regexp-match? #rx"[.]md$" p))) frozen))
           (lambda (p) (display-to-file "\nnegative ordering tamper\n" p #:exists 'append))
           (lambda ()
             (parameterize ([current-owned-proof-root empty-proof-root])
               ;; The authenticated context read fails at E5 (snapshot
               ;; verification); the empty proof root proves E6 was never read.
-              (refused-with! "E5 precedes source/proof reads"
-                             #rx"snapshot"
-                             (lambda () (propose))))))
+              (refused-with! "E5 precedes source/proof reads" #rx"snapshot" (lambda () (propose))))))
          (define redirected-pointer (build-path base "negative-pointer.json"))
          (dynamic-wind (lambda ()
                          (rename-file-or-directory pointer redirected-pointer)

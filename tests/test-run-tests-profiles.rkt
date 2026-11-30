@@ -224,9 +224,8 @@
        "the security lane lost its BUG-0073 pipefail guard; tee would mask the racket exit status")
       (check-equal?
        (security-suite-run-line*)
-       (string-append
-        "          STRICT_TEST_RUNNER=1 ./qt --lane security"
-        " --jobs 4 --json-out test-results.json 2>&1 | tee test-output.log")
+       (string-append "          STRICT_TEST_RUNNER=1 ./qt --lane security"
+                      " --jobs 4 --json-out test-results.json 2>&1 | tee test-output.log")
        "the security lane's single suite command changed; only a reviewed promote may touch it")
       ;; No ci.yml lane may set the deleted TEST_RUNNER_SCHEDULER lever. Comment
       ;; lines are excluded: the spec text still records the lever's history.

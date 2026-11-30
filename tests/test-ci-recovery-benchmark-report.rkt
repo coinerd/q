@@ -50,8 +50,7 @@
          "../scripts/ci/ci-recovery-benchmark-report.rkt")
 
 (define-runtime-path project-root "..")
-(define script-path
-  (build-path project-root "scripts" "ci" "ci-recovery-benchmark-report.rkt"))
+(define script-path (build-path project-root "scripts" "ci" "ci-recovery-benchmark-report.rkt"))
 
 ;; ---------------------------------------------------------------------------
 ;; Small uniform assertion helpers (keep nesting shallow and identical)

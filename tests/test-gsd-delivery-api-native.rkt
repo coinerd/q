@@ -508,26 +508,26 @@
     ;; regression restoring `(set-box! default-session-box #f)` inside
     ;; clear-api-cache! would either leave no session (#f deadline) or rebuild
     ;; one with a fresh start-ms (a different deadline).
-    (with-gh-world
-     (list (list (route slug "pulls/7") (jsexpr->string (hasheq 'number 7))))
-     (lambda (root)
-       (check-equal? (hash-ref (api-call slug "pulls/7") 'number) 7)
-       (define deadline-before (default-session-deadline-ms))
-       (check-true (real? deadline-before) "a shimmed read must have created the default session")
-       (check-equal? (length (gh-log root)) 1)
-       (clear-api-cache!)
-       ;; Read the deadline BEFORE any further call: the accessor is pure, so a
-       ;; reset box shows up here as #f and a rebuilt session as a later
-       ;; deadline (its start-ms is re-sampled).
-       (check-equal? (default-session-deadline-ms)
-                     deadline-before
-                     "clear-api-cache! must not reset or recreate the default session")
-       ;; The clear really dropped the memo, so the assertion above is not
-       ;; vacuous ...
-       (check-equal? (hash-ref (api-call slug "pulls/7") 'number) 7)
-       (check-equal? (length (gh-log root)) 2)
-       ;; ... and the re-spawn was served by the SAME budget.
-       (check-equal? (default-session-deadline-ms) deadline-before))))
+    (with-gh-world (list (list (route slug "pulls/7") (jsexpr->string (hasheq 'number 7))))
+                   (lambda (root)
+                     (check-equal? (hash-ref (api-call slug "pulls/7") 'number) 7)
+                     (define deadline-before (default-session-deadline-ms))
+                     (check-true (real? deadline-before)
+                                 "a shimmed read must have created the default session")
+                     (check-equal? (length (gh-log root)) 1)
+                     (clear-api-cache!)
+                     ;; Read the deadline BEFORE any further call: the accessor is pure, so a
+                     ;; reset box shows up here as #f and a rebuilt session as a later
+                     ;; deadline (its start-ms is re-sampled).
+                     (check-equal? (default-session-deadline-ms)
+                                   deadline-before
+                                   "clear-api-cache! must not reset or recreate the default session")
+                     ;; The clear really dropped the memo, so the assertion above is not
+                     ;; vacuous ...
+                     (check-equal? (hash-ref (api-call slug "pulls/7") 'number) 7)
+                     (check-equal? (length (gh-log root)) 2)
+                     ;; ... and the re-spawn was served by the SAME budget.
+                     (check-equal? (default-session-deadline-ms) deadline-before))))
 
   (test-case "one session shares ONE budget: a gh read that spends it makes fetch-head refuse"
     ;; The gh shim consumes the rest of the session budget and the git shim WOULD
@@ -771,10 +771,10 @@
      (check-run)
      (actions-run #:status "in_progress")
      (lambda (_root)
-       (check-equal? (delivery-refusal
-                      (lambda ()
-                        (trusted-check slug head-sha "ci" "pull_request" #:branch "campaign/w1")))
-                     "check workflow/ref/event mismatch: ci"))))
+       (check-equal?
+        (delivery-refusal (lambda ()
+                            (trusted-check slug head-sha "ci" "pull_request" #:branch "campaign/w1")))
+        "check workflow/ref/event mismatch: ci"))))
 
   (test-case "trusted-check refuses an Actions run whose conclusion is not success"
     ;; Kills the run-level `conclusion == "success"` guard ALONE: status stays
@@ -783,10 +783,10 @@
      (check-run)
      (actions-run #:conclusion "failure")
      (lambda (_root)
-       (check-equal? (delivery-refusal
-                      (lambda ()
-                        (trusted-check slug head-sha "ci" "pull_request" #:branch "campaign/w1")))
-                     "check workflow/ref/event mismatch: ci"))))
+       (check-equal?
+        (delivery-refusal (lambda ()
+                            (trusted-check slug head-sha "ci" "pull_request" #:branch "campaign/w1")))
+        "check workflow/ref/event mismatch: ci"))))
 
   (test-case "trusted-check refuses an Actions run recorded on another head SHA"
     ;; Kills the run-level `head_sha == sha` guard ALONE: the CHECK is on the
@@ -796,10 +796,10 @@
      (check-run)
      (actions-run #:head base-sha)
      (lambda (_root)
-       (check-equal? (delivery-refusal
-                      (lambda ()
-                        (trusted-check slug head-sha "ci" "pull_request" #:branch "campaign/w1")))
-                     "check workflow/ref/event mismatch: ci"))))
+       (check-equal?
+        (delivery-refusal (lambda ()
+                            (trusted-check slug head-sha "ci" "pull_request" #:branch "campaign/w1")))
+        "check workflow/ref/event mismatch: ci"))))
 
   (test-case "trusted-check tolerates any head_branch when no branch is required"
     (trusted-world (check-run)
@@ -1176,9 +1176,7 @@
          (check-true (hash-ref outcome 'ok) (format "~a: ~a must succeed" label side))]
         [else
          (check-false (hash-ref outcome 'ok) (format "~a: ~a must refuse" label side))
-         (check-equal? (hash-ref outcome 'reason #f)
-                       expected
-                       (format "~a: ~a reason" label side))]))
+         (check-equal? (hash-ref outcome 'reason #f) expected (format "~a: ~a reason" label side))]))
     (with-gh-world
      (append* (for/list ([case (in-list cases)])
                 (match-define (list _label _spec fixtures _expected _thunk) case)
@@ -1187,10 +1185,7 @@
        (for ([case (in-list cases)])
          (match-define (list label spec fixtures expected thunk) case)
          (define oracle-outcome
-           (golden-outcome parity-group
-                           parity-tokens
-                           label
-                           (hasheq 'spec spec 'fixtures fixtures)))
+           (golden-outcome parity-group parity-tokens label (hasheq 'spec spec 'fixtures fixtures)))
          (define racket-outcome
            (with-handlers ([exn:fail:delivery-action? (lambda (error)
                                                         (hasheq 'ok #f 'reason (exn-message error)))])

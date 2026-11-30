@@ -81,8 +81,7 @@
 ;; once under the runner's OWN environment and put its directory on the fixture
 ;; PATH (after the shims, so `gh`/`git` stay the shims).
 (define racket-executable (or (find-executable-path "racket") "racket"))
-(define racket-directory
-  (path->string (path-only (path->complete-path racket-executable))))
+(define racket-directory (path->string (path-only (path->complete-path racket-executable))))
 (define (fixture-path bin)
   (format "~a:~a:/usr/bin:/bin" bin racket-directory))
 
@@ -183,9 +182,11 @@
       (file->lines log)
       '()))
 
-(define (gh-log) (shim-log "GH_SHIM_LOG"))
+(define (gh-log)
+  (shim-log "GH_SHIM_LOG"))
 
-(define (git-log) (shim-log "GIT_SHIM_LOG"))
+(define (git-log)
+  (shim-log "GIT_SHIM_LOG"))
 
 ;; ============================================================
 ;; Real schema-2 trio fixtures (the REVIEW ladder)
@@ -202,12 +203,11 @@
 ;; before and after the trio commit: the gate has to recompute it for real.
 (define (excluded-content-digest dir base head)
   (bytes->hex-string
-   (sha256-bytes
-    (string->bytes/utf-8
-     (apply git-raw
-            dir
-            (append (list "diff" "--binary" (format "~a...~a" base head) "--" ".")
-                    trio-exclude-pathspecs))))))
+   (sha256-bytes (string->bytes/utf-8
+                  (apply git-raw
+                         dir
+                         (append (list "diff" "--binary" (format "~a...~a" base head) "--" ".")
+                                 trio-exclude-pathspecs))))))
 
 ;; One schema-2 evidence/review/validation triple that the UNCHANGED strict gate
 ;; accepts: status ready-for-merge, unique required checks matching the policy
@@ -238,20 +238,21 @@
             'validation-artifact
             validation-relative))
   (define review
-    (hasheq 'reviewer
-            "independent-reviewer"
-            'verdict
-            "APPROVED"
-            'timestamp
-            "2026-01-01T00:00:00Z"
-            'reviewed-sha
-            implementation-sha
-            'content-digest
-            digest
-            'scope
-            "Independent review of the wave diff, the excluded-content digest and the strict gate"
-            'report
-            "The reviewer read the diff, recomputed the excluded digest and reran the strict trio gate."))
+    (hasheq
+     'reviewer
+     "independent-reviewer"
+     'verdict
+     "APPROVED"
+     'timestamp
+     "2026-01-01T00:00:00Z"
+     'reviewed-sha
+     implementation-sha
+     'content-digest
+     digest
+     'scope
+     "Independent review of the wave diff, the excluded-content digest and the strict gate"
+     'report
+     "The reviewer read the diff, recomputed the excluded digest and reran the strict trio gate."))
   (define validation
     (hasheq 'status
             "current"
@@ -268,8 +269,10 @@
             'content-digest
             digest
             'red-first
-            (hasheq 'command "racket tests/test-fixture-gate.rkt"
-                    'failure "the fixture gate failed before the implementation landed")
+            (hasheq 'command
+                    "racket tests/test-fixture-gate.rkt"
+                    'failure
+                    "the fixture gate failed before the implementation landed")
             'focused-tests
             (hasheq 'result "passed" 'command "raco test tests/test-fixture-gate.rkt")
             'format-compile
@@ -365,8 +368,7 @@
   ;; campaign/drift-many: FIVE foreign paths, so the refusal must name exactly
   ;; three of them (git sorts --name-only output, so the first three are stable).
   (git work "checkout" "-b" "campaign/drift-many" receipt)
-  (define drift-many-names
-    '("src-drift-a" "src-drift-b" "src-drift-c" "src-drift-d" "src-drift-e"))
+  (define drift-many-names '("src-drift-a" "src-drift-b" "src-drift-c" "src-drift-d" "src-drift-e"))
   (for ([name (in-list drift-many-names)])
     (put (build-path work name) (string-append name "\n")))
   (apply git work "add" drift-many-names)
@@ -563,9 +565,7 @@
      (file-or-directory-permissions git-shim #o700)
      (define gh-shim (build-path bin "gh"))
      (put gh-shim
-          (string-append "#!/bin/sh"
-                         "\nprintf '%s\\n' \"$*\" >> \"$GH_SHIM_LOG\""
-                         "\nexit 0"))
+          (string-append "#!/bin/sh" "\nprintf '%s\\n' \"$*\" >> \"$GH_SHIM_LOG\"" "\nexit 0"))
      (file-or-directory-permissions gh-shim #o700)
      (define env (fixture-env root (fixture-path bin)))
      (environment-set! env "GIT_SHIM_LOG" (path->string (build-path root "git.log")))
@@ -733,17 +733,15 @@
        (define (repository-of url)
          (git subject "config" "remote.origin.url" url)
          (repository (delivery-pr-context-git (make-delivery-pr-context subject))))
-       (for ([url (in-list '("https://gitlab.com/coinerd/q"
-                             "https://github.example.com/coinerd/q"
-                             "ssh://git@github.com/coinerd/q"
-                             "coinerd/q"))])
+       (for ([url (in-list '("https://gitlab.com/coinerd/q" "https://github.example.com/coinerd/q"
+                                                            "ssh://git@github.com/coinerd/q"
+                                                            "coinerd/q"))])
          (check-equal? (delivery-refusal (lambda () (repository-of url)))
                        "origin must identify a GitHub repository (no arbitrary API host)"
                        url))
-       (for ([url (in-list '("https://github.com/coinerd/q"
-                             "https://github.com/coinerd/q.git"
-                             "git@github.com:coinerd/q"
-                             "git@github.com:coinerd/q.git"))])
+       (for ([url (in-list '("https://github.com/coinerd/q" "https://github.com/coinerd/q.git"
+                                                            "git@github.com:coinerd/q"
+                                                            "git@github.com:coinerd/q.git"))])
          (check-equal? (repository-of url) slug url))
        ;; Restore the fixture identity for later cases (and the insteadOf map).
        (point-at! world slug)
@@ -964,8 +962,8 @@
        (list (list (format "repos/~a/pulls?state=open&head=coinerd:~a" slug branch) object-payload)))
      slug
      (lambda (world)
-       (check-equal? (delivery-refusal (lambda ()
-                                         (delivery-resolve-pr! (hash-ref world 'subject) plan-id 0 branch)))
+       (check-equal? (delivery-refusal
+                      (lambda () (delivery-resolve-pr! (hash-ref world 'subject) plan-id 0 branch)))
                      "malformed pull-request response")))
     (with-ladder-world
      (lambda (_world)
@@ -1016,11 +1014,11 @@
                                            "campaign/w2"
                                            #:expected-head receipt)
                      (hasheq 'status "none" 'plan-id plan-id 'wave 1 'branch "campaign/w2"))
-       (check-false
-        (resolve-merged-pr (delivery-pr-context-api (make-delivery-pr-context (hash-ref world 'subject)))
-                           slug
-                           "campaign/w2"
-                           receipt)))))
+       (check-false (resolve-merged-pr
+                     (delivery-pr-context-api (make-delivery-pr-context (hash-ref world 'subject)))
+                     slug
+                     "campaign/w2"
+                     receipt)))))
 
   ;; ============================================================
   ;; require-receipt-tip on real git objects
@@ -1132,10 +1130,8 @@
        ;; first git read of the action must refuse before spawning anything.
        (define spent
          (make-delivery-pr-context root
-                                   #:budget
-                                   10.0
-                                   #:start-ms
-                                   (- (current-inexact-monotonic-milliseconds) 60000.0)))
+                                   #:budget 10.0
+                                   #:start-ms (- (current-inexact-monotonic-milliseconds) 60000.0)))
        (check-equal?
         (delivery-refusal (lambda () (delivery-pr-ci! root 1 branch #:context spent)))
         "budget-exhausted: the delivery process budget (10s) is spent; rerun the action separately")
@@ -1287,8 +1283,7 @@
                                          (delivery-pr-ci! (hash-ref world 'subject)
                                                           1
                                                           branch
-                                                          #:expected-head
-                                                          (hash-ref world 'head))))
+                                                          #:expected-head (hash-ref world 'head))))
                      "pull request is not open"))))
 
   (test-case "pr-ci and validate-pr-identity refuse a malformed PR datum"
@@ -1296,13 +1291,15 @@
      (lambda (_world) (list (list (route slug "pulls/1") "[]")))
      slug
      (lambda (world)
-       (check-equal? (delivery-refusal (lambda () (delivery-pr-ci! (hash-ref world 'subject) 1 branch)))
+       (check-equal? (delivery-refusal (lambda ()
+                                         (delivery-pr-ci! (hash-ref world 'subject) 1 branch)))
                      "malformed pull-request response")))
     (with-ladder-world
      (lambda (_world) (list (list (route slug "pulls/1") "null")))
      slug
      (lambda (world)
-       (check-equal? (delivery-refusal (lambda () (delivery-pr-ci! (hash-ref world 'subject) 1 branch)))
+       (check-equal? (delivery-refusal (lambda ()
+                                         (delivery-pr-ci! (hash-ref world 'subject) 1 branch)))
                      "malformed GitHub response for pulls/1")))
     (for ([bad (in-list '(() "not-a-hash" 42))])
       (check-equal? (delivery-refusal (lambda () (validate-pr-identity bad slug)))
@@ -1540,21 +1537,20 @@
         (lambda ()
           (define result
             (run-subprocess (path->string racket-executable)
-                            #:args
-                            (list (path->string read-ladder-module)
-                                  "review"
-                                  "--repo"
-                                  (path->string (hash-ref world 'subject))
-                                  "--plan"
-                                  plan-id
-                                  "--wave"
-                                  "1"
-                                  "--expected-head"
-                                  (hash-ref world 'receipt)
-                                  "--expected-branch"
-                                  "campaign/w2"
-                                  "--campaign-root"
-                                  (path->string campaign-root))
+                            #:args (list (path->string read-ladder-module)
+                                         "review"
+                                         "--repo"
+                                         (path->string (hash-ref world 'subject))
+                                         "--plan"
+                                         plan-id
+                                         "--wave"
+                                         "1"
+                                         "--expected-head"
+                                         (hash-ref world 'receipt)
+                                         "--expected-branch"
+                                         "campaign/w2"
+                                         "--campaign-root"
+                                         (path->string campaign-root))
                             #:directory (hash-ref world 'root)
                             #:environment (current-environment-variables)
                             #:timeout 120
@@ -1563,8 +1559,9 @@
           ;; violation; it is normalized now, so the action reaches the
           ;; coordinator snapshot, which refuses as typed JSON + exit 2.
           (check-equal? (subprocess-result-exit-code result) 2)
-          (check-equal? (string->jsexpr (string-trim (subprocess-result-stdout result)))
-                        (hasheq 'status "delivery-pending" 'reason "malformed campaign snapshot facts")))
+          (check-equal?
+           (string->jsexpr (string-trim (subprocess-result-stdout result)))
+           (hasheq 'status "delivery-pending" 'reason "malformed campaign snapshot facts")))
         (lambda () (delete-directory/files campaign-root))))))
 
   ;; ============================================================

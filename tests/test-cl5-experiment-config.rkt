@@ -103,8 +103,9 @@
     (check-equal? (check-series-metadata requested requested) requested)
     ;; Every identity field is pinned: model identity, both arms, host class,
     ;; tool allowlist, case count and rotation order.
-    (check-equal? series-identity-keys
-                  '(arm revision provider model full-id thinking tool-allowlist pi-version host n rotation))
+    (check-equal?
+     series-identity-keys
+     '(arm revision provider model full-id thinking tool-allowlist pi-version host n rotation))
     (for ([key (in-list series-identity-keys)])
       (check-exn exn:fail?
                  (lambda ()
@@ -179,28 +180,66 @@
     ;; rejected too: the series is fixed-model for the whole session.
     (define switched-events
       (list (hash 'type "session" 'timestamp "2026-11-21T22:29:03.368Z")
-            (hash 'type "model_change" 'timestamp "2026-11-21T22:29:03.503Z"
-                  'provider "deepseek" 'modelId "deepseek-flash")
-            (hash 'type "thinking_level_change" 'timestamp "2026-11-21T22:29:03.503Z"
-                  'thinkingLevel "high")
-            (hash 'type "model_change" 'timestamp "2026-11-21T22:30:00.000Z"
-                  'provider "kimi-coding" 'modelId "k3-256k")
-            (hash 'type "model_change" 'timestamp "2026-11-21T22:31:00.000Z"
-                  'provider "deepseek" 'modelId "deepseek-flash")))
-    (check-exn exn:fail?
-               (lambda () (verify-effective-config switched-events config)))
+            (hash 'type
+                  "model_change"
+                  'timestamp
+                  "2026-11-21T22:29:03.503Z"
+                  'provider
+                  "deepseek"
+                  'modelId
+                  "deepseek-flash")
+            (hash 'type
+                  "thinking_level_change"
+                  'timestamp
+                  "2026-11-21T22:29:03.503Z"
+                  'thinkingLevel
+                  "high")
+            (hash 'type
+                  "model_change"
+                  'timestamp
+                  "2026-11-21T22:30:00.000Z"
+                  'provider
+                  "kimi-coding"
+                  'modelId
+                  "k3-256k")
+            (hash 'type
+                  "model_change"
+                  'timestamp
+                  "2026-11-21T22:31:00.000Z"
+                  'provider
+                  "deepseek"
+                  'modelId
+                  "deepseek-flash")))
+    (check-exn exn:fail? (lambda () (verify-effective-config switched-events config)))
     (define thinking-switched
       (list (hash 'type "session" 'timestamp "2026-11-21T22:29:03.368Z")
-            (hash 'type "model_change" 'timestamp "2026-11-21T22:29:03.503Z"
-                  'provider "deepseek" 'modelId "deepseek-flash")
-            (hash 'type "thinking_level_change" 'timestamp "2026-11-21T22:29:03.503Z"
-                  'thinkingLevel "high")
-            (hash 'type "thinking_level_change" 'timestamp "2026-11-21T22:30:00.000Z"
-                  'thinkingLevel "medium")
-            (hash 'type "thinking_level_change" 'timestamp "2026-11-21T22:31:00.000Z"
-                  'thinkingLevel "high")))
-    (check-exn exn:fail?
-               (lambda () (verify-effective-config thinking-switched config)))
+            (hash 'type
+                  "model_change"
+                  'timestamp
+                  "2026-11-21T22:29:03.503Z"
+                  'provider
+                  "deepseek"
+                  'modelId
+                  "deepseek-flash")
+            (hash 'type
+                  "thinking_level_change"
+                  'timestamp
+                  "2026-11-21T22:29:03.503Z"
+                  'thinkingLevel
+                  "high")
+            (hash 'type
+                  "thinking_level_change"
+                  'timestamp
+                  "2026-11-21T22:30:00.000Z"
+                  'thinkingLevel
+                  "medium")
+            (hash 'type
+                  "thinking_level_change"
+                  'timestamp
+                  "2026-11-21T22:31:00.000Z"
+                  'thinkingLevel
+                  "high")))
+    (check-exn exn:fail? (lambda () (verify-effective-config thinking-switched config)))
     ;; Absence of an event is also a failure, not an implicit default.
     (check-exn exn:fail?
                (lambda ()

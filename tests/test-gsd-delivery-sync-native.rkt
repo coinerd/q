@@ -406,8 +406,7 @@
        (define target (advance work))
        ;; The only dynamic value in the sync answers is the fast-forwarded head.
        (define sync-tokens (list (cons "head" target)))
-       (define recorded-ok
-         (oracle "branch=main, clean, behind origin" "sync-success" sync-tokens))
+       (define recorded-ok (oracle "branch=main, clean, behind origin" "sync-success" sync-tokens))
        (define native-ok (run-native twin))
        (check-equal? (hash-ref recorded-ok 'exit) 0)
        (check-equal? (subprocess-result-exit-code native-ok) 0)
@@ -433,7 +432,9 @@
                   (put (build-path repo "local") "local\n")
                   (git repo "add" "local")
                   (git repo "commit" "-m" "local")))
-       (compare-reasons! "branch=main, divergent local commit" "sync-diverged-checkout" sync-tokens))))
+       (compare-reasons! "branch=main, divergent local commit"
+                         "sync-diverged-checkout"
+                         sync-tokens))))
 
   ;; ============================================================
   ;; Production dispatch: the coordinator `sync` stage is native

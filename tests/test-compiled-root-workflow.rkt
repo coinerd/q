@@ -1165,8 +1165,9 @@
 ;; caller passing arbitrary inputs cannot activate a trial from an
 ;; unprotected ref.
 (define ci-w2-text (file->string ci-yml))
-(check-true (>= (length (regexp-match* #rx"github\\.ref_protected" ci-w2-text)) 2)
-            "fast-env and the PREPARED_ENV/COMPILED_ROOT shard trial terms require a protected ref; the aggregate's copy left with §5")
+(check-true
+ (>= (length (regexp-match* #rx"github\\.ref_protected" ci-w2-text)) 2)
+ "fast-env and the PREPARED_ENV/COMPILED_ROOT shard trial terms require a protected ref; the aggregate's copy left with §5")
 (check-true (string-contains? ci-w2-text "--addon-store")
             "each shard captures its OWN measured identity side file")
 (check-true (string-contains? ci-w2-text "shard-${{ matrix.shard }}.identity.json")
@@ -1181,9 +1182,8 @@
              "no aggregate attestation artifact travels from the required aggregate")
 (check-false (string-contains? ci-w2-text "ci-recovery-trial.rkt attest-aggregate")
              "the aggregate runs only the result-truth verifiers, not the trial adapter")
-(check-false
- (string-contains? ci-w2-text "steps.agg-setup")
- "the aggregate does not consume prepared-environment setup outputs")
+(check-false (string-contains? ci-w2-text "steps.agg-setup")
+             "the aggregate does not consume prepared-environment setup outputs")
 
 (module+ test
   (test-case "the wrapper declares no trigger except workflow_dispatch"

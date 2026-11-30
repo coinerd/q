@@ -310,7 +310,7 @@ consumer deletes what it cannot prove.
 
 Every module under `extensions/gsd/` is classified (domain, effects,
 parameters, dependencies) and the declared effects must match the source. At
-v1.00.32 that is 113 modules (W4 added the read-only ownership predicate); the
+v1.01.00 that is 113 modules (W4 added the read-only ownership predicate); the
 number is asserted against the directory listing by the inventory test, so it
 cannot drift silently. The rules that keep the contract single-owner:
 
@@ -321,15 +321,15 @@ cannot drift silently. The rules that keep the contract single-owner:
   `review-proof.rkt`). Adapters consume decisions; they never invent permission.
 - Status, path, and Verify vocabulary live in their one owning module; new
   duplicates are a review finding, not an alternative implementation.
-- Compatibility wrappers delegate only. Current wrappers and their removal
-  target:
+- Compatibility wrappers delegate only. Current retained wrappers:
   `wave-docs.rkt`'s `wave-status-markers` accessor and internal
-  `status->symbol` alias (`TODO(#v1.00.40)`; removal planned for v1.00.40).
+  `status->symbol` alias remain as the historical export contract; the
+  canonical vocabulary and comparison key live in `wave-status.rkt`.
   `extensions/gsd-planning.rkt` remains the extension entry point, not a
   second policy layer.
   Legacy message readers in `stall-policy.rkt` and `review-checkpoint.rkt`
-  are boundary-only adapters whose removal is scheduled for v1.00.40 after
-  external callers migrate; internal retry/authorization consumes typed data.
+  are boundary-only adapters; removal is a separate reviewed decision, not a
+  release-gate obligation. Internal retry/authorization consumes typed data.
 
 ## Simplification campaign (v1.00.32): measured before/after
 

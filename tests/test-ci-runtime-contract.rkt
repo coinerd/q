@@ -354,11 +354,9 @@
     (test-case "the fast shard lane still uploads and consumes per-shard JSON"
       ;; §11.3 deleted the report-only telemetry experiment; the surviving
       ;; consumer contract is the fast shard job's own retained evidence.
-      (check-false (file-exists? (build-path project-root
-                                            ".github"
-                                            "workflows"
-                                            "shard-plan-telemetry.yml"))
-                   "the deleted telemetry lane must not be reintroduced"))
+      (check-false
+       (file-exists? (build-path project-root ".github" "workflows" "shard-plan-telemetry.yml"))
+       "the deleted telemetry lane must not be reintroduced"))
     (test-case "fast test job uploads test-results-fast-<shard> JSON artifacts"
       (define body (job-body "test"))
       (check-true (ormap (lambda (ln) (regexp-match? #rx"test-results-fast-" ln)) body))

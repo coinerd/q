@@ -301,15 +301,12 @@
                             (cond
                               [(= coordinator-calls 1)
                                (set! outbox-at-checkpoint (load-outbox b p))
-                               (delivery-outcome
-                                kind
-                                "fabricated progress: nothing durable moved")]
-                              [else
-                               ;; A second visit means the fabricated success was
-                               ;; wrongly treated as an advance (an on-advance
-                               ;; re-entry). Stop the pass so the assertion fails
-                               ;; instead of spinning forever.
-                               (delivery-outcome 'blocked "unexpected checkpoint re-entry")]))))
+                               (delivery-outcome kind "fabricated progress: nothing durable moved")]
+                              ;; A second visit means the fabricated success was
+                              ;; wrongly treated as an advance (an on-advance
+                              ;; re-entry). Stop the pass so the assertion fails
+                              ;; instead of spinning forever.
+                              [else (delivery-outcome 'blocked "unexpected checkpoint re-entry")]))))
          ;; Blocked, and the loop did not re-enter the checkpoint (an
          ;; 'advance would have continued the pass instead of stopping).
          (check-eq? (campaign-result-status result) 'wave-blocked)
@@ -328,8 +325,7 @@
          (define wave-after (car (campaign-record-waves record-after)))
          (check-equal? (campaign-wave-current-attempt wave-after)
                        (campaign-wave-current-attempt wave-before))
-         (check-equal? (campaign-fence-token record-after)
-                       (campaign-fence-token record-before))
+         (check-equal? (campaign-fence-token record-after) (campaign-fence-token record-before))
          (check-false (campaign-record-cancellation record-after))
          ;; No completion outbox effect after the checkpoint.
          (check-true (list? outbox-at-checkpoint))
