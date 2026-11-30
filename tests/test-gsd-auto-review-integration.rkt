@@ -4,6 +4,7 @@
 ;; @boundary integration
 ;; @covers extensions/gsd/delivery-finalize.rkt
 ;; @covers extensions/gsd/delivery-coordinator.rkt
+;; @covers extensions/gsd/review-checkpoint.rkt
 (require rackunit
          racket/file
          json
