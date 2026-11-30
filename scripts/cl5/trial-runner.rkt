@@ -152,7 +152,9 @@
     (raise-arguments-error 'worktree-preflight
                            "worktree HEAD is not the configured arm revision"
                            "worktree"
-                           (path->string (if (path? worktree) worktree (string->path worktree)))
+                           (path->string (if (path? worktree)
+                                             worktree
+                                             (string->path worktree)))
                            "configured"
                            revision
                            "head"
@@ -161,7 +163,9 @@
     (raise-arguments-error 'worktree-preflight
                            "worktree is dirty; refusing to run a trial over uncommitted changes"
                            "worktree"
-                           (path->string (if (path? worktree) worktree (string->path worktree)))
+                           (path->string (if (path? worktree)
+                                             worktree
+                                             (string->path worktree)))
                            "changes"
                            status-lines))
   (hash 'head head 'clean? #t 'revision revision))
@@ -170,11 +174,12 @@
 ;; disposable tree that the harness resets.
 (define (path-inside? child parent)
   (define child-string (path->string (simplify-path (path->complete-path child))))
-  (define parent-string (string-trim (path->string (simplify-path (path->complete-path parent)))
-                                     "/"
-                                     #:left? #f
-                                     #:right? #t
-                                     #:repeat? #t))
+  (define parent-string
+    (string-trim (path->string (simplify-path (path->complete-path parent)))
+                 "/"
+                 #:left? #f
+                 #:right? #t
+                 #:repeat? #t))
   (or (equal? child-string (string-append parent-string "/"))
       (string-prefix? child-string (string-append parent-string "/"))))
 
@@ -191,9 +196,15 @@
                             #:session-dir [session-dir #f]
                             #:out-dir [out-dir #f]
                             #:timeout-ms [timeout-ms 120000])
-  (define root (simplify-path (path->complete-path (if (path? worktree) worktree (string->path worktree)))))
+  (define root
+    (simplify-path (path->complete-path (if (path? worktree)
+                                            worktree
+                                            (string->path worktree)))))
   (unless (directory-exists? root)
-    (raise-arguments-error 'worktree-preflight "worktree does not exist" "worktree" (path->string root)))
+    (raise-arguments-error 'worktree-preflight
+                           "worktree does not exist"
+                           "worktree"
+                           (path->string root)))
   (define dot-git (build-path root ".git"))
   (unless (file-or-directory-type dot-git #t)
     (raise-arguments-error 'worktree-preflight
@@ -202,10 +213,11 @@
                            (path->string root)))
   (define primary? (directory-exists? dot-git))
   (when (and primary? (not allow-primary?))
-    (raise-arguments-error 'worktree-preflight
-                           "refusing to run trials in a primary checkout; use a disposable `git worktree add`"
-                           "worktree"
-                           (path->string root)))
+    (raise-arguments-error
+     'worktree-preflight
+     "refusing to run trials in a primary checkout; use a disposable `git worktree add`"
+     "worktree"
+     (path->string root)))
   (define (git . args)
     (define-values (exit-code stdout stderr _timed-out?)
       (run-captured (append (list "git") args) #:cwd root #:timeout-ms timeout-ms))
@@ -271,21 +283,18 @@
   (define arm-revision (hash-ref arm-cfg 'revision))
   ;; Preflight BEFORE pi and before any destructive cleanup: a wrong or dirty
   ;; checkout is rejected without being reset.
-  (worktree-preflight worktree
-                      arm-revision
-                      #:allow-primary? allow-primary?
-                      #:session-dir session-dir)
-  (dynamic-wind
-   void
-   (lambda ()
-     (run-trial-body task-id
-                     worktree
-                     #:config config
-                     #:arm arm
-                     #:session-dir session-dir
-                     #:timeout-ms timeout-ms))
-   (lambda ()
-     (when reset? (reset-worktree! worktree arm-revision #:allow-primary? allow-primary?)))))
+  (worktree-preflight worktree arm-revision #:allow-primary? allow-primary? #:session-dir session-dir)
+  (dynamic-wind void
+                (lambda ()
+                  (run-trial-body task-id
+                                  worktree
+                                  #:config config
+                                  #:arm arm
+                                  #:session-dir session-dir
+                                  #:timeout-ms timeout-ms))
+                (lambda ()
+                  (when reset?
+                    (reset-worktree! worktree arm-revision #:allow-primary? allow-primary?)))))
 
 (define (run-trial-body task-id
                         worktree
@@ -326,7 +335,8 @@
     (session-metrics-file session-file
                           (hash-ref spec 'ownership-set)
                           #:repo-root repo-root
-                          #:owner-paths (hash-ref spec 'owner-location-paths)))
+                          #:owner-paths (hash-ref spec 'owner-location-paths)
+                          #:relevant-paths (hash-ref spec 'relevant-read-paths)))
   ;; Infrastructure failure (non-zero exit, timeout, quota abort, provider
   ;; error) is NOT task incorrectness: nothing is graded, and the record says
   ;; so explicitly so a series never reads a crash as a wrong answer.
@@ -334,9 +344,8 @@
   (define changed (changed-paths worktree arm-revision))
   (define constraint
     (and (eq? (hash-ref spec 'oracle) 'execution)
-         (diff-constraint changed
-                          (hash-ref spec 'ownership-set)
-                          (hash-ref spec 'write-paths))))
+         (diff-constraint changed (hash-ref spec 'ownership-set) (hash-ref spec 'write-paths))))
+  (define verification-start-ms (current-inexact-milliseconds))
   (define oracle-record
     (cond
       [(not infrastructure-ok?)
@@ -362,9 +371,13 @@
                       (list (format "diff constraint failed: stray=~a missing=~a"
                                     (hash-ref constraint 'stray)
                                     (hash-ref constraint 'missing)))))]))
+  (define verification-ms
+    (inexact->exact (round (- (current-inexact-milliseconds) verification-start-ms))))
   (define-values (first-correct-edit-ms first-correct-edit-basis)
     (first-correct-edit (eq? (hash-ref oracle-record 'verdict) 'pass)
-                        (if metrics (hash-ref metrics 'in-scope-edit-count 0) 0)
+                        (if metrics
+                            (hash-ref metrics 'in-scope-edit-count 0)
+                            0)
                         (and metrics (hash-ref metrics 'first-edit-ms #f))))
   (define record
     (hash 'task
@@ -396,6 +409,8 @@
           changed
           'first-correct-edit-ms
           first-correct-edit-ms
+          'verification-ms
+          verification-ms
           'trial-status
           (if infrastructure-ok? 'graded 'infrastructure-failure)
           'first-correct-edit-basis
@@ -422,7 +437,8 @@
 ;; Restore the worktree to the arm revision: tracked edits, deletions and
 ;; untracked files (including compiled bytecode). This is a harness action on
 ;; a disposable trial worktree, never on a developer checkout.
-(define (reset-worktree! worktree arm-revision
+(define (reset-worktree! worktree
+                         arm-revision
                          #:allow-primary? [allow-primary? #f]
                          #:timeout-ms [timeout-ms 300000])
   ;; Never destroy a checkout we did not verify as disposable: a primary
@@ -467,6 +483,9 @@
        (values key (->jsexpr val)))]
     [(symbol? value) (symbol->string value)]
     [(list? value) (map ->jsexpr value)]
+    ;; Oracle reasons use dotted field/value pairs; publish them as two-element
+    ;; arrays instead of letting jsexpr->string reject a live trial record.
+    [(pair? value) (list (->jsexpr (car value)) (->jsexpr (cdr value)))]
     [(path? value) (path->string value)]
     [else value]))
 
@@ -483,17 +502,16 @@
 ;; sense that no later run rewrites them.
 (define (write-series! path metadata trials)
   (define directory (path-only path))
-  (when directory (make-directory* directory))
+  (when directory
+    (make-directory* directory))
   ;; Atomic publication: a crash mid-write can never leave a truncated series.
   ;; The temp file lives in the same directory so rename is same-filesystem.
-  (define temp (build-path (or directory (current-directory))
-                           (format ".~a.tmp" (file-name-from-path path))))
-  (call-with-output-file temp
-                         (lambda (out)
-                           (write-string (jsexpr->string
-                                          (hash-set (->jsexpr metadata) 'trials trials))
-                                         out))
-                         #:exists 'truncate/replace)
+  (define temp
+    (build-path (or directory (current-directory)) (format ".~a.tmp" (file-name-from-path path))))
+  (call-with-output-file
+   temp
+   (lambda (out) (write-string (jsexpr->string (hash-set (->jsexpr metadata) 'trials trials)) out))
+   #:exists 'truncate/replace)
   (rename-file-or-directory temp path #t))
 
 (define (run-series tasks
@@ -555,8 +573,12 @@
                            "series file exists but is not readable JSON; refusing to overwrite"
                            "path"
                            (path->string path)))
-  (when existing (check-series-metadata existing metadata))
-  (define trials (if existing (hash-ref existing 'trials '()) '()))
+  (when existing
+    (check-series-metadata existing metadata))
+  (define trials
+    (if existing
+        (hash-ref existing 'trials '())
+        '()))
   ;; Resuming is explicit. A series that already holds trials refuses to be
   ;; restarted silently (which would duplicate them); with #:resume? #t the
   ;; already-recorded (round, task) pairs are skipped instead of repeated.
@@ -570,7 +592,8 @@
                            (path->string path)
                            "existing-trials"
                            (length trials)))
-  (for* ([round (in-range n)] [task-id (in-list rotation)]
+  (for* ([round (in-range n)]
+         [task-id (in-list rotation)]
          #:unless (set-member? completed (cons round (symbol->string task-id))))
     (define record
       (run-trial task-id
@@ -613,9 +636,7 @@
     (trial-command task-id arm-cfg (path->string (path->complete-path session-dir)) "docs/reports"))
   (printf "experiment:  ~a\n" (hash-ref config 'id))
   (printf "arm:         ~a @ ~a\n" arm (hash-ref arm-cfg 'revision))
-  (printf "model:       ~a (thinking ~a)\n"
-          (hash-ref arm-cfg 'full-id)
-          (hash-ref arm-cfg 'thinking))
+  (printf "model:       ~a (thinking ~a)\n" (hash-ref arm-cfg 'full-id) (hash-ref arm-cfg 'thinking))
   (printf "pi version:  ~a\n" (hash-ref config 'pi-version))
   (printf "task:        ~a (~a, oracle: ~a)\n"
           (hash-ref spec 'id)

@@ -13,6 +13,7 @@
          racket/file
          racket/runtime-path
          racket/string
+         "../scripts/cl5/relevance-paths.rkt"
          "../scripts/cl5/task-spec.rkt")
 
 (define-runtime-path cl0-report "../docs/reports/CL0-AGENT-TASK-BENCHMARK-003e425d.md")
@@ -39,13 +40,13 @@
     (check-not-false (member "extensions/gsd/delivery-outcome.rkt" (hash-ref t2 'ownership-set)))
     (check-false (member "extensions/gsd/delivery-outcome.rkt" (hash-ref t2 'write-paths)))
     (define t5 (task-spec 'T5))
-    (check-equal? (hash-ref t5 'write-paths)
-                  '("tui/char-width.rkt" "tests/tui/test-char-width.rkt"))
+    (check-equal? (hash-ref t5 'write-paths) '("tui/char-width.rkt" "tests/tui/test-char-width.rkt"))
     (for ([spec (in-list task-specs)])
       (for ([path (in-list (hash-ref spec 'write-paths))])
         (check-not-false (member path (hash-ref spec 'ownership-set)))))
     ;; Navigation tasks may not write at all.
-    (for ([spec (in-list task-specs)] #:when (eq? (hash-ref spec 'kind) 'navigation))
+    (for ([spec (in-list task-specs)]
+          #:when (eq? (hash-ref spec 'kind) 'navigation))
       (check-equal? (hash-ref spec 'write-paths) '())))
   (test-case "specs are exactly the five frozen tasks in corpus order"
     (check-equal? (map (lambda (spec) (hash-ref spec 'id)) task-specs) '(T1 T3 T4 T2 T5))
@@ -86,6 +87,14 @@
     (check-equal? (hash-ref (task-spec 'T4) 'id) 'T4)
     (check-exn #rx"unknown task id" (lambda () (task-spec 'T9))))
 
+  (test-case "relevance sets are frozen in JSON and attached to specs"
+    (for ([spec (in-list task-specs)])
+      (define id (hash-ref spec 'id))
+      (define frozen (sort (hash-ref relevance-paths id) string<?))
+      (define attached (sort (hash-ref spec 'relevant-read-paths) string<?))
+      (check-equal? attached frozen)
+      (check-true (andmap string? frozen))
+      (check-equal? frozen (remove-duplicates frozen))))
   (test-case "validator accepts the frozen corpus projection"
     (check-equal? (validate-task-specs task-specs) task-specs))
 

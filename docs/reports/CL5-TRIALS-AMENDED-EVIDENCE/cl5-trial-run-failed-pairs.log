@@ -1,0 +1,11 @@
+CL5-TRIAL r1-T1-baseline start 1796031837719.9316
+jsexpr->string: expected argument of type <legal JSON value>; given: '("kind" . #f)
+  context...:
+   /home/user/.racket/share/racket/collects/json/main.rkt:132:2: loop
+   [repeats 5 more times]
+   /home/user/.racket/share/racket/collects/json/main.rkt:94:0: write-json*
+   /home/user/.racket/share/racket/collects/json/main.rkt:511:0: jsexpr->string
+   /home/user/src/q-agent/wt-cl5-agent-trials/scripts/cl5/trial-runner.rkt:510:3
+   /home/user/src/q-agent/wt-cl5-agent-trials/scripts/cl5/trial-runner.rkt:500:0: write-series!
+   /home/user/src/q-agent/wt-cl5-agent-trials/scripts/cl5/run-amended-series.rkt:110:2
+   body of (submod "/home/user/src/q-agent/wt-cl5-agent-trials/scripts/cl5/run-amended-series.rkt" main)
