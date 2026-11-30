@@ -262,6 +262,78 @@
                                                  (delivery-outcome 'ok "advanced one stage"))))
        (check-eq? (campaign-result-status resumed) 'wave-blocked)
        (check-equal? runs '(0)))))
+  ;; B2c: seeded-journal effect control. The fake-success variants are the
+  ;; fabricated 'ok and 'review-infra-retry progress claims: both are
+  ;; "success-like" to the coordinator but neither writes the durable journal.
+  ;; The checkpoint must block, never advance, and produce ZERO effects — the
+  ;; journal snapshot (stage + counters), the campaign attempt/fence, the
+  ;; implementation runner and the completion outbox all stay unchanged.
+  (test-case "fabricated ok/review-infra-retry progress without a journal write is blocked and inert"
+    (for ([kind (in-list '(ok review-infra-retry))])
+      (call-with-campaign
+       1
+       (lambda (dir rec)
+         (define done (done-record dir))
+         (define plan (campaign-plan-id done))
+         ;; Seed a durable journal snapshot the coordinator never moves.
+         (update-delivery-journal! dir plan 0 (hasheq 'stage "implementation-review"))
+         (define record-before (load-campaign-record dir plan))
+         (define wave-before (car (campaign-record-waves record-before)))
+         (define journal-before (load-delivery-journal dir plan 0))
+         (check-equal? (hash-ref journal-before 'stage #f) "implementation-review")
+         (define runs 0)
+         (define coordinator-calls 0)
+         ;; Snapshot the completion outbox AT the checkpoint: pass-start
+         ;; reconciliation may legitimately backfill an already-done wave, but
+         ;; the fabricated success below must add nothing after it.
+         (define outbox-at-checkpoint #f)
+         (define result
+           (run-campaign! dir
+                          done
+                          #:runner (lambda (_)
+                                     (set! runs (add1 runs))
+                                     'ok)
+                          #:verifier (lambda (_) #t)
+                          #:delivery-reader (lambda (b p w) (pending b p w))
+                          #:delivery-coordinator
+                          (lambda (b p w)
+                            (set! coordinator-calls (add1 coordinator-calls))
+                            (cond
+                              [(= coordinator-calls 1)
+                               (set! outbox-at-checkpoint (load-outbox b p))
+                               (delivery-outcome
+                                kind
+                                "fabricated progress: nothing durable moved")]
+                              [else
+                               ;; A second visit means the fabricated success was
+                               ;; wrongly treated as an advance (an on-advance
+                               ;; re-entry). Stop the pass so the assertion fails
+                               ;; instead of spinning forever.
+                               (delivery-outcome 'blocked "unexpected checkpoint re-entry")]))))
+         ;; Blocked, and the loop did not re-enter the checkpoint (an
+         ;; 'advance would have continued the pass instead of stopping).
+         (check-eq? (campaign-result-status result) 'wave-blocked)
+         (check-equal? coordinator-calls 1 "no on-advance re-entry")
+         (check-equal? runs 0 "no implementation rerun")
+         ;; The durable journal is byte-identical: no stage and no counter moved.
+         (define journal-after (load-delivery-journal dir plan 0))
+         (check-equal? journal-after journal-before)
+         (check-equal? (hash-ref journal-after 'stage #f) "implementation-review")
+         (check-equal? (hash-ref journal-after 'review-infra-count #f)
+                       (hash-ref journal-before 'review-infra-count #f))
+         (check-equal? (hash-ref journal-after 'model-calls #f)
+                       (hash-ref journal-before 'model-calls #f))
+         ;; The same attempt/fence is still live and the campaign is not cancelled.
+         (define record-after (load-campaign-record dir plan))
+         (define wave-after (car (campaign-record-waves record-after)))
+         (check-equal? (campaign-wave-current-attempt wave-after)
+                       (campaign-wave-current-attempt wave-before))
+         (check-equal? (campaign-fence-token record-after)
+                       (campaign-fence-token record-before))
+         (check-false (campaign-record-cancellation record-after))
+         ;; No completion outbox effect after the checkpoint.
+         (check-true (list? outbox-at-checkpoint))
+         (check-equal? (load-outbox dir plan) outbox-at-checkpoint)))))
   (test-case "typed coordinator stops return typed wave-blocked without advancing"
     (for ([kind (in-list '(awaiting-review retryable blocked))])
       (call-with-campaign 1
