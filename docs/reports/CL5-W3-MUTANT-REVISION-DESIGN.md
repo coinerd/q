@@ -6,9 +6,9 @@ result, and no trial of any kind has been run on the candidates: no comprehensiv
 run, no admission or CI change.
 
 - Generator (single source of truth): `scripts/cl5/w3-mutants.rkt`.
-- Tests: `tests/test-cl5-w3-mutants.rkt` (19).
+- Tests: `tests/test-cl5-w3-mutants.rkt` (21: 20 `test-case` forms plus the artifact-name assertion).
 - Frozen artifact: `docs/reports/CL5-W3-MUTANTS-CANDIDATES-12c21a1c.json`
-  (schema `cl5-w3-mutants-candidates/1`, freeze sha256 `a0065267dedbe6e6df314ceace13f2374d27c89cf5ecdbae179813f30d780ff3`).
+  (schema `cl5-w3-mutants-candidates/1`, freeze sha256 `fef80dbf12484809746379ffacec53478ef3ab4b87a11fa70e4892ce509dd357`).
 - Parent protocol: `docs/reports/CL5-W3-DESIGN.md` (W3b section). This document refines W3b's
   construction rules; it does not relax any of its gates.
 
@@ -52,8 +52,8 @@ the manifest records `selection.outcome-inputs = null`.
 
 | Operator id | Class | Rewrite | Carrier |
 |---|---|---|---|
-| `guard-and-or` | guard-inversion | `and` ↔ `or` at a guard position | code |
-| `guard-literal` | guard-inversion | `#t` ↔ `#f` at a guard position | code |
+| `guard-and-or` | guard-inversion | `and` ↔ `or` on a recognized code carrier (a boolean connective token; usually a guard test, not proved to be one) | code |
+| `guard-literal` | guard-inversion | `#t` ↔ `#f` on a recognized code carrier (a boolean literal/type position; usually a guard test or a default value) | code |
 | `boundary-comparison` | boundary-shift | `<`→`<=`, `<=`→`<`, `>`→`>=`, `>=`→`>` | code |
 | `error-raise-to-return` | error-path-removal | `(error …)` / `(raise …)` → `(values …)` | code |
 | `vocabulary-quoted` | vocabulary-keyword-change | one quoted keyword of the closed contract vocabulary → another member | quoted symbol |
@@ -63,10 +63,28 @@ Every rewrite is **paren-neutral by construction** (the paren count of the repla
 paren count of the replacement), so a mutation cannot make a module unreadable by unbalancing it.
 Rewrites are token substitutions, never structural edits.
 
+**What the guard operators actually match.** Carrier recognition is lexical, not semantic: the
+generator does not parse control flow and therefore cannot claim that every match is a guard test.
+The `guard-inversion` class is named for the *intended* defect (a flipped decision), and the
+recognized carriers are:
+
+- boolean connective tokens `and` / `or` in code position (usually a guard test, but any code-position
+  connective is a legal carrier): `guard-and-or`;
+- boolean literals `#t` / `#f` in code position (guard, default or literal/type position):
+  `guard-literal`;
+- comparison tokens `<` `<=` `>` `>=` in code position (boundary test or ordering comparison):
+  `boundary-comparison`;
+- `(error …)` / `(raise …)` call positions, excluding definition headers: `error-raise-to-return`;
+- quoted vocabulary symbols and vocabulary string literals: `vocabulary-quoted` /
+  `vocabulary-string`.
+
+A candidate's hunk records the exact `old`/`new` token pair, so every mutant states which carrier it
+mutated; no candidate is described as a guard mutation unless its carrier is a guard token.
+
 The closed vocabulary is `run-required run-comprehensive run-all covered escalate unresolved required
 selected comprehensive unavailable detected`; the substitution table maps each member to a *different*
-member (recorded in the manifest), so a vocabulary mutant stays lexically well formed while carrying
-the wrong contract word — the D5 failure axis.
+member and is recorded verbatim in the manifest (`selection.vocabulary-substitutions`), so a vocabulary
+mutant stays lexically well formed while carrying the wrong contract word — the D5 failure axis.
 
 Binding positions are refused for `error-raise-to-return` (the `(error`/`(raise` immediately preceded
 by `define`/`define/contract`/`define-values`/`lambda`/`case-lambda` as a header), so a mutation cannot
@@ -80,8 +98,9 @@ turn a definition name into an unbound identifier.
   comment** (which would be an equivalent mutant) or in a string a code operator does not target.
 - Files containing a here-string are excluded and counted (`here-string`); a file whose base blob does
   not read is excluded and counted (`base-read-failure`).
-- At most **3 sites per (module, operator)** (`site-cap`); positions already rewritten on the same
-  line are not reused (`overlapping-site`).
+- At most **3 sites per (module, operator)** (`site-cap`, a module-wide budget across all lines, not a
+  per-line budget); positions already rewritten on the same line are not reused
+  (`overlapping-site`).
 - Sites inside one module are ordered by operator first, then line, then column, so a class with two
   carriers contributes both rather than only the one that happens to come first.
 
@@ -148,10 +167,10 @@ Achieved: **S1 40, S2 40, S3 40**; per pure class **26** candidates (10 S1 + 8 S
 (120, 40, 24) are met; the manifest records `population.feasibility = "met"`.
 
 Population accounting for this freeze: 746 universe files, 648 with at least one site, 51 modules
-hosting candidates, at most 7 candidates in one module, 138 sites dropped by the per-module/operator
-site cap, 3 candidates accepted with a relaxed module cap (all in S3 mixed; recorded in that cell). If
-a future pinned base cannot meet a quota, the generator reports `feasibility: "shortfall"` with an
-exact obstruction string and emits only the candidates that exist: it never pads with invalid,
+hosting candidates, at most 7 candidates in one module, 10 047 sites dropped by the per-(module,
+operator) site cap, 3 candidates accepted with a relaxed module cap (all in S3 mixed; recorded in that
+cell). If a future pinned base cannot meet a quota, the generator reports `feasibility: "shortfall"`
+with an exact obstruction string and emits only the candidates that exist: it never pads with invalid,
 forbidden or fabricated mutants. A shortfall is a finding for review, not a licence to relax a rule.
 
 Operator usage in this freeze: `boundary-comparison` 53, `error-raise-to-return` 46,
@@ -189,6 +208,40 @@ the freeze is compile-valid, not a substitute for per-candidate qualification on
 - **Void conditions:** any edit to a candidate, patch, quota, operator, class/stratum rule,
   classification authority, base revision, coverage manifest pin or exclusion rule — without a new
   freeze hash and disclosure — voids the freeze.
+
+### 5.1 Review revision r2 (disclosed re-freeze)
+
+An independent review of the r1 freeze found four infrastructure defects. They are fixed here and the
+freeze is re-issued, with the reasons recorded because a changed freeze hash is only legitimate if the
+change is disclosed:
+
+1. **`site-cap` was per line, not per module.** The per-(module, operator) budget hash was allocated
+   inside the per-line loop, so the cap was effectively 3 sites per line for one operator. The budget
+   now lives outside the line loop, so it is 3 sites per (module, operator) as pre-registered. A
+   regression test (`the site cap is per (module, operator), not per line`: five matching lines for one
+   operator in one module yield 3 sites and 2 `site-cap` rejections) pins the fixed behaviour.
+2. **The vocabulary substitution table was not in the manifest.** The pre-registration claims the
+   table is recorded; it is now, verbatim and in declared order, under
+   `selection.vocabulary-substitutions` (`{"from", "to"}` rows) together with
+   `selection.vocabulary-tokens` (the closed list). A test compares the frozen table to the generator
+   table and proves every row stays inside the closed vocabulary and changes the token.
+3. **`selection.strategy` described the wrong site order.** It said line → column → operator; the
+   generator orders modules lexicographically and then sites by operator (fixed operator-table order,
+   which is also the dedupe precedence), then line, then column.
+4. **The guard operators claimed guard positions they cannot prove.** `guard-and-or` and
+   `guard-literal` match lexical carrier positions (boolean connective tokens, boolean literals) in
+   code; the class name describes the intended defect, not a parsed control-flow position. The
+   operator table and §2.1 now say so explicitly.
+
+**Effect on the freeze.** The site-pool fix is the only semantic change, and it does not alter the
+population: the candidate list is byte-identical to r1 — the same 120 candidates, the same patches,
+the same patch hashes, the same operator uses (53/46/45/30/26/0), and unchanged strata, classes and
+quotas. The only counted change is `exclusions.site-cap` (138 → 10 047: the earlier number counted
+per-line overflow only). Items 2–4 change manifest *text* (`selection.vocabulary-tokens`,
+`selection.vocabulary-substitutions`, `selection.strategy`, the `guard-*` operator rewrites and
+rationales), so they move the freeze hash without moving a single mutant. The new freeze hash is
+`fef80dbf12484809746379ffacec53478ef3ab4b87a11fa70e4892ce509dd357`, quoted at the top of this
+document; r1's `a0065267…` is superseded and must not be cited by W3.4.
 
 ## 6. Comprehensive-failure qualification (stage 2, not executed)
 

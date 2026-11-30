@@ -146,6 +146,45 @@
                    (delimiter-count (site-new site) (list char))
                    (format "~a on ~a" (site-old site) char))))))
 
+(test-case "the site cap is per (module, operator), not per line"
+  ;; Five matching lines for ONE operator in ONE module: the module-wide budget is
+  ;; 3 sites, so two matches are rejected as site-cap. A per-line budget would
+  ;; instead take all five (each line has a single match).
+  (define body
+    (for/list ([index (in-range 5)])
+      (format "(define (f~a a b) (and a b))" index)))
+  (define text (string-append (string-join (cons "#lang racket/base" body) "\n") "\n"))
+  (define-values (sites rejected) (scan-source "agent/cap.rkt" text))
+  (check-equal? (length sites) site-cap)
+  (check-equal? (length sites) 3)
+  (check-equal? (hash-ref rejected "site-cap" 0) 2)
+  (check-equal? (map site-line sites) '(2 3 4))
+  (for ([site (in-list sites)])
+    (check-equal? (site-op site) "guard-and-or")
+    (check-equal? (site-path site) "agent/cap.rkt")))
+
+(test-case "the manifest records the pre-registered vocabulary substitution table"
+  (define manifest (generate-manifest (synthetic-source)))
+  (define selection (hash-ref manifest "selection"))
+  (define table (hash-ref selection "vocabulary-substitutions"))
+  (define (row->pair row) (cons (hash-ref row "from") (hash-ref row "to")))
+  (check-equal? (map row->pair table) vocabulary-substitutions)
+  (check-equal? (hash-ref selection "vocabulary-tokens") vocabulary-tokens)
+  ;; every substitution stays inside the closed vocabulary and changes the token
+  (for ([row (in-list table)])
+    (define from (hash-ref row "from"))
+    (define to (hash-ref row "to"))
+    (check-true (and (member from vocabulary-tokens) #t) from)
+    (check-true (and (member to vocabulary-tokens) #t) to)
+    (check-false (equal? from to) from))
+  ;; every closed token has exactly one recorded substitution
+  (check-equal? (sort (map (lambda (row) (hash-ref row "from")) table) string<?)
+                (sort (remove-duplicates vocabulary-tokens) string<?))
+  (when artifact-present?
+    (define frozen (string-keyed (read-json (open-input-string (file->string artifact)))))
+    (define frozen-table (hash-ref (hash-ref frozen "selection") "vocabulary-substitutions"))
+    (check-equal? (map row->pair frozen-table) vocabulary-substitutions)))
+
 ;; ---- deterministic generation -----------------------------------------------------
 
 (test-case "synthetic generation is byte-identical across runs"

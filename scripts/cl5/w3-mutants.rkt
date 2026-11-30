@@ -189,10 +189,10 @@
               "class"
               "guard-inversion"
               "rewrite"
-              "and <-> or at a guard position"
+              "and <-> or on a recognized code carrier (boolean connective token; usually, but not provably, a guard test)"
               "rationale"
-              (string-append "A conjunction guard becomes a disjunction (or the reverse): "
-                             "the guard is loosened or tightened without touching the paren "
+              (string-append "A conjunction becomes a disjunction (or the reverse): "
+                             "the condition it feeds is loosened or tightened without touching the paren "
                              "structure, so the mutant still reads and compiles.")
               "paren-neutral"
               #t)
@@ -201,10 +201,11 @@
               "class"
               "guard-inversion"
               "rewrite"
-              "#t <-> #f at a guard position"
+              "#t <-> #f on a recognized code carrier (boolean literal/type position; usually, but not provably, a guard test)"
               "rationale"
-              (string-append "A constant guard is inverted: the branch it protects becomes "
-                             "unreachable (or always taken).")
+              (string-append "A boolean literal is inverted: where the literal is a guard or a "
+                             "default the decision it feeds flips, elsewhere the value is simply the "
+                             "wrong constant.")
               "paren-neutral"
               #t)
         (hash "id"
@@ -539,9 +540,11 @@
   (define rejected (make-hash))
   (define (reject! reason) (hash-update! rejected reason add1 0))
   (define sites '())
+  ;; One cap budget per (module, operator): the hash lives OUTSIDE the line loop so
+  ;; `site-cap` bounds the operator's sites for the whole module, not per line.
+  (define per-operator (make-hash))
   (for ([line (in-list lines)] [mask (in-list masks)] [index (in-naturals 1)])
     (define used '())              ; spans already rewritten on this line
-    (define per-operator (make-hash))
     (for ([op (in-list operators)])
       (define op-id (car op))
       (define class (cadr op))
@@ -1358,10 +1361,16 @@
           "selection"
           (hash "strategy"
                 (string-append
-                 "deterministic stream order: modules sorted lexicographically, sites by line then "
-                 "column then operator; per-cell greedy fill to quota under a per-module cap of 5, "
+                 "deterministic stream order: modules sorted lexicographically; inside a module, sites "
+                 "ordered by operator (fixed operator-table order, which is also the dedupe precedence), "
+                 "then line, then column; per-cell greedy fill to quota under a per-module cap of 5, "
                  "relaxing the cap only when the quota cannot otherwise be met (counted); duplicate "
                  "patches dropped (counted).")
+                "vocabulary-tokens"
+                (for/list ([token (in-list vocabulary-tokens)]) token)
+                "vocabulary-substitutions"
+                (for/list ([pair (in-list vocabulary-substitutions)])
+                  (hash "from" (car pair) "to" (cdr pair)))
                 "pure-quotas"
                 (alist->table pure-quotas)
                 "mixed-quotas"
