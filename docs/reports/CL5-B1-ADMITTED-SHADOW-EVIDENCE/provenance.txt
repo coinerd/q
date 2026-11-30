@@ -1,0 +1,7 @@
+dispatch_sha=2b79e610d7fcac0eacbd87b3d62049c7b2107fec
+workflow_sha=2b79e610d7fcac0eacbd87b3d62049c7b2107fec
+pinned_sha=ac4f46659b8056e5bb78f32431a49c7804b5b06c
+selector_step=scripts/cl5/selector-origin-selection.rkt
+selector_step_pinned=byte-identical-to-pinned-sha
+workload=docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json
+selection=docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json

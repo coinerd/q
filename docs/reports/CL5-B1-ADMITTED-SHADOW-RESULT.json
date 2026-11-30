@@ -1,0 +1,170 @@
+{
+  "artifact_id": 15350945409,
+  "artifact_zip_sha256": "c3edb295841fa5e812f883f7ce3ff58e39b3251e14d5aa318a2bc0ebfc0d6ff9",
+  "case": "b1-retry-decision",
+  "changed_files": [
+    "extensions/gsd/delivery-retry-decision.rkt"
+  ],
+  "claim_boundary": "One bounded methodological case; selected set is larger than comprehensive because no-consumer-detector remains. Not a production efficiency, safety, GO or 40% result.",
+  "evaluated_revision": "2b79e610d7fcac0eacbd87b3d62049c7b2107fec",
+  "evidence_files": [
+    "environment.txt",
+    "files-comprehensive-b1-retry-decision-pair1.txt",
+    "files-comprehensive-b1-retry-decision-warm0.txt",
+    "files-comprehensive-expected.txt",
+    "files-selected-b1-retry-decision-pair1.txt",
+    "files-selected-b1-retry-decision-warm0.txt",
+    "files-selected-expected.txt",
+    "inputs.txt",
+    "provenance.txt",
+    "run-comprehensive-b1-retry-decision-pair1.json",
+    "run-comprehensive-b1-retry-decision-pair1.log",
+    "run-comprehensive-b1-retry-decision-warm0.json",
+    "run-comprehensive-b1-retry-decision-warm0.log",
+    "run-selected-b1-retry-decision-pair1.json",
+    "run-selected-b1-retry-decision-pair1.log",
+    "run-selected-b1-retry-decision-warm0.json",
+    "run-selected-b1-retry-decision-warm0.log",
+    "schedule.txt",
+    "selection-frozen.json",
+    "selection-selected-b1-retry-decision-pair1.json",
+    "selection-selected-b1-retry-decision-warm0.json"
+  ],
+  "measurement": {
+    "S_definition": "1 - selected_full_cost / comprehensive_full_cost",
+    "S_full_cost": -1.1650134645562509,
+    "files_passed": {
+      "pair1_comprehensive": 9,
+      "pair1_selected": 14,
+      "warm0_comprehensive": 9,
+      "warm0_selected": 14
+    },
+    "host": {
+      "cpu_count": 4,
+      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "image_version": "20261122.9.1",
+      "memory_kb": 16366632,
+      "os_version_id": "26.04",
+      "racket_sha256": "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c"
+    },
+    "invocations": {
+      "comprehensive-b1-retry-decision-pair1": {
+        "arm": "comprehensive",
+        "case": "b1-retry-decision",
+        "files": "9",
+        "full_cost_ms": "206468",
+        "invocation": "comprehensive-b1-retry-decision-pair1",
+        "process_wall_ms": "206468",
+        "rc": "0",
+        "selection_overhead_ms": "0"
+      },
+      "comprehensive-b1-retry-decision-warm0": {
+        "arm": "comprehensive",
+        "case": "b1-retry-decision",
+        "files": "9",
+        "full_cost_ms": "203978",
+        "invocation": "comprehensive-b1-retry-decision-warm0",
+        "process_wall_ms": "203978",
+        "rc": "0",
+        "selection_overhead_ms": "0"
+      },
+      "selected-b1-retry-decision-pair1": {
+        "arm": "selected",
+        "case": "b1-retry-decision",
+        "files": "14",
+        "full_cost_ms": "447006",
+        "invocation": "selected-b1-retry-decision-pair1",
+        "process_wall_ms": "445158",
+        "rc": "0",
+        "selection_overhead_ms": "1848"
+      },
+      "selected-b1-retry-decision-warm0": {
+        "arm": "selected",
+        "case": "b1-retry-decision",
+        "files": "14",
+        "full_cost_ms": "446097",
+        "invocation": "selected-b1-retry-decision-warm0",
+        "process_wall_ms": "444280",
+        "rc": "0",
+        "selection_overhead_ms": "1817"
+      }
+    },
+    "pair1": {
+      "comprehensive_full_cost_ms": 206468,
+      "comprehensive_process_wall_ms": 206468,
+      "selected_full_cost_ms": 447006,
+      "selected_process_wall_ms": 445158,
+      "selected_selection_overhead_ms": 1848
+    },
+    "warm0": {
+      "comprehensive_process_wall_ms": 203978,
+      "selected_process_wall_ms": 444280
+    }
+  },
+  "outcome": "NO_SAVING",
+  "pinned_revision": "ac4f46659b8056e5bb78f32431a49c7804b5b06c",
+  "schema": "cl5-b1-admitted-shadow-result/1",
+  "selection_digest": "17601f6cfb9abb1b286138bb779b55171799e166bf26b003b0f2581d9944dbdb",
+  "selector": {
+    "admission": "admitted",
+    "comprehensive": [
+      "tests/test-full-regression-invocation.rkt",
+      "tests/test-gsd-auto-review-loop-contract.rkt",
+      "tests/test-gsd-delivery-merge.rkt",
+      "tests/test-gsd-delivery-read-ladder.rkt",
+      "tests/test-gsd-delivery-retry-decision.rkt",
+      "tests/test-gsd-evidence-repair-production-contract.rkt",
+      "tests/test-gsd-go-orchestrator.rkt",
+      "tests/test-gsd-supplemental-disposition-store.rkt",
+      "tests/test-milestone-gate.rkt"
+    ],
+    "comprehensive_count": 9,
+    "consumer_detectors_required": [
+      "tests/test-gsd-delivery-journal.rkt",
+      "tests/test-gsd-delivery-repair-tail.rkt",
+      "tests/test-gsd-delivery-retry-decision.rkt",
+      "tests/test-gsd-review-rejection.rkt",
+      "tests/test-gsd-supplemental-evidence-promotion.rkt",
+      "tests/test-gsd-supplemental-evidence-publication.rkt"
+    ],
+    "escalations": [
+      {
+        "code": "no-consumer-detector",
+        "module": "extensions/gsd/delivery-retry-decision.rkt"
+      }
+    ],
+    "fallback": false,
+    "instruction": "run-comprehensive",
+    "provider_owner": "tests/test-gsd-delivery-retry-decision.rkt",
+    "required": [
+      "tests/test-gsd-delivery-journal.rkt",
+      "tests/test-gsd-delivery-repair-tail.rkt",
+      "tests/test-gsd-delivery-retry-decision.rkt",
+      "tests/test-gsd-review-rejection.rkt",
+      "tests/test-gsd-supplemental-evidence-promotion.rkt",
+      "tests/test-gsd-supplemental-evidence-publication.rkt"
+    ],
+    "required_count": 6,
+    "selected": [
+      "tests/test-full-regression-invocation.rkt",
+      "tests/test-gsd-auto-review-loop-contract.rkt",
+      "tests/test-gsd-delivery-journal.rkt",
+      "tests/test-gsd-delivery-merge.rkt",
+      "tests/test-gsd-delivery-read-ladder.rkt",
+      "tests/test-gsd-delivery-repair-tail.rkt",
+      "tests/test-gsd-delivery-retry-decision.rkt",
+      "tests/test-gsd-evidence-repair-production-contract.rkt",
+      "tests/test-gsd-go-orchestrator.rkt",
+      "tests/test-gsd-review-rejection.rkt",
+      "tests/test-gsd-supplemental-disposition-store.rkt",
+      "tests/test-gsd-supplemental-evidence-promotion.rkt",
+      "tests/test-gsd-supplemental-evidence-publication.rkt",
+      "tests/test-milestone-gate.rkt"
+    ],
+    "selected_count": 14,
+    "state": "present",
+    "status": "evaluated",
+    "verdict": "escalate"
+  },
+  "workflow_run_id": 46357744690
+}

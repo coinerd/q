@@ -1,0 +1,14 @@
+tests/test-full-regression-invocation.rkt
+tests/test-gsd-auto-review-loop-contract.rkt
+tests/test-gsd-delivery-journal.rkt
+tests/test-gsd-delivery-merge.rkt
+tests/test-gsd-delivery-read-ladder.rkt
+tests/test-gsd-delivery-repair-tail.rkt
+tests/test-gsd-delivery-retry-decision.rkt
+tests/test-gsd-evidence-repair-production-contract.rkt
+tests/test-gsd-go-orchestrator.rkt
+tests/test-gsd-review-rejection.rkt
+tests/test-gsd-supplemental-disposition-store.rkt
+tests/test-gsd-supplemental-evidence-promotion.rkt
+tests/test-gsd-supplemental-evidence-publication.rkt
+tests/test-milestone-gate.rkt
