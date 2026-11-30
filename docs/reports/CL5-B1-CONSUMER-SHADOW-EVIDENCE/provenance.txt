@@ -1,0 +1,7 @@
+dispatch_sha=9095533937064da895c868d495baff7b3bef5af8
+workflow_sha=9095533937064da895c868d495baff7b3bef5af8
+pinned_sha=f00b5c7ecdbbec593f11561779a059b617b7e58d
+selector_step=scripts/cl5/selector-origin-selection.rkt
+selector_step_pinned=byte-identical-to-pinned-sha
+workload=docs/reports/CL5-B1-CONSUMER-SHADOW-WORKLOAD.json
+selection=docs/reports/CL5-B1-CONSUMER-SHADOW-SELECTION.json

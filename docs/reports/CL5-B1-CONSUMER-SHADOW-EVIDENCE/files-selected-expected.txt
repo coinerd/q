@@ -1,0 +1,7 @@
+tests/test-gsd-auto-review-integration.rkt
+tests/test-gsd-delivery-journal.rkt
+tests/test-gsd-delivery-repair-tail.rkt
+tests/test-gsd-delivery-retry-decision.rkt
+tests/test-gsd-review-rejection.rkt
+tests/test-gsd-supplemental-evidence-promotion.rkt
+tests/test-gsd-supplemental-evidence-publication.rkt

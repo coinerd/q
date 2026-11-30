@@ -1,0 +1,15 @@
+;; run-tests: suite=all files=9 jobs=4 sequential=#f repeat=1 mode=subprocess profile=local
+
+;; run-tests: preparation ok — targets=9 closure=488 excluded=0 identity=b01d760daff1 (2351 ms)
+.........
+═══════════════════════════════════════════════════════════
+                    TEST SUMMARY
+═══════════════════════════════════════════════════════════
+  Files:     9 total, 9 passed, 0 failed, 0 timeouts
+  Tests:     257 total, 257 passed, 0 failed
+  Category:  PASS=9
+  Elapsed:   3m 32.032s
+═══════════════════════════════════════════════════════════
+  VERDICT:   ✅ PASS
+═══════════════════════════════════════════════════════════
+RUN-SUMMARY runner-version=1.00.32 suite=all profile=local shard=none execution-mode=subprocess file-count=9 pass=9 fail=0 timeout=0 skip=0 wall-clock-seconds=212.032 metadata-completeness=explicit:9/heuristic:0/missing:0
