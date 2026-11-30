@@ -1,0 +1,50 @@
+{
+  "schema": "cl5-b1-admitted-shadow/1",
+  "pinned_tree_sha": "ac4f46659b8056e5bb78f32431a49c7804b5b06c",
+  "selection_rule": "Frozen single case: the admitted CL5 B1 owner extensions/gsd/delivery-retry-decision.rkt as the only changed file. The case is not filtered on predicted verdict, required-set size or cost. The comprehensive surface is the frozen eight-file CL5 selector-origin reduced surface plus the admitted owner's own detector, which is required by the registry entry and is therefore also inside the selected set.",
+  "comprehensive_justification": "The eight files reuse the frozen CL5-SELECTOR-ORIGIN-WORKLOAD.json surface so the reduced comprehensive arm stays comparable with the earlier selector-origin pilot instead of becoming a new methodology. tests/test-gsd-delivery-retry-decision.rkt is added because it is the registry test of the evaluated owner: if the comparison surface omitted the detector of the changed module, the comprehensive arm could not observe the regression the change is about.",
+  "comprehensive_files": [
+    "tests/test-full-regression-invocation.rkt",
+    "tests/test-gsd-auto-review-loop-contract.rkt",
+    "tests/test-gsd-delivery-merge.rkt",
+    "tests/test-gsd-delivery-read-ladder.rkt",
+    "tests/test-gsd-delivery-retry-decision.rkt",
+    "tests/test-gsd-evidence-repair-production-contract.rkt",
+    "tests/test-gsd-go-orchestrator.rkt",
+    "tests/test-gsd-supplemental-disposition-store.rkt",
+    "tests/test-milestone-gate.rkt"
+  ],
+  "command": {
+    "runner": "racket scripts/run-tests/runner.rkt",
+    "concurrency": 4,
+    "prepared_environment": "off",
+    "cache": "warm"
+  },
+  "schedule": {
+    "warmup": {
+      "case": "b1-retry-decision",
+      "order": "selected-comprehensive"
+    },
+    "pairs": [
+      {
+        "case": "b1-retry-decision",
+        "order": "comprehensive-selected"
+      }
+    ]
+  },
+  "expected_counts": {
+    "comprehensive_files": 9,
+    "required_files": 6,
+    "selected_files": 14
+  },
+  "cases": [
+    {
+      "id": "b1-retry-decision",
+      "source": "CL5 B1 admitted owner evaluated after the scoped admission at ac4f4665; changed file extensions/gsd/delivery-retry-decision.rkt, admitted detector tests/test-gsd-delivery-retry-decision.rkt",
+      "landed_sha": "b1410006eda9a2a2f08eea84137af3c20599e5e6",
+      "changed_files": [
+        "extensions/gsd/delivery-retry-decision.rkt"
+      ]
+    }
+  ]
+}
