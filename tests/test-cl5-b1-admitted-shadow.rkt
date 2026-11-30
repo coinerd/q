@@ -217,7 +217,7 @@
   (check-equal? (sort allowed-set string<?)
                 (list ".github/workflows/cl5-b1-admitted-shadow.yml"
                       "README.md"
-                      (format "artifacts/tier-ownership/~a-w0/ownership-matrix.json" q-version)
+                      (format "artifacts/tier-ownership/v~a-w0/ownership-matrix.json" q-version)
                       "docs/reports/CL5-B1-ADMITTED-SHADOW-DESIGN.md"
                       "docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json"
                       "docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json"
