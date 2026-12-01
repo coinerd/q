@@ -27,7 +27,21 @@
                   exn:fail:stream-error?
                   exn:fail:stream-error-partial-text
                   exn:fail:stream-error-partial-messages
-                  exn:fail:stream-error-original-exn))
+                  exn:fail:stream-error-original-exn)
+         (only-in "../llm/stream.rkt"
+                  exn:fail:network:peer-closed
+                  exn:fail:network:peer-closed?
+                  exn:fail:network:peer-closed-phase
+                  exn:fail:network:peer-closed-data-received?
+                  exn:fail:network:peer-closed-content-chars
+                  exn:fail:network:peer-closed-elapsed-ms
+                  exn:fail:network:timeout:stream
+                  exn:fail:network:timeout:stream?
+                  exn:fail:network:timeout:stream-received-heartbeats?
+                  exn:fail:network:timeout:stream-received-any-data?
+                  exn:fail:network:timeout:stream-phase
+                  exn:fail:network:timeout:stream-output-chars)
+         (only-in "../runtime/auto-retry.rkt" retryable-error? stall-severity))
 
 (define stream-error-suite
   (test-suite "streaming error wrapping"
@@ -151,6 +165,56 @@
                                          (check-equal? (provider-error-status-code e) 408))])
         (openai-wrap-stream-error
          (provider-error "timeout during stream" (current-continuation-marks) (hash) 'timeout 408))))
+
+    ;; ── Audit-Fixture #10065 (PROV-F02): structured peer-close identity ──
+
+    ;; Test: a structured peer-close exception must survive the adapter
+    ;; wrapper with its subtype and metadata intact. llm/stream.rkt defines
+    ;; exn:fail:network:peer-closed as a SIBLING of
+    ;; exn:fail:network:timeout:stream (both under exn:fail:network:timeout),
+    ;; so the timeout:stream passthrough clause does not cover it — the
+    ;; wrapper used to erase the identity into a plain network
+    ;; provider-error, and downstream peer-closed-aware retry
+    ;; classification (retryable-error?'s dedicated BUG-0019 clause) could
+    ;; no longer match it.
+    (test-case "openai-wrap-stream-error preserves peer-closed identity and metadata"
+      (define caught
+        (with-handlers ([exn:fail? (lambda (e) e)])
+          (openai-wrap-stream-error (exn:fail:network:peer-closed "peer closed mid-stream"
+                                                                  (current-continuation-marks)
+                                                                  'content
+                                                                  #t
+                                                                  42
+                                                                  1234))))
+      (check-pred exn:fail:network:peer-closed?
+                  caught
+                  "peer-closed exception must not be re-wrapped into provider-error")
+      (check-equal? (exn:fail:network:peer-closed-phase caught) 'content)
+      (check-equal? (exn:fail:network:peer-closed-data-received? caught) #t)
+      (check-equal? (exn:fail:network:peer-closed-content-chars caught) 42)
+      (check-equal? (exn:fail:network:peer-closed-elapsed-ms caught) 1234)
+      ;; Downstream retry classification by identity still matches.
+      (check-true (retryable-error? caught) "peer-close is a transient transport fault"))
+
+    ;; Test (control): the stream-timeout passthrough keeps working —
+    ;; timeout:stream liveness metadata survives untouched.
+    (test-case "openai-wrap-stream-error preserves timeout:stream liveness metadata (control)"
+      (define caught
+        (with-handlers ([exn:fail? (lambda (e) e)])
+          (openai-wrap-stream-error (exn:fail:network:timeout:stream "stall mid-stream"
+                                                                     (current-continuation-marks)
+                                                                     #f
+                                                                     #t
+                                                                     'thinking
+                                                                     999))))
+      (check-pred exn:fail:network:timeout:stream? caught)
+      (check-equal? (exn:fail:network:timeout:stream-received-heartbeats? caught) #f)
+      (check-equal? (exn:fail:network:timeout:stream-received-any-data? caught) #t)
+      (check-equal? (exn:fail:network:timeout:stream-phase caught) 'thinking)
+      (check-equal? (exn:fail:network:timeout:stream-output-chars caught) 999)
+      ;; Downstream circuit-breaker classification reads the preserved metadata
+      ;; directly (retryable-error? for timeout:stream is message-fallback based).
+      (check-eq? (stall-severity caught) 'partial-output))
 
     ;; ── v0.45.10 NF2: Partial message persistence tests ──
 

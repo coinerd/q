@@ -30,7 +30,8 @@
                   close-port-after-stream
                   call-with-request-timeout
                   read-response-body/timeout
-                  exn:fail:network:timeout:stream?)
+                  exn:fail:network:timeout:stream?
+                  exn:fail:network:peer-closed?)
          "request-policy.rkt"
          "http-helpers.rkt"
          "provider-errors.rkt"
@@ -310,9 +311,18 @@
 ;; metadata (received-any-data?, phase). Wrapping them into a plain
 ;; provider-error would destroy the classification signal.
 (define (openai-wrap-stream-error e)
+  ;; Audit-Fixture #10065 (PROV-F02): exn:fail:network:peer-closed is a
+  ;; SIBLING of exn:fail:network:timeout:stream in llm/stream.rkt (both
+  ;; under exn:fail:network:timeout), so the timeout:stream clause below
+  ;; does not cover it. Wrapping it erased the structured identity
+  ;; (phase/data-received?/content-chars/elapsed-ms) that downstream
+  ;; retry classification matches by identity (retryable-error?'s
+  ;; BUG-0019 transport-fault clause). Preserved unchanged like
+  ;; provider-error and timeout:stream.
   (cond
     [(provider-error? e) (raise e)]
     [(exn:fail:network:timeout:stream? e) (raise e)]
+    [(exn:fail:network:peer-closed? e) (raise e)]
     [else
      (raise (provider-error (format "Stream read error: ~a" (exn-message e))
                             (current-continuation-marks)
