@@ -98,15 +98,35 @@
                   (string-join (caddr c) " "))))
     (exit 0))
 
-  ;; --only filter
-  (define only-arg (findf (λ (a) (string-prefix? a "--only=")) argv))
+  ;; --only filter. Both documented spellings are accepted: "--only a,b"
+  ;; (usage header) and "--only=a,b". Audit-Fixture #10075 (TEST-F04):
+  ;; the selection fails CLOSED on empty or unknown tokens — a selection
+  ;; that names nothing must not silently succeed as a zero-check run.
   (define only-names
-    (if only-arg
-        (string-split (substring only-arg (string-length "--only=")) ",")
-        #f))
+    (let loop ([rest argv])
+      (cond
+        [(null? rest) #f]
+        [(string-prefix? (car rest) "--only=")
+         (string-split (substring (car rest) (string-length "--only=")) ",")]
+        [(and (string=? (car rest) "--only") (pair? (cdr rest))) (string-split (cadr rest) ",")]
+        [else (loop (cdr rest))])))
+  (when (list? only-names)
+    (define known-names (map car checks))
+    ;; fail closed: empty tokens or unknown names (an empty string argument
+    ;; splits to the empty list, so the flag presence is tested by list?, not
+    ;; by truthiness — Audit-Fixture #10075 TEST-F04)
+    (define invalid
+      (filter (λ (n) (not (and (non-empty-string? n) (member n known-names))))
+              (if (null? only-names)
+                  '("")
+                  only-names)))
+    (unless (null? invalid)
+      (eprintf "lint-all: invalid --only selection: ~a~n" (string-join invalid ", "))
+      (eprintf "  known checks: ~a~n" (string-join known-names ", "))
+      (exit 1)))
 
   (define active-checks
-    (if only-names
+    (if (list? only-names)
         (filter (λ (c) (member (car c) only-names)) checks)
         checks))
 
@@ -122,10 +142,18 @@
     (define args (caddr c))
     (define continue? (cadddr c))
 
-    ;; Check script exists
+    ;; Check script exists. Audit-Fixture #10075 (TEST-F04): a missing
+    ;; MANDATORY script is a failure, not a skip — a blocking gate must
+    ;; not pass with its checker absent. Advisory scripts keep the
+    ;; non-blocking skip/warn semantics.
     (unless (file-exists? script)
-      (printf "  [SKIP] ~a — script not found: ~a~n" name script)
-      (set! warned (add1 warned)))
+      (cond
+        [continue?
+         (printf "  [SKIP] ~a — advisory script not found: ~a~n" name script)
+         (set! warned (add1 warned))]
+        [else
+         (printf "  [FAIL] ~a — mandatory script not found: ~a~n" name script)
+         (set! failed (add1 failed))]))
 
     (when (file-exists? script)
       (define-values (code stdout stderr) (run-check name script args))
