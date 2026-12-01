@@ -106,7 +106,10 @@ jobs:
       - name: Record gate evidence (workflows)
         run: |
           set -o pipefail
-          ./qt --lane workflows --jobs 4 --record-gate-evidence 2>&1 | tee -a test-output.log
+          # The workflows lane defaults to two shards; gate evidence must cover
+          # the full suite. Select the same suite without a lane so the run is
+          # unsharded and may emit full-suite PASS evidence.
+          ./qt full --suite workflows --jobs 4 --timeout 90 --record-gate-evidence 2>&1 | tee -a test-output.log
 
       - name: Record gate evidence (tui)
         run: |
