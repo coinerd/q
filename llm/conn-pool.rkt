@@ -79,6 +79,8 @@
           ;; Content-Length response head does inside pool-send-request!).
           [mark-pool-reusable! (-> pooled-connection? void?)]
           [make-chunked-input-port (-> input-port? pooled-connection? input-port?)]
+          [make-content-length-input-port
+           (-> input-port? pooled-connection? exact-nonnegative-integer? input-port?)]
           [pooled-connection-in (-> pooled-connection? input-port?)]
           [pool-send-request!
            (->* (pooled-connection? string?)
@@ -513,6 +515,41 @@
                    #f ; no peek support — SSE readers never peek
                    (lambda () (set-box! state 'done)))) ; close: pool owns the socket
 
+;; Audit-Fixture #10064 (PROV-F01): Content-Length framing must NOT mark the
+;; connection reusable at response-head time — only after the consumer has
+;; actually drained the declared body. The chunked wrapper already behaves
+;; this way (finish-clean! on the terminating 0-chunk). A body abandoned
+;; mid-read leaves the reusable box #f so cleanup-time pool-release! discards
+;; the connection instead of checking in a socket still holding unconsumed
+;; response bytes; a peer EOF before the declared length faults the entry.
+(define (make-content-length-input-port in entry content-length)
+  (define remaining (box content-length))
+  (define (mark-clean!)
+    (set-box! (pooled-connection-reusable?-box entry) #t))
+  (define (read! dest)
+    (cond
+      [(zero? (unbox remaining)) eof]
+      [else
+       (define got (read-bytes-avail! dest in 0 (unbox remaining)))
+       (cond
+         [(eof-object? got)
+          ;; Peer closed before sending the declared body: never reuse.
+          (mark-pool-fault! entry)
+          eof]
+         ;; read-bytes-avail! on a blocking port returns a count; treat a
+         ;; non-blocking #f as no-data-available for the port layer.
+         [(or (not got) (zero? got)) #f]
+         [else
+          (set-box! remaining (- (unbox remaining) got))
+          (when (zero? (unbox remaining))
+            (mark-clean!))
+          got])]))
+  (make-input-port
+   (format "conn-pool-cl:~a:~a" (pooled-connection-host entry) (pooled-connection-port-number entry))
+   read!
+   #f ; no peek support — SSE readers never peek
+   (lambda () (set-box! remaining 0)))) ; close: pool owns the socket
+
 ;; BUG-0022 W1B: internal signal — the status-line read on a REUSED entry saw
 ;; a clean peer close with NO response byte (server closed the keep-alive
 ;; socket while it sat idle in the pool). Subclass of exn:fail:network so the
@@ -661,10 +698,10 @@
              (and m (string->number (cadr m))))))
     (cond
       [content-length
-       ;; Deterministic framing: fully consuming the limited port leaves the
-       ;; underlying connection cleanly reusable for the next request.
-       (set-box! (pooled-connection-reusable?-box entry) #t)
-       (values status-line header-lines (make-limited-input-port in content-length #f))]
+       ;; Deterministic framing: reusability is NOT decided here — the
+       ;; returned wrapper marks the entry reusable only after the consumer
+       ;; drains the declared body (Audit-Fixture #10064).
+       (values status-line header-lines (make-content-length-input-port in entry content-length))]
       ;; BUG-0021: chunked bodies MUST be decoded before the SSE parser sees
       ;; them — returning the raw socket spliced hex chunk sizes into data
       ;; lines at every TCP write boundary ("model typos"). The de-chunking
