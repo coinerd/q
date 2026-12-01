@@ -397,6 +397,22 @@
   (printf "~a~n"
           (format-run-summary-record results suite profile shard mode elapsed-ms runner-version)))
 
+;; Audit-Fixture #10074 (TEST-F02): best-effort commit identity for JSON
+;; evidence. Returns #f outside a git context; write-json-results! emits
+;; "unknown" so consumers can still distinguish absent identity.
+(define (git-head-sha)
+  (define git-bin (find-executable-path "git"))
+  (and git-bin
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define out (open-output-string))
+         (define ok?
+           (parameterize ([current-output-port out]
+                          [current-error-port out])
+             (system* git-bin "rev-parse" "--verify" "HEAD")))
+         (and ok?
+              (let ([line (string-trim (get-output-string out))])
+                (and (non-empty-string? line) line))))))
+
 (define (write-json-results! path
                              results
                              #:suite [suite 'all]
@@ -408,6 +424,7 @@
                              #:runner-version [runner-version "unknown"]
                              #:extra [extra #f]
                              #:actual-modes [actual-modes #f]
+                             #:head-sha [head-sha (git-head-sha)]
                              #:verdict [verdict #f])
   (define passed-files (count passed-result? results))
   (define failed-files (count failed-result? results))
@@ -458,30 +475,36 @@
             (category-counts->jsexpr counts)
             'ledger
             (and ledger-summary (ledger-summary-counts ledger-summary))
+            ;; Audit-Fixture #10074 (TEST-F02): evidence identity. The shard
+            ;; summary attests the commit it was produced at — the same
+            ;; run_summary.run_sha field the release lanes already enforce
+            ;; (verify-shard-results.rkt, verify-result-truth.rkt,
+            ;; full-plan.rkt) — so downstream L4 aggregation can pin
+            ;; evidence to the exact head.
             'run_summary
-            (run-summary->jsexpr results
-                                 #:suite suite
-                                 #:profile profile
-                                 #:shard shard
-                                 #:mode mode
-                                 #:elapsed-ms elapsed-ms
-                                 #:runner-version runner-version)
+            (hash-set (run-summary->jsexpr results
+                                           #:suite suite
+                                           #:profile profile
+                                           #:shard shard
+                                           #:mode mode
+                                           #:elapsed-ms elapsed-ms
+                                           #:runner-version runner-version)
+                      'run_sha
+                      (or head-sha "unknown"))
+            ;; Audit-Fixture #10074 (TEST-F02): per-file evidence is ALWAYS
+            ;; emitted — the L4 evidence contract reconciles file_count
+            ;; against unique per-file paths; the ledger (when present) only
+            ;; annotates known-failure state per file.
             'files
-            (if ledger
-                (map (lambda (r)
-                       (annotate-file-jsexpr (test-result->ledger-jsexpr r ledger)
-                                             r
-                                             #:profile profile
-                                             #:mode mode
-                                             #:execution-mode (file-execution-mode r)))
-                     results)
-                (map (lambda (r)
-                       (annotate-file-jsexpr (test-result->jsexpr r)
-                                             r
-                                             #:profile profile
-                                             #:mode mode
-                                             #:execution-mode (file-execution-mode r)))
-                     results))))
+            (map (lambda (r)
+                   (annotate-file-jsexpr (if ledger
+                                             (test-result->ledger-jsexpr r ledger)
+                                             (test-result->jsexpr r))
+                                         r
+                                         #:profile profile
+                                         #:mode mode
+                                         #:execution-mode (file-execution-mode r)))
+                 results)))
   (define payload*
     (if extra
         (hash-set payload 'extra extra)
@@ -630,9 +653,8 @@
              (when (hash-has-key? pe f)
                (define v (hash-ref pe f))
                (unless (or (eq? v (json-null)) (number-field? v))
-                 (problem (format "extra.prepared_environment.~a: expected number or null, got ~s"
-                                  f
-                                  v)))))
+                 (problem
+                  (format "extra.prepared_environment.~a: expected number or null, got ~s" f v)))))
            ;; Wave C per-run preparation telemetry (schema-additive; every key
            ;; optional — old artifacts and env-only blocks remain valid).
            (when (hash-has-key? pe 'preparation_outcome)
@@ -642,10 +664,9 @@
                 (format
                  "extra.prepared_environment.preparation_outcome: expected prepared/skipped/failed, got ~s"
                  outcome))))
-           (for ([f '(preparation_elapsed_ms
-                      preparation_target_count
-                      preparation_closure_count
-                      preparation_excluded_count)])
+           (for ([f '(preparation_elapsed_ms preparation_target_count
+                                             preparation_closure_count
+                                             preparation_excluded_count)])
              (when (hash-has-key? pe f)
                (define v (hash-ref pe f))
                (unless (number-field? v)

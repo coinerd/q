@@ -337,6 +337,7 @@ jobs:
             --workflows-dir evidence/workflows \
             --platform-dir evidence/platform \
             --expected-shards 6 \
+            --expected-sha "${{ github.sha }}" \
             --test-result "${{ needs.test.result }}" \
             --workflows-result "${{ needs.workflows-suite.result }}" \
             --platform-result "${{ needs.test-platform.result }}" \
