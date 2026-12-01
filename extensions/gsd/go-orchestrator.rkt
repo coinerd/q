@@ -689,15 +689,15 @@
                                     (campaign-plan-id active)
                                     wave-idx
                                     (take-usage-observation!))
-             ;; Ceiling check (never mid-tool-call): crossing persists a
-             ;; durable pause with the named reason; the loop's pause
-             ;; clause below stops dispatch.
-             (pause-campaign-if-over-budget! base-dir (campaign-plan-id active))
+             ;; Ceiling check: a persisted pause's RETURN vetoes the legacy retry (#10071).
+             (define pause-at-boundary
+               (pause-campaign-if-over-budget! base-dir (campaign-plan-id active)))
              ;; Owned phases: durable launch intent — an ambiguous timeout
              ;; never reruns a model or a closed job owner.
              (if (and (not owned-phases?)
                       (eq? (wave-execution-outcome-kind result) 'timed-out)
-                      (> retries-left 0))
+                      (> retries-left 0)
+                      (not pause-at-boundary))
                  (begin
                    (log-info "wave ~a timed out; retrying (~a retries left)"
                              wave-idx
