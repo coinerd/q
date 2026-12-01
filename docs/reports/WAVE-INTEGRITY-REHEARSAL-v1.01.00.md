@@ -52,7 +52,7 @@ reproduction artifact and the generators.
 
 ## Result — verdict `PERMANENT`
 
-Rehearsal head `a3eb1821eb45d9e186d6bccfecf5ad58cb7b8f7a`. This head names a
+Rehearsal head `bb8bcc7ddbbc21e8ccd4938d71765b715e6fb3bb`. This head names a
 **published** commit that carries the recorded content: the matrix itself is
 bound by `rehearsal-inputs-digest` over its inputs, and the head is the
 observation anchor. It must survive publication, because a pre-squash branch

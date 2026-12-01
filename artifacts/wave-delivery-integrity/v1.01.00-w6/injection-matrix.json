@@ -127,7 +127,7 @@
   "row-count": 13,
   "sha256": "4ce067d627506b3b6894ab4bfe50dea09097f44c1f79c91d7cf754d6b1d02d18"
  },
- "rehearsal-head": "a3eb1821eb45d9e186d6bccfecf5ad58cb7b8f7a",
+ "rehearsal-head": "bb8bcc7ddbbc21e8ccd4938d71765b715e6fb3bb",
  "rehearsal-inputs": [
   {
    "path": "scripts/ci/inject-wave-defect.rkt",
