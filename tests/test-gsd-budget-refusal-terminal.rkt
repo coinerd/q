@@ -44,7 +44,8 @@
                   campaign-result-completed-waves)
          (only-in "../extensions/gsd/campaign-request.rkt" make-campaign-request)
          (only-in "../extensions/gsd/freshness.rkt" campaign-freshness current-gsd-freshness-check)
-         (only-in "../extensions/gsd/go-orchestrator.rkt" execute-campaign-request!))
+         (only-in "../extensions/gsd/go-orchestrator.rkt" execute-campaign-request!)
+         (only-in "../util/version.rkt" q-version))
 
 ;; Same fixture shape as tests/test-gsd-go-orchestrator.rkt: every
 ;; referenced wave document must exist (BUG-0052).
@@ -98,7 +99,9 @@
         string<?
         #:key car))
 
-(define fresh-f (campaign-freshness "1.01.00" "1.01.00" "origin-head-fixture" #f #f))
+(define fresh-f
+  ;; running == checkout == q-version: derived, never a hard-coded literal.
+  (campaign-freshness q-version q-version "origin-head-fixture" #f #f))
 
 (define budget-refusal-suite
   (test-suite "GSD-F1: campaign budget refusal is terminal at the /go entry"
