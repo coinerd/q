@@ -67,6 +67,11 @@
                               headers
                               (jsexpr->bytes body)
                               #:timeout (request-network-policy-request-budget-secs policy)
+                              ;; Audit-Fixture #10070 (PROV-F03): the TTFB
+                              ;; window was dropped here — azure fell back to
+                              ;; the shared connect default instead of the
+                              ;; resolved policy.
+                              #:connect-timeout (request-network-policy-connect-ttfb-secs policy)
                               #:read-timeout (request-network-policy-body-read-budget-secs policy)
                               #:status-checker check-azure-status!))
 
