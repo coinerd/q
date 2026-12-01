@@ -19,14 +19,21 @@
 ;; @boundary integration
 ;; pending call so the turn recovers instead of hanging forever.
 
-(require rackunit
-         rackunit/text-ui
-         racket/file
+(require racket/file
          racket/list
+         racket/string
+         rackunit
+         rackunit/text-ui
          (only-in "../util/event/event-bus.rkt" make-event-bus subscribe!)
          (only-in "../util/event/event.rkt" event-event event-payload)
          (only-in "../tools/tool.rkt" make-tool make-tool-registry register-tool! make-success-result)
          (only-in "../runtime/session/session-config.rkt" hash->session-config)
+         (only-in "../extensions/api.rkt"
+                  extension-registry?
+                  make-extension-registry
+                  register-extension!
+                  extension)
+         (only-in "../extensions/hooks.rkt" hook-block)
          (only-in "../util/message/protocol-types.rkt"
                   make-message
                   make-tool-call-part
@@ -175,6 +182,160 @@
                                              (make-permissive-permission-config))))
       (check-true (tool-batch-outcome? outcome))
       (check-false (first-error-text (car (tool-batch-outcome-current-result-messages outcome))))
+      (delete-file log-path))
+
+    ;; ── FLOW-F1 (#10062): timeout revokes dispatch authority ──
+
+    (test-case "timeout revokes dispatch authority: zero late execution, no duplicate durable results"
+      ;; After the watchdog answers every pending call with a synthetic
+      ;; error, the unstalled worker must neither execute the batch nor
+      ;; append a second durable result for the same tool_call_id.
+      (define bus (make-event-bus))
+      (define release-sem (make-semaphore))
+      (define executions (box 0))
+      (define counter-tool
+        (make-tool "count"
+                   "Counting tool for late-execution detection"
+                   (hasheq 'type "object" 'properties (hasheq) 'required '())
+                   (lambda (_args _ctx)
+                     (set-box! executions (add1 (unbox executions)))
+                     (make-success-result "ran"))))
+      (subscribe! bus
+                  (lambda (evt)
+                    (when (equal? (event-event evt) "tool.execution.updated")
+                      (sync release-sem))))
+      (define reg (make-tool-registry))
+      (register-tool! reg counter-tool)
+      (define call-id (generate-id))
+      (define log-path (make-temporary-file "q-revoke-~a.log"))
+      (define outcome
+        (parameterize ([current-tool-dispatch-timeout-ms 100])
+          (handle-tool-calls-pending/outcome
+           (list (make-message (generate-id)
+                               #f
+                               'assistant
+                               'text
+                               (list (make-tool-call-part call-id "count" (hasheq)))
+                               1000
+                               (hasheq)))
+           '()
+           #f
+           reg
+           bus
+           "revoke-test"
+           log-path
+           #f
+           (hash->session-config (hash))
+           #:permission-config (make-permissive-permission-config))))
+      ;; The watchdog answered synthetically.
+      (define synthetic-msgs (tool-batch-outcome-current-result-messages outcome))
+      (check-equal? (length synthetic-msgs) 1)
+      (define err-text (first-error-text (car synthetic-msgs)))
+      (check-true (and err-text (regexp-match? #rx"dispatch" (format "~a" err-text))))
+      ;; Release the stalled worker and give it time to retire.
+      (semaphore-post release-sem)
+      (sleep 0.3)
+      ;; Zero late execution: the revoked batch must never run.
+      (check-equal? (unbox executions) 0 "revoked dispatch executed the tool after the timeout")
+      ;; No duplicate durable results: exactly one log entry carries the id.
+      (define entries-with-call
+        (filter (lambda (line) (string-contains? line call-id)) (file->lines log-path)))
+      (check-equal? (length entries-with-call)
+                    1
+                    "duplicate durable tool-result for the same tool_call_id")
+      (delete-file log-path))
+
+    (test-case "start wins the race: scheduler owns started tools (control)"
+      ;; The claim happens before execution; once it wins, the deadline
+      ;; must NOT synthesize results — the scheduler owns the batch until
+      ;; completion, however long the tool blocks.
+      (define bus (make-event-bus))
+      (define captured '())
+      (subscribe! bus (lambda (evt) (set! captured (cons (event-event evt) captured))))
+      (define release-sem (make-semaphore))
+      (define executions (box 0))
+      (define blocked-tool
+        (make-tool "slow"
+                   "Blocking tool for start-wins control"
+                   (hasheq 'type "object" 'properties (hasheq) 'required '())
+                   (lambda (_args _ctx)
+                     (set-box! executions (add1 (unbox executions)))
+                     (sync release-sem)
+                     (make-success-result "ran"))))
+      ;; Post the semaphore while the coordinator call is in flight.
+      (thread (lambda ()
+                (sleep 0.4)
+                (semaphore-post release-sem)))
+      (define reg (make-tool-registry))
+      (register-tool! reg blocked-tool)
+      (define log-path (make-temporary-file "q-startwins-~a.log"))
+      (define start-ms (current-inexact-milliseconds))
+      (define outcome
+        (parameterize ([current-tool-dispatch-timeout-ms 100])
+          (handle-tool-calls-pending/outcome (list (make-assistant-msg-with-call "slow"))
+                                             '()
+                                             #f
+                                             reg
+                                             bus
+                                             "start-wins"
+                                             log-path
+                                             #f
+                                             (hash->session-config (hash))
+                                             #:permission-config
+                                             (make-permissive-permission-config))))
+      (define elapsed-ms (- (current-inexact-milliseconds) start-ms))
+      ;; The tool ran to completion, not the watchdog deadline.
+      (check-true (>= elapsed-ms 350) (format "returned before tool finished: ~ams" elapsed-ms))
+      (check-equal? (unbox executions) 1 "started tool must execute exactly once")
+      (check-false (first-error-text (car (tool-batch-outcome-current-result-messages outcome))))
+      (check-false (member "tool.dispatch.timeout" captured))
+      (delete-file log-path))
+
+    (test-case "permission-blocked batch never trips the watchdog (control)"
+      ;; A hook-blocked batch never dispatches execution; even a tiny
+      ;; deadline must yield the blocked results, no timeout, zero runs.
+      (define bus (make-event-bus))
+      (define captured '())
+      (subscribe! bus (lambda (evt) (set! captured (cons (event-event evt) captured))))
+      (define executions (box 0))
+      (define counted-tool
+        (make-tool "count"
+                   "Counting tool for blocked-batch control"
+                   (hasheq 'type "object" 'properties (hasheq) 'required '())
+                   (lambda (_args _ctx)
+                     (set-box! executions (add1 (unbox executions)))
+                     (make-success-result "ran"))))
+      (define reg (make-tool-registry))
+      (register-tool! reg counted-tool)
+      (define ext-reg (make-extension-registry))
+      (register-extension! ext-reg
+                           (extension "block-ext"
+                                      "1.0"
+                                      "0.1"
+                                      (hasheq 'tool-call
+                                              (lambda (_ctx) (hook-block "blocked for testing")))))
+      (define log-path (make-temporary-file "q-blocked-~a.log"))
+      (define outcome
+        (parameterize ([current-tool-dispatch-timeout-ms 50])
+          (handle-tool-calls-pending/outcome (list (make-assistant-msg-with-call "count"))
+                                             '()
+                                             ext-reg
+                                             reg
+                                             bus
+                                             "blocked-control"
+                                             log-path
+                                             #f
+                                             (hash->session-config (hash))
+                                             #:permission-config
+                                             (make-permissive-permission-config))))
+      (check-true (tool-batch-outcome? outcome))
+      (check-equal? (length (tool-batch-outcome-current-result-messages outcome)) 1)
+      (define blocked-text
+        (first-error-text (car (tool-batch-outcome-current-result-messages outcome))))
+      (check-true (and blocked-text (regexp-match? #rx"blocked" (format "~a" blocked-text))))
+      (check-equal? (unbox executions) 0 "blocked batch must not execute")
+      (check-false (member "tool.dispatch.timeout" captured))
+      (check-equal? (length (file->lines log-path)) 1 "exactly one durable blocked result")
       (delete-file log-path))))
 
 (module+ test

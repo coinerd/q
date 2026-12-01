@@ -287,7 +287,7 @@
                                   per-tool-start-ms
                                   batch-start-ms
                                   perm-cfg
-                                  #:on-dispatch-started [on-dispatch-started void])
+                                  #:claim-dispatch [claim-dispatch (lambda () #t)])
   ;; Dispatch 'tool.execution.started hook before tool batch
   (when (and ext-reg (not (null? tool-calls-to-run)))
     (maybe-dispatch-hooks
@@ -308,12 +308,18 @@
   ;; D1 (#9351): execution counts as STARTED only after the first progress
   ;; emit succeeded. publish! is synchronous fan-out, so a stalled subscriber
   ;; here (the 01M05MCKP incident) must trip the pre-start deadline, not
-  ;; wait forever.
-  (when (not (null? tool-calls-to-run))
-    (on-dispatch-started))
+  ;; wait forever. FLOW-F1 (#10062): the start decision is an atomic
+  ;; claim-dispatch swap at this exact point — once it succeeds the
+  ;; scheduler owns the batch and the watchdog cannot revoke it; a #f
+  ;; return means the watchdog already revoked dispatch authority while
+  ;; this thread was stalled in the publish, and the batch must not run.
+  (define dispatch-claimed?
+    (if (null? tool-calls-to-run)
+        #t
+        (claim-dispatch)))
   (define sched-result
     (cond
-      [(not reg) (scheduler-result '() (hasheq))]
+      [(or (not dispatch-claimed?) (not reg)) (scheduler-result '() (hasheq))]
       [else
        ;; The coordinator already dispatched the batch-level 'tool-call hook in
        ;; preparation. Suppress the scheduler's per-call duplicate while still
@@ -357,8 +363,7 @@
                           ;; session with no allocation sends #f: there is no
                           ;; process-wide fallback that sanctions the scratch
                           ;; base directory.
-                          #:scratch-root (and session-id
-                                              (allocated-session-scratch-root session-id)))
+                          #:scratch-root (and session-id (allocated-session-scratch-root session-id)))
                          #:parallel? (config-parallel-tools config)))]))
   ;; Dispatch 'tool.execution.completed hook after tool batch
   (when (and ext-reg (not (null? tool-calls-to-run)))
@@ -402,7 +407,9 @@
                                  #t
                                  'result-summary
                                  result-summary)))
-  sched-result)
+  ;; FLOW-F1 (#10062): surface the claim result so the caller can skip
+  ;; assembly and persistence for a batch whose dispatch was revoked.
+  (values sched-result dispatch-claimed?))
 
 ;; Helper: extract error text from tool-result content for event propagation.
 ;; Bug fix (v0.97.x): ALL tool failures showed "tool failed" because
@@ -464,7 +471,15 @@
   ;; and the turn recovers instead of hanging forever. Once execution HAS
   ;; started, the scheduler's own per-tool timeouts own the remainder: the
   ;; wait is unbounded. A deadline of 0/#f disables the watchdog entirely.
-  (define started-box (box #f))
+  ;; FLOW-F1 (#10062): start-vs-timeout is arbitrated by a single authority
+  ;; cell. Exactly one side can win the atomic pending->… swap, so a batch
+  ;; either runs to completion under scheduler ownership OR is answered by
+  ;; the synthetic timeout — never both. Before this fix the watchdog
+  ;; persisted synthetic results while the unstalled worker could still
+  ;; execute the batch and append a second durable result per call.
+  (define dispatch-authority (box 'pending))
+  (define (claim-dispatch!)
+    (box-cas! dispatch-authority 'pending 'started))
   (define result-ch (make-channel))
   (define (run-phases)
     ;; Phase 1: Preparation
@@ -473,15 +488,16 @@
     (define tool-calls-to-run (tool-call-actions-calls-to-run actions))
     (define tool-call-blocked? (tool-call-actions-blocked? actions))
     ;; A permission-blocked batch never dispatches execution; that is a
-    ;; normal outcome, not a watchdog timeout.
+    ;; normal outcome, not a watchdog timeout. Claim authority so the
+    ;; watchdog stands down.
     (when tool-call-blocked?
-      (set-box! started-box #t))
+      (claim-dispatch!))
     ;; Phase 2: Execution
     (define batch-start-ms (current-inexact-milliseconds))
     (define per-tool-start-ms (make-hash))
-    (define sched-result
+    (define-values (sched-result dispatch-claimed?)
       (if tool-call-blocked?
-          (scheduler-result '() (hasheq))
+          (values (scheduler-result '() (hasheq)) #t)
           (execute-tool-batch-phase tool-calls-to-run
                                     reg
                                     ext-reg
@@ -493,7 +509,7 @@
                                     per-tool-start-ms
                                     batch-start-ms
                                     perm-cfg
-                                    #:on-dispatch-started (lambda () (set-box! started-box #t)))))
+                                    #:claim-dispatch claim-dispatch!)))
     ;; Phase 3: Assembly
     (define malformed-calls (find-malformed-tool-calls new-msgs))
     (define assembled-msgs
@@ -548,19 +564,28 @@
                                        'has-payload
                                        (positive? (hash-count (typed-tool-outcome-payload
                                                                tool-outcome))))))))
-    ;; Append validated tool results to log.  Persistence remains owned here;
-    ;; the compatibility wrapper below only projects the outcome value.
-    (append-entries! log-path validated-msgs)
+    ;; FLOW-F1 (#10062): a durable append must never race a won revocation.
+    ;; If execution claimed authority this is trivially true; otherwise
+    ;; (empty batch paths) resolve any pending race atomically here. When
+    ;; the watchdog already revoked, skip persistence AND surface a revoked
+    ;; marker instead of an outcome — the watchdog owns the durable record.
+    (define persist-committed? (or dispatch-claimed? (claim-dispatch!)))
+    (when persist-committed?
+      (append-entries! log-path validated-msgs))
     (define effective-current-calls
       (if tool-call-blocked?
           (tool-call-actions-final-calls actions)
           tool-calls-to-run))
-    (tool-batch-outcome (append ctx-with-steering new-msgs validated-msgs)
-                        effective-current-calls
-                        validated-msgs))
+    (if persist-committed?
+        (tool-batch-outcome (append ctx-with-steering new-msgs validated-msgs)
+                            effective-current-calls
+                            validated-msgs)
+        'dispatch-revoked))
   (thread (lambda ()
             (with-handlers ([exn:fail? (lambda (e) (channel-put result-ch (list 'exn e)))])
               (channel-put result-ch (list 'ok (run-phases))))))
+  (define (claim->revoke!)
+    (box-cas! dispatch-authority 'pending 'revoked))
   (define timeout-ms (current-tool-dispatch-timeout-ms))
   (define signal
     (cond
@@ -569,10 +594,12 @@
        (define sig (sync result-ch (alarm-evt (+ (current-inexact-milliseconds) timeout-ms))))
        (cond
          [(pair? sig) sig]
-         ;; Execution started within the deadline: the scheduler's own
-         ;; per-tool timeouts own the remainder of the wait.
-         [(unbox started-box) (sync result-ch)]
-         [else 'dispatch-timeout])]))
+         ;; Deadline expired: atomically revoke dispatch authority. If the
+         ;; revoke WINS, no execution started — answer synthetically. If it
+         ;; FAILS, execution already started: the scheduler owns the batch
+         ;; and its per-tool timeouts own the remainder of the wait.
+         [(claim->revoke!) 'dispatch-timeout]
+         [else (sync result-ch)])]))
   (cond
     [(eq? signal 'dispatch-timeout)
      (define pending-calls (extract-tool-calls-from-messages new-msgs))
@@ -593,7 +620,16 @@
                          pending-calls
                          synthetic-msgs)]
     [(and (pair? signal) (eq? (car signal) 'exn)) (raise (cadr signal))]
-    [(and (pair? signal) (eq? (car signal) 'ok)) (cadr signal)]
+    [(and (pair? signal) (eq? (car signal) 'ok))
+     ;; FLOW-F1 (#10062): the worker only produces this marker after the
+     ;; watchdog won revocation — at that point this thread has already
+     ;; returned the synthetic outcome, so consuming the marker here would
+     ;; mean the arbitration protocol was violated. Fail loudly.
+     (define outcome (cadr signal))
+     (if (eq? outcome 'dispatch-revoked)
+         (error 'handle-tool-calls-pending/outcome
+                "dispatch revoked but consumed: watchdog did not synthesize results")
+         outcome)]
     [else (error 'handle-tool-calls-pending/outcome "unreachable watchdog signal: ~s" signal)]))
 
 ;; D1 (#9351): synthetic error answers for a dispatch that never started.
