@@ -523,14 +523,26 @@
 ;; the connection instead of checking in a socket still holding unconsumed
 ;; response bytes; a peer EOF before the declared length faults the entry.
 (define (make-content-length-input-port in entry content-length)
-  (define remaining (box content-length))
+  ;; PROV-F01 review (F4): mark-clean fires when the declared body has been
+  ;; fully pulled OFF THE WIRE — no probe for peer over-send beyond the
+  ;; declared length; same semantics as the replaced make-limited-input-port;
+  ;; deferred hardening. Wire-drain (not per-call delivery counting) is the
+  ;; reliable signal: the core port layer may deliver more bytes per read!
+  ;; call than the consumer's logical read requested (buffering/pushback is
+  ;; the core's business).
   (define (mark-clean!)
     (set-box! (pooled-connection-reusable?-box entry) #t))
+  (define remaining (box content-length)) ; wire bytes not yet pulled
+  ;; An empty body is fully drained at construction (review F3).
+  (when (zero? content-length)
+    (mark-clean!))
   (define (read! dest)
     (cond
       [(zero? (unbox remaining)) eof]
       [else
-       (define got (read-bytes-avail! dest in 0 (unbox remaining)))
+       ;; The read end must be clamped to the caller's buffer (review F1:
+       ;; read-bytes-avail! contract; same discipline as the chunked read).
+       (define got (read-bytes-avail! dest in 0 (min (unbox remaining) (bytes-length dest))))
        (cond
          [(eof-object? got)
           ;; Peer closed before sending the declared body: never reuse.
@@ -645,6 +657,11 @@
 ;; errors (single-use-on-fault, surfaced to the caller).
 (define (send-once! entry out in path-str method headers data head-timeout reused?)
   (let ()
+    ;; Audit-Fixture #10064 (PROV-F01 review F2): reusability is re-earned
+    ;; per exchange — a reused entry checks in with the flag #t, so clear it
+    ;; before the response head; only clean body termination re-marks it
+    ;; (CL wrapper at wire-drain, chunked at the terminating 0-chunk).
+    (set-box! (pooled-connection-reusable?-box entry) #f)
     ;; --- request head + body ---
     (fprintf out "~a ~a HTTP/1.1\r\n" method path-str)
     (fprintf out "Host: ~a\r\n" (pooled-connection-host entry))

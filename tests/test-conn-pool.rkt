@@ -713,3 +713,119 @@
                                 "abandoned chunked body must not check the connection in")
                   (pool-shutdown! pool))
                 (lambda () (stop-test-server! alive? cust close!))))
+
+(test-case "#10064: abandonment on a REUSED entry must not check it back in"
+  ;; The reuse-generation hole: pool-release! checks entries in with
+  ;; reusable?-box #t, so an abandoned body on the SECOND exchange would
+  ;; have re-checked in an unsafe socket had the flag not been cleared
+  ;; per exchange (review F2).
+  (define-values (pno alive? cust close!)
+    (make-raw-server (lambda (cin cout)
+                       ;; Exchange 1: clean CL:2 body → healthy check-in.
+                       (drain-request! cin)
+                       (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" cout)
+                       (flush-output cout)
+                       ;; Exchange 2 (on the REUSED entry): CL:6 body, the
+                       ;; consumer abandons after 1 byte.
+                       (drain-request! cin)
+                       (display "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nabandon" cout)
+                       (flush-output cout)
+                       ;; Exchange 3 (fresh dial after the discard): parses
+                       ;; cleanly.
+                       (drain-request! cin)
+                       (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" cout)
+                       (flush-output cout))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+     (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
+     (define-values (st hs body) (pool-send-request! e1 "/"))
+     (define probe (make-bytes 2))
+     (check-equal? (read-bytes! probe body 0 2) 2)
+     (check-true (eof-object? (read-char body)))
+     (pool-release! pool e1)
+     ;; Reuse generation: hit, then abandon the CL body.
+     (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-equal? (pool-stats-hits (pool-stats-for pool)) 1 "healthy first exchange must be reused")
+     (define-values (st2 hs2 body2) (pool-send-request! e2 "/"))
+     (check-equal? st2 "HTTP/1.1 200 OK")
+     ;; The production abandonment shape: the consumer stops reading the
+     ;; response port entirely (exception, timeout, cancellation
+     ;; mid-stream) — zero further body reads after the send.
+     (pool-release! pool e2)
+     ;; The reused entry's abandoned body must NOT check in.
+     (check-equal? (pool-stats-hits (pool-stats-for pool))
+                   1
+                   "reused-entry abandonment must not re-check in")
+     (check-equal? (pool-stats-evictions (pool-stats-for pool))
+                   1
+                   "the abandoned reused entry must be discarded")
+     (define e3 (pool-acquire! pool "127.0.0.1" pno #f))
+     ;; A tolerant scripted peer absorbs leftover bytes server-side, so the
+     ;; follow-up exchange alone cannot detect an unsafe check-in — the hit
+     ;; counter is the discriminator.
+     (check-equal? (pool-stats-hits (pool-stats-for pool))
+                   1
+                   "third acquire must be a fresh dial, not a hit")
+     (check-equal? (get-via e3) '("HTTP/1.1 200 OK" "ok"))
+     (pool-release! pool e3)
+     (pool-shutdown! pool))
+   (lambda () (stop-test-server! alive? cust close!))))
+
+(test-case "#10064: large Content-Length body drains cleanly via bulk reader"
+  ;; Review F1: read! must clamp its read end to the caller's buffer —
+  ;; bulk readers pass 4096-byte dests and bodies exceed that routinely.
+  (define big-body (make-bytes 5000 (char->integer #\a)))
+  (define-values (pno alive? cust close!)
+    (make-raw-server (lambda (cin cout)
+                       (drain-request! cin)
+                       (display "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n" cout)
+                       (write-bytes big-body cout)
+                       (flush-output cout)
+                       (drain-request! cin)
+                       (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" cout)
+                       (flush-output cout))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+     (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
+     (define-values (st hs body) (pool-send-request! e1 "/"))
+     (check-equal? st "HTTP/1.1 200 OK")
+     (check-equal? (port->string body) (make-string 5000 #\a) "5000-byte body round-trips")
+     (pool-release! pool e1)
+     (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-equal? (pool-stats-hits (pool-stats-for pool))
+                   1
+                   "fully drained large body must stay reusable")
+     (check-equal? (get-via e2) '("HTTP/1.1 200 OK" "ok"))
+     (pool-release! pool e2)
+     (pool-shutdown! pool))
+   (lambda () (stop-test-server! alive? cust close!))))
+
+(test-case "#10064: empty Content-Length body stays reusable (control)"
+  ;; Review F3: remaining=0 must count as fully delivered at construction.
+  (define-values (pno alive? cust close!)
+    (make-raw-server (lambda (cin cout)
+                       (drain-request! cin)
+                       (display "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n" cout)
+                       (flush-output cout)
+                       (drain-request! cin)
+                       (display "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n" cout)
+                       (flush-output cout))))
+  (dynamic-wind void
+                (lambda ()
+                  (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+                  (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
+                  (define-values (st hs body) (pool-send-request! e1 "/"))
+                  (check-equal? st "HTTP/1.1 204 No Content")
+                  (check-equal? (port->string body) "")
+                  (pool-release! pool e1)
+                  (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
+                  (check-equal? (pool-stats-hits (pool-stats-for pool))
+                                1
+                                "empty body must count as fully delivered")
+                  (pool-release! pool e2)
+                  (pool-shutdown! pool))
+                (lambda () (stop-test-server! alive? cust close!))))
