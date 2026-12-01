@@ -34,7 +34,7 @@
          metadata-bool
          metadata-line-match
          get-file-metadata
-         ;; Schema v1 + report-only lint (W1)
+         ;; Schema v1 + enforced metadata lint
          metadata-schema-version
          schema-known-tags
          schema-reserved-tags
@@ -283,7 +283,7 @@
                         (if (or suite speed) 'explicit 'heuristic))]))))
 
 ;; ============================================================
-;; Metadata schema (v1) and report-only lint (W1)
+;; Metadata schema (v1) and enforced lint
 ;; ============================================================
 ;;
 ;; The declarative metadata contract was previously implicit and unenforced.
@@ -1493,7 +1493,7 @@
 ;; ============================================================
 
 ;; All metadata parsing routes through the schema-aware parser above (see
-;; `validate-file` for schema v1 and the report-only lint). Heuristic
+;; `validate-file` for schema v1 and the enforced metadata lint). Heuristic
 ;; (filename/path-based) classification results are labeled 'heuristic rather
 ;; than 'explicit so downstream reports can distinguish declarative metadata
 ;; from heuristic fallbacks.
