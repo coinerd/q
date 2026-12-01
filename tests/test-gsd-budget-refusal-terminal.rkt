@@ -5,6 +5,7 @@
 ;; @boundary integration
 
 ;; tests/test-gsd-budget-refusal-terminal.rkt — Audit-Fixture GSD-F1 (#10063)
+;; @covers extensions/gsd/go-orchestrator.rkt
 ;;
 ;; The /go-entry budget resume gate evaluated its refusal cond in
 ;; statement position: the denial campaign-result was constructed and
@@ -86,12 +87,13 @@
    (lambda (out) (write-json (hasheq 'gsd (hasheq 'campaign (hasheq 'max-cost max-cost))) out))
    #:exists 'replace))
 
-;; Durable-byte snapshot: every .rktd under the campaign dir, ordered, so
-;; "nothing was written after refusal" is byte-exact.
+;; Durable-byte snapshot: EVERY file under the campaign dir, ordered, so
+;; "nothing was written after refusal" is byte-exact — not just .rktd:
+;; run-campaign!'s pre-loop reconciles rewrite PLAN.md/STATE.md/wave-doc
+;; Status lines before any dispatch, and a re-broken gate that mutates
+;; wave docs without dispatching must still fail the byte check.
 (define (durable-bytes dir)
-  (sort (for/list ([p (in-list (find-files (lambda (path)
-                                             (regexp-match? #rx"\\.rktd$" (path->string path)))
-                                           dir))])
+  (sort (for/list ([p (in-list (find-files file-exists? dir))])
           (cons (path->string (find-relative-path dir p)) (file->string p)))
         string<?
         #:key car))
