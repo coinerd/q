@@ -9,7 +9,7 @@ Every production area must have an accountable test destination.
 | provider | llm/ (provider adapters) | provider | 8 | integration, unit | tests |
 | session | agent/ (agent session) | runtime | 137 | e2e, integration, unit | tests |
 | tools | tools/ + agent/roles/tool-gateway | tools | 3 | unit | tests |
-| extensions | extensions/ | extensions | 272 | e2e, integration, unit | tests |
+| extensions | extensions/ | extensions | 273 | e2e, integration, unit | tests |
 | tui | tui/ | tui | 90 | integration, unit | tests |
 | workflows | scripts/run-tests/workflows/ + GSD | workflows | 38 | integration, unit | tests |
 
