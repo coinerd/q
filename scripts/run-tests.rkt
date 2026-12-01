@@ -401,7 +401,9 @@
       (print-lint-report (if (pair? files)
                              (map normalize-test-path files)
                              (collect-test-files suite))))
-    (exit (if (> (hash-ref summary 'invalid_count 0) 0) 1 0)))
+    ;; Verdict is shared with the direct CLI via lint-exit-code
+    ;; (Audit-Fixture #10061).
+    (exit (lint-exit-code summary)))
   (when (compat-args-covers-manifest? a)
     (define written (write-covers-manifest! base-dir (compat-runner-version)))
     (define entries (hash-ref written 'entries '()))

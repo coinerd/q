@@ -237,6 +237,21 @@
 (test-not-false "summary tracks per-area breakdown" (> (hash-count (hash-ref summary 'per_area)) 0))
 
 ;; ------------------------------------------------------------------
+;; Shared lint exit verdict (Audit-Fixture #10061)
+;; ------------------------------------------------------------------
+;; lint-exit-code is THE verdict for the direct CLI, the runner, and the
+;; compatibility facade: invalid findings fail (1), warnings do not (0).
+
+(test-case "lint-exit-code: invalid findings fail, warnings do not"
+  (check-equal?
+   (meta:lint-exit-code (meta:summarize-findings (list (meta:validate-file bad-suite-file))))
+   1)
+  (check-equal? (meta:lint-exit-code (meta:summarize-findings (list no-tags-result))) 0)
+  (check-equal? (meta:lint-exit-code (meta:summarize-findings '())) 0)
+  ;; Defensive default: a summary without the key does not fail the gate.
+  (check-equal? (meta:lint-exit-code (hasheq 'invalid_count 0)) 0))
+
+;; ------------------------------------------------------------------
 
 (cleanup!)
 (displayln "classify-metadata tests: all checks passed")

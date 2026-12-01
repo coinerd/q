@@ -50,6 +50,7 @@
                   clean-stale-bytecode!
                   file-has-rackunit-tests?
                   shard-files
+                  lint-exit-code
                   print-lint-report)
          (only-in "reporting.rkt"
                   test-file-result
@@ -613,19 +614,17 @@
   ;; keeps its source-only path untouched (§4.4). Q_SKIP_PREPARATION=1 is the
   ;; explicit escape hatch (the measurement pairs use it). A preparation
   ;; failure fails the run closed: no file results, no partial verdict.
-  (define prep
-    (prepare-files! base-dir runnable-files))
+  (define prep (prepare-files! base-dir runnable-files))
   (when (pair? runnable-files)
     (case (preparation-result-outcome prep)
       [(prepared)
-       (printf
-        (string-append ";; run-tests: preparation ok — targets=~a closure=~a excluded=~a "
-                       "identity=~a (~a ms)~n")
-        (preparation-result-target-count prep)
-        (preparation-result-closure-count prep)
-        (preparation-result-excluded-count prep)
-        (preparation-result-identity-prefix prep)
-        (preparation-result-elapsed-ms prep))]
+       (printf (string-append ";; run-tests: preparation ok — targets=~a closure=~a excluded=~a "
+                              "identity=~a (~a ms)~n")
+               (preparation-result-target-count prep)
+               (preparation-result-closure-count prep)
+               (preparation-result-excluded-count prep)
+               (preparation-result-identity-prefix prep)
+               (preparation-result-elapsed-ms prep))]
       [(skipped)
        (printf ";; run-tests: preparation skipped — ~a~n"
                (or (preparation-result-reason prep) "Q_SKIP_PREPARATION=1"))]
@@ -645,164 +644,162 @@
      (displayln "═══════════════════════════════════════════════════════════")
      (displayln "  VERDICT:   ❌ FAIL (preparation failed — no test executed)")
      (displayln "═══════════════════════════════════════════════════════════")
-     (print-run-summary-record
-      '()
-      #:suite suite-label
-      #:profile profile
-      #:shard shard
-      #:mode mode
-      #:elapsed-ms prep-elapsed
-      #:runner-version (detect-runner-version))
+     (print-run-summary-record '()
+                               #:suite suite-label
+                               #:profile profile
+                               #:shard shard
+                               #:mode mode
+                               #:elapsed-ms prep-elapsed
+                               #:runner-version (detect-runner-version))
      (when json-out
-       (write-json-results! json-out
-                            '()
-                            #:suite (string->symbol suite-label)
-                            #:mode mode
-                            #:elapsed-ms prep-elapsed
-                            #:ledger ledger
-                            #:profile profile
-                            #:shard shard
-                            #:runner-version (detect-runner-version)
-                            #:extra
-                            (let ([m (make-hasheq)])
-                              (hash-set! m 'prepared_environment
-                                         (prepared-environment-state #:preparation prep))
-                              m)
-                            #:verdict 'fail))
+       (write-json-results!
+        json-out
+        '()
+        #:suite (string->symbol suite-label)
+        #:mode mode
+        #:elapsed-ms prep-elapsed
+        #:ledger ledger
+        #:profile profile
+        #:shard shard
+        #:runner-version (detect-runner-version)
+        #:extra (let ([m (make-hasheq)])
+                  (hash-set! m 'prepared_environment (prepared-environment-state #:preparation prep))
+                  m)
+        #:verdict 'fail))
      (values 1 '())]
     [else
-  ;; ONE scheduling call through the shared work-conserving queue: mutation
-  ;; owners take repository-exclusive and dispatch first; declared
-  ;; temp-dir/sandboxed-home isolation co-runs while the lock is held;
-  ;; everything else is eligible once the mutation set drains. Results are
-  ;; sorted back into suite-file order below — never a fixed serial/parallel
-  ;; partition barrier.
-  (define mutation-owners (filter repository-exclusive-file? runnable-files))
-  (when (pair? mutation-owners)
-    (printf
-     (string-append ";; run-tests: ~a mutation-owning file~a hold repository-exclusive "
-                    "(dispatched first; only declared temp-dir/sandboxed-home isolation co-runs)~n")
-     (length mutation-owners)
-     (if (= (length mutation-owners) 1) "" "s")))
-  ;; One guard around the single execution path (sequential and queued): a
-  ;; test that rewrites a managed surface fails the suite instead of being
-  ;; silently reverted.
-  (define results-box (box '()))
-  (define surface-violations
-    (call-with-surface-guard base-dir
-                             (lambda ()
-                               (set-box! results-box
-                                         (run-all-files runnable-files
-                                                        jobs
-                                                        timeout-ms
-                                                        #:first-batch-ms-box
-                                                        serial-first-batch-ms-box)))))
-  (define queue-results (unbox results-box))
-  (define file-order
-    (for/hash ([f (in-list suite-files)]
-               [i (in-naturals)])
-      (values f i)))
-  (define results
-    (sort (append skipped-results queue-results)
-          <
-          #:key (lambda (r) (hash-ref file-order (test-file-result-path r) 0))))
-  ;; The suite boundary must also account for skipped files.
-  (validate-result-multiset! suite-files results)
-  (define total-elapsed (exact-round (- (current-inexact-milliseconds) t0)))
-  (define exec-end-ms (current-inexact-milliseconds))
-  (define runner-version (detect-runner-version))
-  ;; Actual per-file execution mode, keyed by the raw result-path string (the
-  ;; key form reporting.rkt's file-execution-mode lookup uses). Skipped files
-  ;; never ran, so they carry no mode entry.
-  (define actual-mode-hash
-    (and json-out
-         (for/hash ([r (in-list results)]
-                    #:unless (eq? (classify-test-result r) 'SKIPPED_BY_PROFILE))
-           (define p (test-file-result-path r))
-           (values (if (path? p)
-                       (path->string p)
-                       p)
-                   per-file-execution-mode))))
-  (print-summary results total-elapsed)
-  (print-run-summary-record results
-                            #:suite suite-label
-                            #:profile profile
-                            #:shard shard
-                            #:mode mode
-                            #:elapsed-ms total-elapsed
-                            #:runner-version runner-version)
-  (when json-out
-    (write-json-results! json-out
-                         results
-                         #:suite (string->symbol suite-label)
-                         #:mode mode
-                         #:elapsed-ms total-elapsed
-                         #:ledger ledger
-                         #:profile profile
-                         #:shard shard
-                         #:runner-version runner-version
-                         #:extra
-                         (let ([m (make-hasheq)])
-                           (hash-set! m 'runner_start_ms (exact-round runner-start-ms))
-                           (hash-set! m 'execution_end_ms (exact-round exec-end-ms))
-                           (when exec-start-ms
-                             (hash-set! m 'execution_start_ms (exact-round exec-start-ms)))
-                           (when selection-end-ms
-                             (hash-set! m 'selection_end_ms (exact-round selection-end-ms)))
-                           ;; Single-queue dispatch latency (run start → first completion).
-                           ;; The serial/parallel pair is kept for schema compatibility:
-                           ;; serial carries the queue's latency, parallel is the constant 0.
-                           (when (unbox serial-first-batch-ms-box)
-                             (hash-set! m 'serial_first_batch_ms (unbox serial-first-batch-ms-box)))
-                           (hash-set! m 'parallel_first_batch_ms (unbox parallel-first-batch-ms-box))
-                           (when (unbox serial-first-batch-ms-box)
-                             ;; Legacy field: now the one queue's dispatch latency.
-                             (hash-set! m 'first_batch_ms (unbox serial-first-batch-ms-box)))
-                           (hash-set! m 'prepared_environment
-                                      (prepared-environment-state #:preparation prep))
-                           m)
-                         #:actual-modes actual-mode-hash))
-  (when ledger
-    (print-ledger-summary ledger results))
-  (save-failure-logs results #:profile profile #:mode mode)
-  (define failed-files
-    (count (lambda (r)
-             (and (not (eq? (classify-test-result r) 'SKIPPED_BY_PROFILE))
-                  (not (= (test-file-result-exit-code r) 0))
-                  (not (= (test-file-result-exit-code r) 2))))
-           results))
-  (define timeout-files
-    (count (lambda (r)
-             (and (not (eq? (classify-test-result r) 'SKIPPED_BY_PROFILE))
-                  (= (test-file-result-exit-code r) 2)))
-           results))
-  (when strict?
-    (define suspicious
-      (filter (lambda (r) (and (= (test-file-result-exit-code r) 0) (= (test-file-result-total r) 0)))
+     ;; ONE scheduling call through the shared work-conserving queue: mutation
+     ;; owners take repository-exclusive and dispatch first; declared
+     ;; temp-dir/sandboxed-home isolation co-runs while the lock is held;
+     ;; everything else is eligible once the mutation set drains. Results are
+     ;; sorted back into suite-file order below — never a fixed serial/parallel
+     ;; partition barrier.
+     (define mutation-owners (filter repository-exclusive-file? runnable-files))
+     (when (pair? mutation-owners)
+       (printf (string-append
+                ";; run-tests: ~a mutation-owning file~a hold repository-exclusive "
+                "(dispatched first; only declared temp-dir/sandboxed-home isolation co-runs)~n")
+               (length mutation-owners)
+               (if (= (length mutation-owners) 1) "" "s")))
+     ;; One guard around the single execution path (sequential and queued): a
+     ;; test that rewrites a managed surface fails the suite instead of being
+     ;; silently reverted.
+     (define results-box (box '()))
+     (define surface-violations
+       (call-with-surface-guard base-dir
+                                (lambda ()
+                                  (set-box! results-box
+                                            (run-all-files runnable-files
+                                                           jobs
+                                                           timeout-ms
+                                                           #:first-batch-ms-box
+                                                           serial-first-batch-ms-box)))))
+     (define queue-results (unbox results-box))
+     (define file-order
+       (for/hash ([f (in-list suite-files)]
+                  [i (in-naturals)])
+         (values f i)))
+     (define results
+       (sort (append skipped-results queue-results)
+             <
+             #:key (lambda (r) (hash-ref file-order (test-file-result-path r) 0))))
+     ;; The suite boundary must also account for skipped files.
+     (validate-result-multiset! suite-files results)
+     (define total-elapsed (exact-round (- (current-inexact-milliseconds) t0)))
+     (define exec-end-ms (current-inexact-milliseconds))
+     (define runner-version (detect-runner-version))
+     ;; Actual per-file execution mode, keyed by the raw result-path string (the
+     ;; key form reporting.rkt's file-execution-mode lookup uses). Skipped files
+     ;; never ran, so they carry no mode entry.
+     (define actual-mode-hash
+       (and json-out
+            (for/hash ([r (in-list results)]
+                       #:unless (eq? (classify-test-result r) 'SKIPPED_BY_PROFILE))
+              (define p (test-file-result-path r))
+              (values (if (path? p)
+                          (path->string p)
+                          p)
+                      per-file-execution-mode))))
+     (print-summary results total-elapsed)
+     (print-run-summary-record results
+                               #:suite suite-label
+                               #:profile profile
+                               #:shard shard
+                               #:mode mode
+                               #:elapsed-ms total-elapsed
+                               #:runner-version runner-version)
+     (when json-out
+       (write-json-results!
+        json-out
+        results
+        #:suite (string->symbol suite-label)
+        #:mode mode
+        #:elapsed-ms total-elapsed
+        #:ledger ledger
+        #:profile profile
+        #:shard shard
+        #:runner-version runner-version
+        #:extra (let ([m (make-hasheq)])
+                  (hash-set! m 'runner_start_ms (exact-round runner-start-ms))
+                  (hash-set! m 'execution_end_ms (exact-round exec-end-ms))
+                  (when exec-start-ms
+                    (hash-set! m 'execution_start_ms (exact-round exec-start-ms)))
+                  (when selection-end-ms
+                    (hash-set! m 'selection_end_ms (exact-round selection-end-ms)))
+                  ;; Single-queue dispatch latency (run start → first completion).
+                  ;; The serial/parallel pair is kept for schema compatibility:
+                  ;; serial carries the queue's latency, parallel is the constant 0.
+                  (when (unbox serial-first-batch-ms-box)
+                    (hash-set! m 'serial_first_batch_ms (unbox serial-first-batch-ms-box)))
+                  (hash-set! m 'parallel_first_batch_ms (unbox parallel-first-batch-ms-box))
+                  (when (unbox serial-first-batch-ms-box)
+                    ;; Legacy field: now the one queue's dispatch latency.
+                    (hash-set! m 'first_batch_ms (unbox serial-first-batch-ms-box)))
+                  (hash-set! m 'prepared_environment (prepared-environment-state #:preparation prep))
+                  m)
+        #:actual-modes actual-mode-hash))
+     (when ledger
+       (print-ledger-summary ledger results))
+     (save-failure-logs results #:profile profile #:mode mode)
+     (define failed-files
+       (count (lambda (r)
+                (and (not (eq? (classify-test-result r) 'SKIPPED_BY_PROFILE))
+                     (not (= (test-file-result-exit-code r) 0))
+                     (not (= (test-file-result-exit-code r) 2))))
               results))
-    (when (pair? suspicious)
-      (newline)
-      (if (> repeat-total 1)
-          (printf "⛔ STRICT MODE (run ~a/~a): files with zero parsed tests:\n"
-                  repeat-num
-                  repeat-total)
-          (displayln "⛔ STRICT MODE: files with zero parsed tests:"))
-      (for ([s (in-list suspicious)])
-        (printf "  ~a (exit=0 but no rackunit output parsed)~n" (test-file-result-path s)))
-      (exit 4)))
-  (define exit-code (summary-exit-code failed-files timeout-files))
-  (when (pair? surface-violations)
-    ;; Evidence above is already printed/persisted; now fail closed without
-    ;; touching the files. The snapshot diff cannot distinguish a test
-    ;; mutation from a concurrent edit, so it is never auto-reverted.
-    (error (quote run-suite-once)
-           (string-append "managed surface(s) changed during this run: "
-                          (string-join surface-violations ", ")
-                          "; mutation coverage belongs in temporary fixtures "
-                          "(the runner never restores user files)")))
-  (when (and (zero? exit-code) (> repeat-total 1))
-    (printf ";; Run ~a/~a: PASS~n" repeat-num repeat-total))
-  (values exit-code results)]))
+     (define timeout-files
+       (count (lambda (r)
+                (and (not (eq? (classify-test-result r) 'SKIPPED_BY_PROFILE))
+                     (= (test-file-result-exit-code r) 2)))
+              results))
+     (when strict?
+       (define suspicious
+         (filter (lambda (r)
+                   (and (= (test-file-result-exit-code r) 0) (= (test-file-result-total r) 0)))
+                 results))
+       (when (pair? suspicious)
+         (newline)
+         (if (> repeat-total 1)
+             (printf "⛔ STRICT MODE (run ~a/~a): files with zero parsed tests:\n"
+                     repeat-num
+                     repeat-total)
+             (displayln "⛔ STRICT MODE: files with zero parsed tests:"))
+         (for ([s (in-list suspicious)])
+           (printf "  ~a (exit=0 but no rackunit output parsed)~n" (test-file-result-path s)))
+         (exit 4)))
+     (define exit-code (summary-exit-code failed-files timeout-files))
+     (when (pair? surface-violations)
+       ;; Evidence above is already printed/persisted; now fail closed without
+       ;; touching the files. The snapshot diff cannot distinguish a test
+       ;; mutation from a concurrent edit, so it is never auto-reverted.
+       (error (quote run-suite-once)
+              (string-append "managed surface(s) changed during this run: "
+                             (string-join surface-violations ", ")
+                             "; mutation coverage belongs in temporary fixtures "
+                             "(the runner never restores user files)")))
+     (when (and (zero? exit-code) (> repeat-total 1))
+       (printf ";; Run ~a/~a: PASS~n" repeat-num repeat-total))
+     (values exit-code results)]))
 
 (define (extract-shard-args! args)
   ;; Extract --shard-index and --shard-total from args, returning
@@ -887,8 +884,9 @@
                              (collect-test-files suite))))
     ;; W3: the schema-v1 lint is enforced. Invalid tags/unknown tags/malformed
     ;; values are errors and fail the invocation (exit 1). Missing required
-    ;; tags remain warnings — they do not fail the lint.
-    (exit (if (> (hash-ref summary 'invalid_count 0) 0) 1 0)))
+    ;; tags remain warnings — they do not fail the lint. Verdict is shared
+    ;; with the direct CLI via lint-exit-code (Audit-Fixture #10061).
+    (exit (lint-exit-code summary)))
   ;; ── @covers manifest regeneration (W4 action 2) ──────────────────────
   (when generate-covers-manifest?
     (define written (write-covers-manifest! base-dir (detect-runner-version)))
