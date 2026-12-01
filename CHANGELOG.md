@@ -126,6 +126,9 @@ selection-safety improvement has been demonstrated.
   as the authoritative policy; production selective verification, reduced
   verification, D5 adoption and all CL5 research workflows are **not activated**.
   No scheduler state was activated by this release.
+- The release workflow records workflows-suite gate evidence from an unsharded
+  full-suite invocation. This repairs the publication pipeline's evidence step
+  without changing suite content, required checks or retry policy.
 
 ## v1.00.32 — 2026-11-11
 
