@@ -2,6 +2,7 @@
 
 ;; @speed fast  ;; @suite arch
 ;; @boundary unit
+;; @mutates temp
 
 ;; BOUNDARY: integration
 
@@ -629,9 +630,22 @@
 
 (define (local-requires-of filepath)
   (define content (file->string filepath))
+  ;; Audit-Fixture #10066 (ARC-F01): scan code only. Two corrections:
+  ;; 1. regexp-match* now selects the CAPTURE group (#:match-select cadr);
+  ;;    previously the whole match kept its enclosing quotes, resolve-dep
+  ;;    built quoted paths that never existed, and the gate silently
+  ;;    checked an empty graph.
+  ;; 2. Comment lines are stripped before scanning: prose mentions module
+  ;;    names (e.g. the submod note in tools/tool-struct.rkt) and must not
+  ;;    become false graph edges. Same convention as the session-store-tree
+  ;;    test-case below.
+  (define code-lines
+    (for/list ([line (in-list (string-split content "\n"))]
+               #:unless (string-prefix? (string-trim line) ";"))
+      line))
   (define rx-pattern (byte-regexp #"\"([a-zA-Z0-9_./-]+\\.rkt)\""))
-  (define bs (string->bytes/utf-8 content))
-  (for/list ([m (regexp-match* rx-pattern bs)])
+  (define bs (string->bytes/utf-8 (string-join code-lines "\n")))
+  (for/list ([m (regexp-match* rx-pattern bs #:match-select cadr)])
     (bytes->string/utf-8 m)))
 
 (define (resolve-dep from-path rel)
@@ -671,6 +685,31 @@
     (dfs node '()))
   cycles)
 
+;; ── Audit-Fixture #10066 (ARC-F01) probe helpers ────────────────
+;; Temporary cycle/acyclic fixtures for the cycle gate. They run the
+;; ACTUAL pipeline (rkt-files-in -> build-require-graph -> find-cycles),
+;; so the probe directory must live under q-dir (rkt-files-in anchors
+;; every directory at q-dir and build-path rejects absolute elements).
+;; The gitignored tmp/ scratch area keeps the checkout clean; probes are
+;; deleted after each test-case.
+(define (arch-cycle-probe-dir! template)
+  (define tmp-root (build-path q-dir "tmp"))
+  (make-directory* tmp-root)
+  (make-temporary-file template 'directory tmp-root))
+
+(define (write-probe-file! root name requires)
+  (define p (build-path root name))
+  (display-to-file (string-append "#lang racket/base\n"
+                                  (string-append* (for/list ([r (in-list requires)])
+                                                    (format "(require ~s)\n" r)))
+                                  "(define probe-unused 1)\n")
+                   p
+                   #:exists 'replace)
+  (simplify-path p))
+
+(define (probe-rel-dir root)
+  (format "tmp/~a" (path->string (file-name-from-path root))))
+
 (define v0741-suite
   (test-suite "v0.74.1-cycle-detection"
 
@@ -707,7 +746,59 @@
                 (string-split tree-content "\n")))
       (define code-only (string-join code-lines "\n"))
       (check-false (regexp-match? #rx"lazy-require" code-only)
-                   "session-store-tree.rkt must not use lazy-require"))))
+                   "session-store-tree.rkt must not use lazy-require"))
+
+    ;; Audit-Fixture #10066 (ARC-F01): the gate's extraction used
+    ;; regexp-match* WITHOUT #:match-select, so every captured dependency
+    ;; kept its enclosing quotes; resolve-dep built quoted paths that never
+    ;; file-exists?, and the graph silently stayed empty — the gate could
+    ;; never reject a real cycle. These fixtures pin the corrected behavior
+    ;; end-to-end through build-require-graph and find-cycles.
+    (test-case "Cycle gate fixture: two-file cycle is extracted, resolved and rejected"
+      (define probe-root (arch-cycle-probe-dir! "arch-cycle-probe-~a"))
+      (dynamic-wind
+       void
+       (lambda ()
+         (define a (write-probe-file! probe-root "cycle-a.rkt" '("cycle-b.rkt")))
+         (define b (write-probe-file! probe-root "cycle-b.rkt" '("cycle-a.rkt")))
+         ;; Extraction: dependency captures must not carry enclosing quotes.
+         (check-equal? (local-requires-of a)
+                       '("cycle-b.rkt")
+                       "local-requires-of must strip the quotes from captured deps")
+         ;; Edges through the real extraction + resolution path.
+         (define graph (build-require-graph (probe-rel-dir probe-root)))
+         (check-equal? (map path->string (hash-ref graph a 'missing))
+                       (list (path->string b))
+                       "graph must contain the resolved a -> b edge")
+         (check-equal? (map path->string (hash-ref graph b 'missing))
+                       (list (path->string a))
+                       "graph must contain the resolved b -> a edge")
+         ;; Cycle rejection through the real detector.
+         (check-equal? (length (find-cycles graph)) 1 "the two-file cycle must be rejected"))
+       (lambda ()
+         (with-handlers ([exn:fail? void])
+           (delete-directory/files probe-root)))))
+
+    (test-case "Cycle gate fixture: acyclic control stays clean"
+      (define probe-root (arch-cycle-probe-dir! "arch-acyclic-probe-~a"))
+      (dynamic-wind void
+                    (lambda ()
+                      (define c (write-probe-file! probe-root "acyclic-c.rkt" '("acyclic-d.rkt")))
+                      (define d (write-probe-file! probe-root "acyclic-d.rkt" '()))
+                      (check-equal? (local-requires-of c)
+                                    '("acyclic-d.rkt")
+                                    "acyclic control extraction must strip quotes too")
+                      (define graph (build-require-graph (probe-rel-dir probe-root)))
+                      (check-equal? (map path->string (hash-ref graph c 'missing))
+                                    (list (path->string d))
+                                    "acyclic control must contain the resolved c -> d edge")
+                      (check-equal? (hash-ref graph d 'missing)
+                                    '()
+                                    "acyclic control leaf must have no outgoing edges")
+                      (check-equal? (find-cycles graph) '() "acyclic control must not be rejected"))
+                    (lambda ()
+                      (with-handlers ([exn:fail? void])
+                        (delete-directory/files probe-root)))))))
 
 (define v0747-suite
   (test-suite "v0.74.7-audit-closure"
