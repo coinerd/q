@@ -489,15 +489,19 @@
     (define tool-call-blocked? (tool-call-actions-blocked? actions))
     ;; A permission-blocked batch never dispatches execution; that is a
     ;; normal outcome, not a watchdog timeout. Claim authority so the
-    ;; watchdog stands down.
-    (when tool-call-blocked?
-      (claim-dispatch!))
+    ;; watchdog stands down — and if the watchdog already revoked while
+    ;; phase 1 hooks ran, the lost claim must propagate exactly like the
+    ;; stall path so blocked results are not persisted beside synthetics.
+    (define blocked-claimed?
+      (if tool-call-blocked?
+          (claim-dispatch!)
+          #f))
     ;; Phase 2: Execution
     (define batch-start-ms (current-inexact-milliseconds))
     (define per-tool-start-ms (make-hash))
     (define-values (sched-result dispatch-claimed?)
       (if tool-call-blocked?
-          (values (scheduler-result '() (hasheq)) #t)
+          (values (scheduler-result '() (hasheq)) blocked-claimed?)
           (execute-tool-batch-phase tool-calls-to-run
                                     reg
                                     ext-reg
@@ -566,9 +570,10 @@
                                                                tool-outcome))))))))
     ;; FLOW-F1 (#10062): a durable append must never race a won revocation.
     ;; If execution claimed authority this is trivially true; otherwise
-    ;; (empty batch paths) resolve any pending race atomically here. When
-    ;; the watchdog already revoked, skip persistence AND surface a revoked
-    ;; marker instead of an outcome — the watchdog owns the durable record.
+    ;; (empty-batch paths where the phase never claims) resolve any pending
+    ;; race atomically here. When the watchdog already revoked, skip
+    ;; persistence AND surface a revoked marker instead of an outcome —
+    ;; the watchdog owns the durable record.
     (define persist-committed? (or dispatch-claimed? (claim-dispatch!)))
     (when persist-committed?
       (append-entries! log-path validated-msgs))

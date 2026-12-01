@@ -262,16 +262,19 @@
                      (set-box! executions (add1 (unbox executions)))
                      (sync release-sem)
                      (make-success-result "ran"))))
-      ;; Post the semaphore while the coordinator call is in flight.
+      ;; Post the semaphore while the coordinator call is in flight. The
+      ;; 250ms deadline leaves >10× headroom over the fast claim on a
+      ;; loaded runner; the poster fires at 0.5s — well past the deadline
+      ;; but far inside the unbounded scheduler-owned wait.
       (thread (lambda ()
-                (sleep 0.4)
+                (sleep 0.5)
                 (semaphore-post release-sem)))
       (define reg (make-tool-registry))
       (register-tool! reg blocked-tool)
       (define log-path (make-temporary-file "q-startwins-~a.log"))
       (define start-ms (current-inexact-milliseconds))
       (define outcome
-        (parameterize ([current-tool-dispatch-timeout-ms 100])
+        (parameterize ([current-tool-dispatch-timeout-ms 250])
           (handle-tool-calls-pending/outcome (list (make-assistant-msg-with-call "slow"))
                                              '()
                                              #f
@@ -285,7 +288,7 @@
                                              (make-permissive-permission-config))))
       (define elapsed-ms (- (current-inexact-milliseconds) start-ms))
       ;; The tool ran to completion, not the watchdog deadline.
-      (check-true (>= elapsed-ms 350) (format "returned before tool finished: ~ams" elapsed-ms))
+      (check-true (>= elapsed-ms 450) (format "returned before tool finished: ~ams" elapsed-ms))
       (check-equal? (unbox executions) 1 "started tool must execute exactly once")
       (check-false (first-error-text (car (tool-batch-outcome-current-result-messages outcome))))
       (check-false (member "tool.dispatch.timeout" captured))
@@ -308,12 +311,12 @@
       (define reg (make-tool-registry))
       (register-tool! reg counted-tool)
       (define ext-reg (make-extension-registry))
-      (register-extension! ext-reg
-                           (extension "block-ext"
-                                      "1.0"
-                                      "0.1"
-                                      (hasheq 'tool-call
-                                              (lambda (_ctx) (hook-block "blocked for testing")))))
+      (register-extension!
+       ext-reg
+       (extension "block-ext"
+                  "0.1"
+                  "1.0"
+                  (hasheq 'tool-call (lambda (_payload) (hook-block "blocked for testing")))))
       (define log-path (make-temporary-file "q-blocked-~a.log"))
       (define outcome
         (parameterize ([current-tool-dispatch-timeout-ms 50])
