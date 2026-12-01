@@ -760,6 +760,10 @@
        void
        (lambda ()
          (define a (write-probe-file! probe-root "cycle-a.rkt" '("cycle-b.rkt")))
+         ;; Pin comment stripping at fixture level (#10066 review): a
+         ;; comment mentioning a quoted module name must not become a
+         ;; captured dependency.
+         (display-to-file ";; see \"cycle-b.rkt\" in prose\n" a #:exists 'append)
          (define b (write-probe-file! probe-root "cycle-b.rkt" '("cycle-a.rkt")))
          ;; Extraction: dependency captures must not carry enclosing quotes.
          (check-equal? (local-requires-of a)
