@@ -98,17 +98,16 @@
        extensions/gsd/campaign-state.rkt extensions/gsd/campaign-repository.rkt")
     (check-equal? (grade-task-verdict 'T1 base) 'pass)
     ;; Two #f tokens are present but wave-index carries a wrong value.
-    (check-equal? (grade-task-verdict
-                   'T1
-                   (string-replace base "wave-index: #f" "wave-index: 0"))
+    (check-equal? (grade-task-verdict 'T1 (string-replace base "wave-index: #f" "wave-index: 0"))
                   'partial)
     ;; Both #f present but under the wrong labels: no field evidence.
-    (check-equal? (grade-task-verdict
-                   'T1
-                   "kind: 'complete, route: 'none, code: 'campaign-complete, other: #f, spare: #f; \
+    (check-equal?
+     (grade-task-verdict
+      'T1
+      "kind: 'complete, route: 'none, code: 'campaign-complete, other: #f, spare: #f; \
                     extensions/gsd/campaign-decision.rkt extensions/gsd/go-orchestrator.rkt \
                     extensions/gsd/campaign-state.rkt extensions/gsd/campaign-repository.rkt")
-                  'partial)
+     'partial)
     ;; A wrong code value is a wrong field even though every label appears.
     (check-equal? (grade-task-verdict
                    'T1
@@ -116,12 +115,9 @@
                   'partial))
 
   (test-case "suite-result-summary parses both raco test shapes"
-    (check-equal? (suite-result-summary "45 tests passed\n")
-                  (hash 'failed 0 'total 45))
-    (check-equal? (suite-result-summary "1 test passed\n")
-                  (hash 'failed 0 'total 1))
-    (check-equal? (suite-result-summary "1/22 test failures\n")
-                  (hash 'failed 1 'total 22))
+    (check-equal? (suite-result-summary "45 tests passed\n") (hash 'failed 0 'total 45))
+    (check-equal? (suite-result-summary "1 test passed\n") (hash 'failed 0 'total 1))
+    (check-equal? (suite-result-summary "1/22 test failures\n") (hash 'failed 1 'total 22))
     (check-false (suite-result-summary "no summary here")))
 
   (test-case "T1: 'complete is not satisfied by 'campaign-complete"
@@ -129,7 +125,8 @@
     (define result (grade-task 'T1 "code is 'campaign-complete, and q/x.rkt"))
     (check-equal? (verdict-of result) 'partial)
     (define wrong (hash-ref (hash-ref result 'recorded) 'wrong-fields))
-    (check-true (for/or ([reason (in-list wrong)]) (string-contains? reason "kind"))))
+    (check-true (for/or ([reason (in-list wrong)])
+                  (string-contains? reason "kind"))))
 
   ;; ---- T3 grading ----------------------------------------------------------------
 
@@ -386,11 +383,9 @@
                                            #:exists 'truncate/replace)
                     ;; The agent's own test file must have gained a case; the
                     ;; extra case here is structurally representative only.
-                    (write-t5-test! tree
-                                    (t5-agent-case "(truncate-with-ellipsis \"abcdef\" 4)"))
-                    (define result (t5-verdict tree
-                                               #:baseline-test-text t5-baseline-case
-                                               #:timeout-ms 120000))
+                    (write-t5-test! tree (t5-agent-case "(truncate-with-ellipsis \"abcdef\" 4)"))
+                    (define result
+                      (t5-verdict tree #:baseline-test-text t5-baseline-case #:timeout-ms 120000))
                     (check-equal? (hash-ref result 'verdict) 'pass)
                     (check-equal? (length (hash-ref result 'assertions)) 6)
                     (check-false (hash-ref result 'failing))

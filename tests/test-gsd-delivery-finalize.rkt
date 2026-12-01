@@ -148,13 +148,8 @@
     ;; BUG-0084: the retry kind advances only through a durable transition
     ;; (its own counter bump, a real journal write), and stays blocked when
     ;; the snapshot is unchanged.
-    (check-eq? (coordinator-checkpoint-decision 'review-infra-retry snapshot snapshot #f)
-               'blocked)
-    (check-eq? (coordinator-checkpoint-decision
-                'review-infra-retry
-                snapshot
-                advanced-snapshot
-                #f)
+    (check-eq? (coordinator-checkpoint-decision 'review-infra-retry snapshot snapshot #f) 'blocked)
+    (check-eq? (coordinator-checkpoint-decision 'review-infra-retry snapshot advanced-snapshot #f)
                'advance))
 
   (test-case "cancellation wins over an advancing snapshot pair"
@@ -163,8 +158,7 @@
   (test-case "delivered never advances on a snapshot change"
     ;; Delivery proof is authenticated readback, never a coordinator claim: an
     ;; advancing snapshot cannot turn a 'delivered claim into progress.
-    (check-eq? (coordinator-checkpoint-decision 'delivered snapshot advanced-snapshot #f)
-               'blocked)))
+    (check-eq? (coordinator-checkpoint-decision 'delivered snapshot advanced-snapshot #f) 'blocked)))
 
 ;; ── W1: isolated effect-record-loss regression ────────────────────────
 ;; The post-lane-effect campaign read is fresh and possibly ABSENT. It is

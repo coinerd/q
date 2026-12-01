@@ -1,4 +1,4 @@
-<!-- verified-against: 1.00.32 --># Installation Guide
+<!-- verified-against: 1.01.00 --># Installation Guide
 
 <!-- This file is the canonical source. The docs/getting-started/installation.md copy is maintained for the doc site build. -->
 

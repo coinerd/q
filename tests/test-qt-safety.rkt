@@ -13,9 +13,8 @@
     ;; table owner is admitted against the shipped tree. The old
     ;; changed-content/symlink mechanics live in tests/test-testing-audit.rkt
     ;; (stale record, structure drift, symlink refusal, denylist hits).
-    (check-true (andmap (lambda (owner) (audit-ok? root owner))
-                        (admitted-owners))))
-    (test-case "early exit and forged summary cannot pass"
+    (check-true (andmap (lambda (owner) (audit-ok? root owner)) (admitted-owners))))
+  (test-case "early exit and forged summary cannot pass"
     (if (and (eq? (system-type 'os*) 'linux)
              (directory-exists? "/proc/self")
              (find-executable-path "setsid"))

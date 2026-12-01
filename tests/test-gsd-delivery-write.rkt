@@ -1101,7 +1101,9 @@
        (define spec (hash-set (hash-ref case 'spec) 'repo (path->string subject)))
        (define case-fixtures
          (let ([fixtures (hash-ref case 'fixtures)])
-           (if (procedure? fixtures) (fixtures world) fixtures)))
+           (if (procedure? fixtures)
+               (fixtures world)
+               fixtures)))
        (define oracle-outcome
          (golden-outcome parity-group
                          parity-tokens

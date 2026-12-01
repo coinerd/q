@@ -55,8 +55,7 @@
                               (lambda (out) (display "#lang racket/base\n(define (oops\n" out)))
        (call-with-output-file (build-path root "tests/candidate.rkt")
                               (lambda (out)
-                                (display "#lang racket/base\n(require \"../broken.rkt\")\n"
-                                         out)))
+                                (display "#lang racket/base\n(require \"../broken.rkt\")\n" out)))
        (define candidate (evaluate-candidate root "tests/candidate.rkt"))
        (check-equal? (hash-ref candidate 'verdict) 'evidence-unavailable)
        ;; closure-of refuses an unparseable member; the message is kept so the
@@ -74,12 +73,14 @@
     (define rows (evaluate-candidates (path->complete-path repo-root) #:min-risk 5))
     (check-true (> (length rows) 0))
     (for ([row (in-list rows)])
-      (check-true (and (memq (hash-ref row 'verdict)
-                                '(eligible needs-review ineligible already-admitted evidence-unavailable))
-                         #t))
+      (check-true
+       (and (memq (hash-ref row 'verdict)
+                  '(eligible needs-review ineligible already-admitted evidence-unavailable))
+            #t))
       (check-true (> (length (hash-ref row 'candidates)) 0))
       (for ([c (in-list (hash-ref row 'candidates))])
-        (check-true (and (memq (hash-ref c 'verdict)
-                               '(eligible needs-review ineligible already-admitted evidence-unavailable))
-                         #t)
-                    (hash-ref c 'test))))))
+        (check-true
+         (and (memq (hash-ref c 'verdict)
+                    '(eligible needs-review ineligible already-admitted evidence-unavailable))
+              #t)
+         (hash-ref c 'test))))))

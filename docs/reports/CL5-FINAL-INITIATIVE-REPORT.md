@@ -161,9 +161,10 @@ authoritative default. Useful infrastructure and historical negative evidence ar
 - Final measurement PRs #10051–#10057 changed CL5 docs, CL5 scripts/tests, generated ownership
   metadata, and the dispatch-only CL5 shadow workflow. They did not change `.github/workflows/ci.yml`,
   required checks, the test runner, scheduler, selection authority, or retry policy.
-- Authority pins unchanged: `scripts/cl5/contract-escalation.rkt`
-  `f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23`; `tests/.quick-admission.rktd`
-  `49d0bee47922a3225455cb7f3aed6c66b0d169498475c1f882e27e0cdffeb634`.
+- Authority pins at the CL5 measurement heads were unchanged: `scripts/cl5/contract-escalation.rkt`
+  `f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23`. For v1.01.00 the generated
+  `tests/.quick-admission.rktd` was refreshed after canonical formatter normalization: pin
+  `4f29c2240c5b6df0d86b8402802cb1d9f19fd649dbfcd9e1f4c0237d034d039b`.
 - All `cl5-*.yml` workflows have only `workflow_dispatch`; `ci.yml` contains no reference to CL5
   workflows, selector artifacts, contract-escalation tooling, or admission matrices.
 - Merged evidence hashes were rechecked: admitted shadow result

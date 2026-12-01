@@ -55,8 +55,7 @@
 (define-test-suite
  execution-contract
  (test-case "runs the profile-aware qt runner"
-   (check-true (string-contains? wf "./qt")
-               "must invoke the existing profile-aware runner"))
+   (check-true (string-contains? wf "./qt") "must invoke the existing profile-aware runner"))
  (test-case "sharding is explicit (shard-index/shard-total matrix)"
    (check-true (and (string-contains? wf "shard-index") (string-contains? wf "shard-total"))
                "per-shard execution must be explicit"))
@@ -92,7 +91,8 @@
                     (string-contains? setup-action "restore-keys:"))
                 "the cache must not restore legacy paths or partial dependency graphs"))
  (test-case "cache hit relinks q and compiles q plus the formatter command"
-   (check-true (and (string-contains? setup-action "raco pkg update --name q --link --batch --no-setup")
+   (check-true (and (string-contains? setup-action
+                                      "raco pkg update --name q --link --batch --no-setup")
                     (string-contains? setup-action "raco setup --no-docs --jobs 4 --pkgs q fmt")
                     (string-contains? setup-action "raco fmt --help >/dev/null")
                     (string-contains? setup-action "verify-racket-package-lock.rkt"))

@@ -495,11 +495,9 @@
   ;; review digest diff) around the merge PUT, and that `prepare` performs no
   ;; git mutation (the forwarder records every invocation).
   (define git-shim (build-path bin "git"))
-  (put git-shim
-       (string-append "#!/bin/sh\n"
-                      (argv-log-snippet "git")
-                      "\n"
-                      (format "exec ~s \"$@\"\n" real-git)))
+  (put
+   git-shim
+   (string-append "#!/bin/sh\n" (argv-log-snippet "git") "\n" (format "exec ~s \"$@\"\n" real-git)))
   (file-or-directory-permissions git-shim #o700)
   (define env (fixture-env root (format "~a:~a:/usr/bin:/bin" bin racket-directory)))
   (environment-set! env "MERGE_SHIM_FIXTURES" (path->string fixtures-dir))
@@ -1025,10 +1023,10 @@
                          (member "refs/pull/1/head" argv))
                        "the port fetches the exact PR ref")
       (check-not-false (for/or ([argv (in-list git-records)])
-                         (and (member "rev-parse" argv)
-                              (member "refs/remotes/origin/main" argv)))
+                         (and (member "rev-parse" argv) (member "refs/remotes/origin/main" argv)))
                        "the port resolves origin/main")
-      (define git-writes (filter git-write? (filter (lambda (argv) (not (member "fetch" argv))) git-records)))
+      (define git-writes
+        (filter git-write? (filter (lambda (argv) (not (member "fetch" argv))) git-records)))
       (check-equal? git-writes '() "the merge performs no git mutation of its own")
       (define last-git-at
         (for/last ([record (in-list records)]
@@ -1363,28 +1361,27 @@
                                                            #:merge-sha (hash-ref world 'merge)
                                                            #:head-sha (hash-ref world 'head)
                                                            #:base-sha (hash-ref world 'base))))))
-                (prepare-campaign
-                   (lambda (world campaign root log)
-                     (define payload (delivery-prepare! (hash-ref world 'subject)
-                                                        plan-id
-                                                        wave
-                                                        #f
-                                                        evidence-relative
-                                                        (path->string campaign)
-                                                        (path->string (build-path root "staging"))
-                                                        #:expected-branch wave-branch
-                                                        #:expected-head (hash-ref world 'head)))
-                     ;; The self-resolved number is what the staged bundle binds.
-                     (define staged-files
-                       (find-files
-                        (lambda (path) (regexp-match? #rx"[.]rktd$" (path->string path)))
-                        (hash-ref payload 'output)))
-                     (set-box!
-                      self-resolved-prs
-                      (for/list ([path (in-list staged-files)])
-                        (define datum (call-with-input-file path read))
-                        (and (hash? datum) (hash-ref datum 'delivery-pr #f))))
-                     payload))
+                (prepare-campaign (lambda (world campaign root log)
+                                    (define payload
+                                      (delivery-prepare! (hash-ref world 'subject)
+                                                         plan-id
+                                                         wave
+                                                         #f
+                                                         evidence-relative
+                                                         (path->string campaign)
+                                                         (path->string (build-path root "staging"))
+                                                         #:expected-branch wave-branch
+                                                         #:expected-head (hash-ref world 'head)))
+                                    ;; The self-resolved number is what the staged bundle binds.
+                                    (define staged-files
+                                      (find-files (lambda (path)
+                                                    (regexp-match? #rx"[.]rktd$" (path->string path)))
+                                                  (hash-ref payload 'output)))
+                                    (set-box! self-resolved-prs
+                                              (for/list ([path (in-list staged-files)])
+                                                (define datum (call-with-input-file path read))
+                                                (and (hash? datum) (hash-ref datum 'delivery-pr #f))))
+                                    payload))
                 'value
                 (lambda (facts label)
                   (value-of facts

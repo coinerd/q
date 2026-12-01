@@ -280,5 +280,5 @@
   (for ([phrase (in-list '("## Responsibility inventory and dependency rules"
                            "Only `campaign-state.rkt` / `campaign-repository.rkt` may write durable"
                            "Compatibility wrappers delegate only"
-                           "TODO(#v1.00.40)"))])
+                           "remain as the historical export contract"))])
     (check-true (string-contains? arch phrase) (format "architecture doc must state: ~a" phrase))))

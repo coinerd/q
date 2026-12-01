@@ -46,7 +46,7 @@
 
 ;; Admitted authority-table pins from CL5-B1-ADMISSION-PROPOSAL.md ("applied").
 (define registry-sha256 "f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23")
-(define admission-sha256 "49d0bee47922a3225455cb7f3aed6c66b0d169498475c1f882e27e0cdffeb634")
+(define admission-sha256 "4f29c2240c5b6df0d86b8402802cb1d9f19fd649dbfcd9e1f4c0237d034d039b")
 (define racket-exe-sha256 "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c")
 
 (define (contains? haystack needle)

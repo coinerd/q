@@ -177,7 +177,9 @@
        (check-regexp-match #rx"max 120s" text)
        ;; Resource-isolation split is visible in the plan (single-queue
        ;; dispatch: mutation owners first, co-run isolation, then the rest).
-       (check-regexp-match #rx"resource isolation: 0 mutation-owning file\\(s\\) hold repository-exclusive" text)
+       (check-regexp-match
+        #rx"resource isolation: 0 mutation-owning file\\(s\\) hold repository-exclusive"
+        text)
        (check-regexp-match #rx"execution support: " text)
        (check-regexp-match #rx"NOT VERIFIED by \\./qt full:" text)
        (for ([obligation

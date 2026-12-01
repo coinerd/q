@@ -107,17 +107,17 @@
                 "self:agent/a.rkt"))
 
 (test-case "a dependency cycle does not hang the transitive walk"
-  (define dependents
-    (hash "agent/a.rkt" (list "agent/b.rkt" "tools/d.rkt" "llm/c.rkt")))
-  (define requires
-    (hash "agent/a.rkt" (list "agent/b.rkt") "agent/b.rkt" (list "agent/a.rkt")))
+  (define dependents (hash "agent/a.rkt" (list "agent/b.rkt" "tools/d.rkt" "llm/c.rkt")))
+  (define requires (hash "agent/a.rkt" (list "agent/b.rkt") "agent/b.rkt" (list "agent/a.rkt")))
   (check-equal? (cone-key "agent/a.rkt" (hash) #:dependents dependents #:requires requires)
                 "gov:agent/a.rkt"))
 
 (test-case "fan-in ties break deterministically by name"
   (define dependents
-    (hash "util/e.rkt" (list "agent/a.rkt" "agent/b.rkt" "tools/d.rkt")
-          "llm/c.rkt" (list "agent/a.rkt" "agent/b.rkt" "tools/d.rkt")))
+    (hash "util/e.rkt"
+          (list "agent/a.rkt" "agent/b.rkt" "tools/d.rkt")
+          "llm/c.rkt"
+          (list "agent/a.rkt" "agent/b.rkt" "tools/d.rkt")))
   (define requires (hash "agent/a.rkt" (list "util/e.rkt" "llm/c.rkt")))
   ;; both have fan-in 3; the lexicographically smaller wins
   (check-equal? (cone-key "agent/a.rkt" (hash) #:dependents dependents #:requires requires)

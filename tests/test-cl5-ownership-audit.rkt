@@ -190,15 +190,17 @@
                      #t)))
 
   (test-case "an unavailable shipped selection can never yield a green"
-    (define d (guard-decision (list "extensions/gsd/campaign-decision.rkt")
-                              (evidence #:shipped #f
-                                        #:shipped-status 'failed
-                                        #:shipped-error "compute-impact-selection: graph failure")))
+    (define d
+      (guard-decision (list "extensions/gsd/campaign-decision.rkt")
+                      (evidence #:shipped #f
+                                #:shipped-status 'failed
+                                #:shipped-error "compute-impact-selection: graph failure")))
     (check-equal? (hash-ref d 'verdict) 'escalate)
     (check-equal? (hash-ref d 'lane) 'comprehensive)
-    (define e (for/first ([x (in-list (hash-ref d 'escalations))]
-                          #:when (eq? (hash-ref x 'code) 'selection-unavailable))
-                x))
+    (define e
+      (for/first ([x (in-list (hash-ref d 'escalations))]
+                  #:when (eq? (hash-ref x 'code) 'selection-unavailable))
+        x))
     (check-not-false e)
     (check-true (string-contains? (hash-ref e 'detail) "graph failure"))
     (define implicit
@@ -207,8 +209,9 @@
     (check-equal? (hash-ref implicit 'verdict) 'escalate))
 
   (test-case "successful but empty shipped evidence is contradictory, not green"
-    (define d (guard-decision (list "extensions/gsd/campaign-decision.rkt")
-                              (evidence #:shipped #f #:shipped-status 'ok)))
+    (define d
+      (guard-decision (list "extensions/gsd/campaign-decision.rkt")
+                      (evidence #:shipped #f #:shipped-status 'ok)))
     (check-equal? (hash-ref d 'verdict) 'escalate)
     (check-true (and (memq 'shipped-evidence-inconsistent
                            (map (lambda (e) (hash-ref e 'code)) (hash-ref d 'escalations)))
@@ -224,9 +227,10 @@
                                             "extensions/gsd/campaign-decision.rkt")))))
     (check-equal? (hash-ref d 'verdict) 'escalate)
     (check-equal? (hash-ref d 'lane) 'comprehensive)
-    (define e (for/first ([x (in-list (hash-ref d 'escalations))]
-                          #:when (eq? (hash-ref x 'code) 'shipped-escalation-preserved))
-                x))
+    (define e
+      (for/first ([x (in-list (hash-ref d 'escalations))]
+                  #:when (eq? (hash-ref x 'code) 'shipped-escalation-preserved))
+        x))
     (check-not-false e)
     (check-true (and (memq 'source-escalation-scan (hash-ref e 'tests)) #t))
     (check-equal? (hash-ref d 'selected) (list "tests/test-gsd-campaign-decision-pure.rkt")))

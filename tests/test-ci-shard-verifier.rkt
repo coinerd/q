@@ -66,12 +66,17 @@
   ;; ---------------------------------------------------------------------
 
   (define (file-record path status)
-    (define exit-code (cond [(equal? status "fail") 1] [(equal? status "timeout") 2] [else 0]))
-    (define category (cond
-                       [(equal? status "fail") "ASSERTION_FAILURE"]
-                       [(equal? status "timeout") "TIMEOUT"]
-                       [(equal? status "skip") "SKIPPED_BY_PROFILE"]
-                       [else "PASS"]))
+    (define exit-code
+      (cond
+        [(equal? status "fail") 1]
+        [(equal? status "timeout") 2]
+        [else 0]))
+    (define category
+      (cond
+        [(equal? status "fail") "ASSERTION_FAILURE"]
+        [(equal? status "timeout") "TIMEOUT"]
+        [(equal? status "skip") "SKIPPED_BY_PROFILE"]
+        [else "PASS"]))
     (hasheq 'path
             path
             'category
@@ -95,7 +100,9 @@
 
   ;; A runner-shaped document: the producer envelope plus the run_summary
   ;; projection the aggregate consumes.
-  (define (document index total files
+  (define (document index
+                    total
+                    files
                     #:run-sha [run-sha sha]
                     #:shard-index [shard-index index]
                     #:shard-total [shard-total total]
@@ -157,19 +164,18 @@
       (define dir (build-path root "shard-results" (car entry)))
       (make-directory* dir)
       (call-with-output-file (build-path dir "test-results.json")
-        #:exists
-        'replace
-        (lambda (out) (write-json (cdr entry) out))))
+                             #:exists 'replace
+                             (lambda (out) (write-json (cdr entry) out))))
     root)
 
   (define (green-entries)
     (list (cons "test-results-fast-0"
-                (document 0 2 (list (file-record "tests/a.rkt" "pass")
-                                    (file-record "tests/b.rkt" "pass"))
+                (document 0
+                          2
+                          (list (file-record "tests/a.rkt" "pass") (file-record "tests/b.rkt" "pass"))
                           #:wall-clock 10.5))
           (cons "test-results-fast-1"
-                (document 1 2 (list (file-record "tests/c.rkt" "pass"))
-                          #:wall-clock 11.25))))
+                (document 1 2 (list (file-record "tests/c.rkt" "pass")) #:wall-clock 11.25))))
 
   ;; ---------------------------------------------------------------------
   ;; Verifier runner
@@ -188,19 +194,29 @@
                          #:counts-out [counts-out #f]
                          #:selected-paths-out [selected-paths-out #f])
     (define args
-      (append
-       (list "--shard-root"
-             "shard-results"
-             "--expect-shards"
-             (number->string expect-shards)
-             "--expect-sha"
-             expect-sha-arg)
-       (if prefix (list "--require-shard-checks" prefix) '())
-       (append* (for/list ([name (in-list required)]) (list "--required-check" name)))
-       (if aggregate-out (list "--aggregate-out" aggregate-out) '())
-       (if summary-out (list "--summary-out" summary-out) '())
-       (if counts-out (list "--counts-out" counts-out) '())
-       (if selected-paths-out (list "--selected-paths-out" selected-paths-out) '())))
+      (append (list "--shard-root"
+                    "shard-results"
+                    "--expect-shards"
+                    (number->string expect-shards)
+                    "--expect-sha"
+                    expect-sha-arg)
+              (if prefix
+                  (list "--require-shard-checks" prefix)
+                  '())
+              (append* (for/list ([name (in-list required)])
+                         (list "--required-check" name)))
+              (if aggregate-out
+                  (list "--aggregate-out" aggregate-out)
+                  '())
+              (if summary-out
+                  (list "--summary-out" summary-out)
+                  '())
+              (if counts-out
+                  (list "--counts-out" counts-out)
+                  '())
+              (if selected-paths-out
+                  (list "--selected-paths-out" selected-paths-out)
+                  '())))
     (define out (open-output-string))
     (define err (open-output-string))
     (define exit-code
@@ -239,19 +255,18 @@
 
     (define aggregate (read-json-file aggregate-path))
     ;; The field names the job's jq reduce produced — no more, no less.
-    (check-equal?
-     (sort (map symbol->string (hash-keys aggregate)) string<?)
-     (list "elapsed_ms_basis"
-           "fail"
-           "file_count"
-           "pass"
-           "run_sha"
-           "sharded"
-           "shards"
-           "skip"
-           "suite"
-           "timeout"
-           "wall_clock_seconds"))
+    (check-equal? (sort (map symbol->string (hash-keys aggregate)) string<?)
+                  (list "elapsed_ms_basis"
+                        "fail"
+                        "file_count"
+                        "pass"
+                        "run_sha"
+                        "sharded"
+                        "shards"
+                        "skip"
+                        "suite"
+                        "timeout"
+                        "wall_clock_seconds"))
     (check-equal? (sort (map symbol->string (hash-keys (first (hash-ref aggregate 'shards))))
                         string<?)
                   (list "artifact"
@@ -283,21 +298,19 @@
                   (list sha sha))
 
     ;; claim counts: the exact variable names the workflow template consumes.
-    (check-equal?
-     (file->string counts-path)
-     (string-append "FILE_TOTAL=3\n"
-                    "PASS_TOTAL=3\n"
-                    "FAIL_TOTAL=0\n"
-                    "TIMEOUT_TOTAL=0\n"
-                    "SKIP_TOTAL=0\n"
-                    "WALL_CLOCK_SECONDS=11.25\n"
-                    "ELAPSED_MS=11250\n"
-                    "SHARD_COUNT=2\n"))
+    (check-equal? (file->string counts-path)
+                  (string-append "FILE_TOTAL=3\n"
+                                 "PASS_TOTAL=3\n"
+                                 "FAIL_TOTAL=0\n"
+                                 "TIMEOUT_TOTAL=0\n"
+                                 "SKIP_TOTAL=0\n"
+                                 "WALL_CLOCK_SECONDS=11.25\n"
+                                 "ELAPSED_MS=11250\n"
+                                 "SHARD_COUNT=2\n"))
 
     ;; the selection manifest stays byte-compatible with the jq projection
     ;; it replaced (`jq -s '[.[].files[].path] | unique | .[]'`).
-    (check-equal? (file->string selected-path)
-                  "\"tests/a.rkt\"\n\"tests/b.rkt\"\n\"tests/c.rkt\"\n")
+    (check-equal? (file->string selected-path) "\"tests/a.rkt\"\n\"tests/b.rkt\"\n\"tests/c.rkt\"\n")
 
     ;; the markdown summary is the aggregate step summary.
     (define markdown (file->string summary-path))
@@ -322,15 +335,13 @@
       (make-fixture! "extra"
                      (append (green-entries)
                              (list (cons "test-results-fast-2"
-                                         (document 2 2
-                                                   (list (file-record "tests/d.rkt" "pass"))))))))
+                                         (document 2 2 (list (file-record "tests/d.rkt" "pass"))))))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 2)
     (check-true (string-contains? stderr "unexpected shard results: expected 2 shards, found 3")))
 
   (test-case "duplicate artifact name is rejected"
-    (define duplicate
-      (document 1 2 (list (file-record "tests/c.rkt" "pass"))))
+    (define duplicate (document 1 2 (list (file-record "tests/c.rkt" "pass"))))
     (define root
       (make-fixture! "dupe-artifact"
                      (list (cons "test-results-fast-0" (cdr (first (green-entries))))
@@ -359,7 +370,9 @@
                                  (document 5 6 (list (file-record "tests/c.rkt" "pass")))))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 2)
-    (check-true (string-contains? stderr "shard index 5 reported by test-results-fast-1 is outside the expected range 0..1")))
+    (check-true (string-contains?
+                 stderr
+                 "shard index 5 reported by test-results-fast-1 is outside the expected range 0..1")))
 
   (test-case "declared shard total must match the matrix-derived count"
     (define root
@@ -384,8 +397,10 @@
                            (cons "test-results-fast-1" (hash-set broken 'run_summary bad-summary)))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 2)
-    (check-true (string-contains? stderr
-                                  "test-results-fast-1/test-results.json: invalid run-summary document: missing required field runner_version")))
+    (check-true
+     (string-contains?
+      stderr
+      "test-results-fast-1/test-results.json: invalid run-summary document: missing required field runner_version")))
 
   (test-case "unparseable document is rejected"
     (define root (make-fixture! "unparseable" (green-entries)))
@@ -401,11 +416,11 @@
 
   (test-case "files array must match run_summary.file_count"
     (define root
-      (make-fixture! "file-count"
-                     (list (cons "test-results-fast-0" (cdr (first (green-entries))))
-                           (cons "test-results-fast-1"
-                                 (document 1 2 (list (file-record "tests/c.rkt" "pass"))
-                                           #:file-count 4)))))
+      (make-fixture!
+       "file-count"
+       (list (cons "test-results-fast-0" (cdr (first (green-entries))))
+             (cons "test-results-fast-1"
+                   (document 1 2 (list (file-record "tests/c.rkt" "pass")) #:file-count 4)))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 2)
     (check-true (string-contains? stderr "files array has 1 entries but run_summary.file_count=4")))
@@ -415,11 +430,16 @@
       (make-fixture! "dupe-path"
                      (list (cons "test-results-fast-0" (cdr (first (green-entries))))
                            (cons "test-results-fast-1"
-                                 (document 1 2 (list (file-record "tests/c.rkt" "pass")
-                                                     (file-record "tests/c.rkt" "pass")))))))
+                                 (document 1
+                                           2
+                                           (list (file-record "tests/c.rkt" "pass")
+                                                 (file-record "tests/c.rkt" "pass")))))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 2)
-    (check-true (string-contains? stderr "shard test-results-fast-1 reports duplicate file path \"tests/c.rkt\" (2 entries)") stderr))
+    (check-true (string-contains?
+                 stderr
+                 "shard test-results-fast-1 reports duplicate file path \"tests/c.rkt\" (2 entries)")
+                stderr))
 
   (test-case "duplicate file path across shards is rejected"
     (define root
@@ -436,24 +456,28 @@
     (define root
       (make-fixture! "status-counts"
                      (list (cons "test-results-fast-0" (cdr (first (green-entries))))
-                           (cons "test-results-fast-1"
-                                 (document 1 2 files #:pass 0 #:fail 1)))))
+                           (cons "test-results-fast-1" (document 1 2 files #:pass 0 #:fail 1)))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 2)
-    (check-true (string-contains?
-                 stderr
-                 "per-file status counts (pass=1 fail=0 timeout=0 skip=0) disagree with run_summary (pass=0 fail=1 timeout=0 skip=0)")))
+    (check-true
+     (string-contains?
+      stderr
+      "per-file status counts (pass=1 fail=0 timeout=0 skip=0) disagree with run_summary (pass=0 fail=1 timeout=0 skip=0)")))
 
   (test-case "per-shard totals must add up"
     (define root
-      (make-fixture! "bad-totals"
-                     (list (cons "test-results-fast-0" (cdr (first (green-entries))))
-                           (cons "test-results-fast-1"
-                                 (document 1 2 (list (file-record "tests/c.rkt" "pass"))
-                                           #:file-count 10)))))
+      (make-fixture!
+       "bad-totals"
+       (list (cons "test-results-fast-0" (cdr (first (green-entries))))
+             (cons "test-results-fast-1"
+                   (document 1 2 (list (file-record "tests/c.rkt" "pass")) #:file-count 10)))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 2)
-    (check-true (string-contains? stderr "shard test-results-fast-1 totals are invalid: pass+fail+timeout+skip=1 but file_count=10") stderr))
+    (check-true
+     (string-contains?
+      stderr
+      "shard test-results-fast-1 totals are invalid: pass+fail+timeout+skip=1 but file_count=10")
+     stderr))
 
   ;; ---------------------------------------------------------------------
   ;; 14-15. run-SHA binding
@@ -467,27 +491,28 @@
                            (cons "test-results-fast-1"
                                  (hash-set attested
                                            'run_summary
-                                           (hash-remove (hash-ref attested 'run_summary) 'run_sha))))))
+                                           (hash-remove (hash-ref attested 'run_summary)
+                                                        'run_sha))))))
+    (define-values (exit-code _stdout stderr) (run-verifier! root))
+    (check-equal? exit-code 3)
+    (check-true
+     (string-contains?
+      stderr
+      "shard test-results-fast-1 lacks its shard-side run-SHA attestation (run_summary.run_sha)")
+     stderr))
+
+  (test-case "stale shard run-SHA is rejected"
+    (define root
+      (make-fixture!
+       "stale-sha"
+       (list (cons "test-results-fast-0" (cdr (first (green-entries))))
+             (cons "test-results-fast-1"
+                   (document 1 2 (list (file-record "tests/c.rkt" "pass")) #:run-sha other-sha)))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 3)
     (check-true (string-contains?
                  stderr
-                 "shard test-results-fast-1 lacks its shard-side run-SHA attestation (run_summary.run_sha)")
-                stderr))
-
-  (test-case "stale shard run-SHA is rejected"
-    (define root
-      (make-fixture! "stale-sha"
-                     (list (cons "test-results-fast-0" (cdr (first (green-entries))))
-                           (cons "test-results-fast-1"
-                                 (document 1 2 (list (file-record "tests/c.rkt" "pass"))
-                                           #:run-sha other-sha)))))
-    (define-values (exit-code _stdout stderr) (run-verifier! root))
-    (check-equal? exit-code 3)
-    (check-true (string-contains? stderr
-                                  (format "shard test-results-fast-1 ran at ~a but this run is at ~a"
-                                          other-sha
-                                          sha))))
+                 (format "shard test-results-fast-1 ran at ~a but this run is at ~a" other-sha sha))))
 
   ;; ---------------------------------------------------------------------
   ;; 16-17. non-clean aggregates
@@ -499,12 +524,10 @@
     (define (zero-test-record path)
       (hash-set (file-record path "pass") 'total 0))
     (define root
-      (make-fixture! "zero-tests"
-                     (list (cons "test-results-fast-0"
-                                 (document 0 2 (list (zero-test-record "tests/a.rkt")))
-                                 )
-                           (cons "test-results-fast-1"
-                                 (document 1 2 (list (zero-test-record "tests/c.rkt")))))))
+      (make-fixture!
+       "zero-tests"
+       (list (cons "test-results-fast-0" (document 0 2 (list (zero-test-record "tests/a.rkt"))))
+             (cons "test-results-fast-1" (document 1 2 (list (zero-test-record "tests/c.rkt")))))))
     (define-values (exit-code _stdout stderr) (run-verifier! root))
     (check-equal? exit-code 1 stderr)
     (check-true (string-contains? stderr "aggregate reports zero total tests") stderr))
@@ -516,12 +539,12 @@
                            (cons "test-results-fast-1"
                                  (document 1 2 (list (file-record "tests/c.rkt" "fail")))))))
     (define-values (exit-code stdout stderr)
-      (run-verifier! root
-                     #:aggregate-out (path->string (build-path root "agg.json"))))
+      (run-verifier! root #:aggregate-out (path->string (build-path root "agg.json"))))
     (check-equal? exit-code 1)
-    (check-true (string-contains?
-                 stderr
-                 "refusing to write a proof bundle over a non-clean aggregate (files=3 fail=1 timeout=0 skip=0)"))
+    (check-true
+     (string-contains?
+      stderr
+      "refusing to write a proof bundle over a non-clean aggregate (files=3 fail=1 timeout=0 skip=0)"))
     ;; a rejected run writes no evidence at all
     (check-false (file-exists? (build-path root "agg.json")))
     (check-equal? stdout ""))
@@ -533,24 +556,24 @@
   (test-case "an unaccounted required check is rejected"
     (define root (make-fixture! "missing-check" (green-entries)))
     (define-values (exit-code _stdout stderr)
-      (run-verifier! root
-                     #:require-shard-checks #f
-                     #:required-checks (list "test (0)" "test (7)")))
+      (run-verifier! root #:require-shard-checks #f #:required-checks (list "test (0)" "test (7)")))
     (check-equal? exit-code 4 stderr)
-    (check-true (string-contains?
-                 stderr
-                 "required check \"test (7)\" is not accounted for by any shard result (observed: test (0), test (1))")
-                stderr))
+    (check-true
+     (string-contains?
+      stderr
+      "required check \"test (7)\" is not accounted for by any shard result (observed: test (0), test (1))")
+     stderr))
 
   (test-case "a shard that maps to no required check is rejected"
     (define root (make-fixture! "unexpected-check" (green-entries)))
     (define-values (exit-code _stdout stderr)
       (run-verifier! root #:require-shard-checks #f #:required-checks (list "test (0)")))
     (check-equal? exit-code 4 stderr)
-    (check-true (string-contains?
-                 stderr
-                 "shard test-results-fast-1 maps to check \"test (1)\" which is not in the expected required-check list (test (0))")
-                stderr))
+    (check-true
+     (string-contains?
+      stderr
+      "shard test-results-fast-1 maps to check \"test (1)\" which is not in the expected required-check list (test (0))")
+     stderr))
 
   ;; ---------------------------------------------------------------------
   ;; 20. workflow wiring: the Racket verifier is called, the jq reduce is gone
@@ -561,7 +584,8 @@
     (define header (string-append "  " job-name ":"))
     (define start (index-of lines header))
     (and start
-         (let loop ([rest (list-tail lines (add1 start))] [acc '()])
+         (let loop ([rest (list-tail lines (add1 start))]
+                    [acc '()])
            (cond
              [(null? rest) (string-join (reverse acc) "\n")]
              [(regexp-match? #rx"^  [a-zA-Z][a-zA-Z0-9_-]*:\\s*$" (car rest))
@@ -579,7 +603,8 @@
                 "the verifier must bind the run SHA")
     (check-true (string-contains? section "--require-shard-checks test")
                 "the required check names must be derived from the matrix identity")
-    (check-true (string-contains? section "--aggregate-out artifacts-run/fast-suite-results-summary.json")
+    (check-true (string-contains? section
+                                  "--aggregate-out artifacts-run/fast-suite-results-summary.json")
                 "the verifier must write the aggregate document the claim digests")
     (check-true (string-contains? section "source artifacts-run/aggregate-counts.env")
                 "claim counts come from the verifier, not a shell reduce")
@@ -592,10 +617,8 @@
     (check-true (string-contains? section "proof-bundle-fast"))
 
     ;; no jq aggregation survives in the job.
-    (check-false (string-contains? section "shards.jsonl")
-                 "the per-shard jq projection must be gone")
-    (check-false (string-contains? section "jq -s")
-                 "the jq reduce must be gone")
+    (check-false (string-contains? section "shards.jsonl") "the per-shard jq projection must be gone")
+    (check-false (string-contains? section "jq -s") "the jq reduce must be gone")
     (check-false (string-contains? section "jq -c --arg artifact")
                  "the per-shard jq projection must be gone")
     (check-false (string-contains? section "head_sha: .run_summary.run_sha")
@@ -605,14 +628,13 @@
 
     ;; the claim/argv binding is preserved, repointed to the qt entry point
     ;; CI actually invokes (§11.2).
-    (check-true
-     (string-contains? section "RUNNER_REV=\"$(git rev-parse \"$GITHUB_SHA\":qt)\""))
-    (check-true
-     (string-contains?
-      section
-      (string-append "\"argv\": [\"./qt\", \"--lane\", \"fast\", "
-                     "\"--jobs\", \"4\", \"--shard-index\", \"<shard>\", \"--shard-total\", "
-                     "\"<total>\", \"--json-out\", \"test-results.json\"]")))
+    (check-true (string-contains? section "RUNNER_REV=\"$(git rev-parse \"$GITHUB_SHA\":qt)\""))
+    (check-true (string-contains?
+                 section
+                 (string-append
+                  "\"argv\": [\"./qt\", \"--lane\", \"fast\", "
+                  "\"--jobs\", \"4\", \"--shard-index\", \"<shard>\", \"--shard-total\", "
+                  "\"<total>\", \"--json-out\", \"test-results.json\"]")))
 
     ;; required-check identity unchanged.
     (define policy (call-with-input-file policy-path read))

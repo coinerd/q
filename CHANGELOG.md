@@ -1,3 +1,132 @@
+## v1.01.00 — 2026-11-30
+
+Released 2026-11-30.
+
+> v1.01.00: Agent-Oriented Architecture — ship canonical ownership and semantic
+> navigation, pure GSD decisions and behavioral contracts, plus a complete,
+> transparent CL5 evaluation whose negative results are accepted rather than
+> converted into production policy changes.
+
+### User-Visible Changes
+
+- Canonical subsystem maps and explicit responsibility ownership are available
+  as derived developer context (#9978, PR #9984). Ownership, capability and
+  subsystem manifests are generated artifacts, not hand-maintained parallel
+  inventories, and remain advisory to authoritative verification.
+- The semantic developer navigator and focused task-context tooling are
+  available for local exploration (#9979, PR #9985). CL5 measured the primary
+  owner-location endpoint at 0→0 on four executed tasks; no cognitive-load
+  reduction is claimed.
+- GSD capability boundaries now include pure decision owners for supplemental
+  disposition, delivery outcome, delivery-stop and retry authorization
+  (#9981/CL4 and CL5 PRs #9957, #9969, #9981, #10033, #10037). Effectful Git,
+  persistence, process and authorization boundaries remain in thin adapters.
+- Behavioral provider/consumer contracts cover the delivery retry decision and
+  its production consumers. Contract-coverage diagnosis, escalation tooling and
+  scoped admission were qualified at the real consumer boundary (#10032,
+  #10033, #10040, #10043, #10046, #10052).
+- Retry-authorization semantics were corrected: absent or explicit `#f` identity
+  fields block with `stale-identity`; whitespace-only findings inside lists
+  block with `missing-findings`; the durable validator shares the normalized
+  owner with the decision layer (#10043). Legacy compatibility and refusal
+  ordering are preserved.
+- Coordinator-checkpoint effect-boundary coverage pins semantic-limit cases for
+  fabricated snapshots and seeded-journal effect controls for `'ok` and
+  `'review-infra-retry`; journal, stage, campaign and counter assertions are
+  unchanged, and no second decision implementation was added (#10041, #10044).
+- Verification integrity was improved without relaxing any gate: observed
+  production-CI environment capture is observational only (#10023); the GSD
+  snapshot marker uses an eager q-owned PID binding to avoid a reentrant
+  `delay-ffi-obj` failure (#10022); a timing assertion was made relative to its
+  call window (#10034).
+- Advisory contract-driven analysis is retained: cost diagnosis, P2-B/C/D/E
+  calibration, P3 collection, selector-origin evaluation, real-selector shadows,
+  A1 admission-gap analysis, B1 qualification, W3 mutant preparation and E1
+  feasibility are documented with pinned evidence. None changes required CI,
+  test selection, scheduling, admission authority or release policy.
+- Other delivered changes since v1.00.32 include the `./qt` facade and single
+  Racket execution engine, required-offline and lane-based verification,
+  scheduler and startup repairs, test retiering and ownership/covers
+  regeneration, setup/artifact integrity hardening, and macOS platform
+  reliability fixes (#9913–#9975).
+
+### Research Outcomes
+
+- A — component-local contract verification: **REJECT** authoritative selective
+  verification. Two bounded real-selector shadows measured `NO_SAVING`:
+  `S=-1.1650134645562509` (14 selected / 9 comprehensive files) and
+  `S=-0.31583203644758306` (7 selected / 9 comprehensive files). Advisory use
+  and architectural improvements are retained.
+- B — subsystem maps / semantic navigator: **REJECT as measured** under the
+  pre-registered 20% rule. The primary relevance metric was 0 in every session
+  in both arms; the measurement instrument requires revision and secondary
+  observations remain exploratory.
+- C — persistent evaluation worker: **REJECT**, re-confirmed from CL3.
+- P3 — prospective efficiency population: **REJECT** for efficiency estimation;
+  100 records yield 7 eligible cases (`S1 3`, `S2 0`, `S3 4`).
+- W3 — confirmatory mutation evaluation: E1 **REJECT** bounded feasibility
+  (0/12 qualified); E2 was not executed and E3 remains unevaluated and held.
+
+No cognitive-load reduction, CI-time saving, generalized 40% improvement, or
+selection-safety improvement has been demonstrated.
+
+### Breaking / Behavior Changes
+
+- No public API or authority-model breaking change. New CL5 scripts, workflows
+  and reports are evaluation infrastructure and are not required checks.
+- Retry-decision identity/findings validation is stricter for malformed or
+  missing identity data; this corrects authorization semantics and preserves
+  legacy load paths. It is a separate scoped correction, not a selection-policy
+  change.
+- The tier-ownership matrix artifact is version-scoped:
+  `artifacts/tier-ownership/v1.01.00-w0/` is added for this release while all
+  historical pinned artifacts remain available.
+
+### Migration Notes
+
+- No data migration is required. Existing campaigns, checkpoints, receipts and
+  staged journals remain readable.
+- Operators and agents should continue to use comprehensive verification for
+  authoritative PR decisions. Advisory navigator output and shadow selection
+  results must not be promoted into required checks without a separate
+  evidence-backed policy decision.
+- Direct `deepseek/deepseek-flash` was unavailable during CL5 trials; a
+  pre-registered `openrouter` substitute was used identically in both arms for
+  those research trials only. This is not a runtime provider change.
+- Two `extensions/gsd/wave-docs.rkt` compatibility wrappers are retained
+  intentionally for the existing export contract; expired TODO markers were
+  replaced with explicit retention notes. No behavior changed.
+
+### Testing
+
+- Focused CL5 harness, contract, admission, shadow-result, relevance-path and
+  trial-runner suites passed during development; exact-head required CI was
+  green on each reviewed merge.
+- Release preparation verifies version consistency, doc freshness, generated
+  artifact drift, release notes, metrics/README pins, tar/bundle dry runs and
+  the release-preparation test suites before publication.
+- Comprehensive regression, platform, security, workflow, TUI, smoke and
+  release-publish verification remain authoritative CI gates; no local targeted
+  result is presented as a complete regression verdict.
+
+### Operational / Release
+
+- Accepted safeguards: fail-closed selection and admission, exact-head CI on
+  reviewed heads, independent reviews, pinned evidence, preserved failed runs,
+  no post-hoc threshold changes, and rollback to comprehensive verification.
+- Still held: production selective verification, reduced verification, D5
+  adoption, required-CI changes, authoritative policy changes, release-policy
+  changes, additional contract-repair campaigns, new cognitive-load experiments,
+  W3 E2/E3, and reopening rejected tracks.
+- Formal CL5 closeout is recorded in PR #10058 and
+  `docs/reports/CL5-FINAL-INITIATIVE-REPORT.md`; #9982 and #9976 are closed with
+  accepted negative and partially achieved outcomes. Milestone #901 records this
+  release and has no required-fix obligations.
+- Activation states in this release: comprehensive verification remains activated
+  as the authoritative policy; production selective verification, reduced
+  verification, D5 adoption and all CL5 research workflows are **not activated**.
+  No scheduler state was activated by this release.
+
 ## v1.00.32 — 2026-11-11
 
 Released 2026-11-11.

@@ -236,7 +236,8 @@
 
 ;; Every field a case can bend is a keyword argument, so a refusal case changes
 ;; exactly ONE leaf and the strict gate still accepts the rest.
-(define (staged-evidence merge head
+(define (staged-evidence merge
+                         head
                          #:status [status "ready-for-merge"]
                          #:content-digest [content-digest empty-sha]
                          #:implementation [implementation #f]
@@ -287,20 +288,21 @@
                        #:verdict [verdict "APPROVED"]
                        #:reviewed-sha [reviewed-sha merge]
                        #:content-digest [content-digest empty-sha])
-  (hasheq 'reviewer
-          reviewer
-          'verdict
-          verdict
-          'timestamp
-          "2026-01-01T00:00:00Z"
-          'reviewed-sha
-          reviewed-sha
-          'content-digest
-          content-digest
-          'scope
-          "Independent review of the staged binding publication evidence and its excluded digest"
-          'report
-          "The reviewer re-ran the strict wave gate and verified the merge identity at the exact head."))
+  (hasheq
+   'reviewer
+   reviewer
+   'verdict
+   verdict
+   'timestamp
+   "2026-01-01T00:00:00Z"
+   'reviewed-sha
+   reviewed-sha
+   'content-digest
+   content-digest
+   'scope
+   "Independent review of the staged binding publication evidence and its excluded digest"
+   'report
+   "The reviewer re-ran the strict wave gate and verified the merge identity at the exact head."))
 
 (define (staged-validation merge
                            #:status [status "current"]
@@ -426,40 +428,39 @@
   (run-script!
    root
    "build-2.sh"
-   (append
-    script-preamble
-    (list "cd work"
-          "BASE=$(sed -n 's/^BASE=//p' \"$ROOT/facts-1.txt\")"
-          "IMPL=$(sed -n 's/^IMPL=//p' \"$ROOT/facts-1.txt\")"
-          "git checkout -q campaign/w1"
-          (format "mkdir -p ~a" (path->string (path-only (string->path evidence-relative))))
-          (format "mkdir -p ~a" (path->string (path-only (string->path review-relative))))
-          (format "mkdir -p ~a" (path->string (path-only (string->path validation-relative))))
-          (format "cp ../fixtures/evidence ~a" evidence-relative)
-          (format "cp ../fixtures/review ~a" review-relative)
-          (format "cp ../fixtures/validation ~a" validation-relative)
-          "git add -A"
-          "git commit -q -m 'evidence trio'"
-          "HEAD_SHA=$(git rev-parse HEAD)"
-          "git push -q origin campaign/w1"
-          "git push -q origin \"$HEAD_SHA:refs/pull/1/head\""
-          "git checkout -q main"
-          "printf 'binding publication candidate\\n' > binding-note"
-          "git add -A"
-          "git commit -q -m 'binding publication candidate'"
-          "BINDTIP=$(git rev-parse HEAD)"
-          "git push -q origin \"$BINDTIP:refs/heads/ci-subject\""
-          "git push -q origin \"$BINDTIP:refs/pull/3/head\""
-          "git reset -q --hard \"$BASE\""
-          "git push -q origin main"
-          (string-append "printf 'HEAD=%s\\nBINDTIP=%s\\n' "
-                         "\"$HEAD_SHA\" \"$BINDTIP\" > \"$ROOT/facts-2.txt\"")
-          "cd \"$ROOT\""
-          "git clone -q origin.git subject"
-          "cd subject"
-          "git config user.name Test"
-          "git config user.email test@example.invalid"
-          (format "git config remote.origin.url 'https://github.com/~a'" slug)))))
+   (append script-preamble
+           (list "cd work"
+                 "BASE=$(sed -n 's/^BASE=//p' \"$ROOT/facts-1.txt\")"
+                 "IMPL=$(sed -n 's/^IMPL=//p' \"$ROOT/facts-1.txt\")"
+                 "git checkout -q campaign/w1"
+                 (format "mkdir -p ~a" (path->string (path-only (string->path evidence-relative))))
+                 (format "mkdir -p ~a" (path->string (path-only (string->path review-relative))))
+                 (format "mkdir -p ~a" (path->string (path-only (string->path validation-relative))))
+                 (format "cp ../fixtures/evidence ~a" evidence-relative)
+                 (format "cp ../fixtures/review ~a" review-relative)
+                 (format "cp ../fixtures/validation ~a" validation-relative)
+                 "git add -A"
+                 "git commit -q -m 'evidence trio'"
+                 "HEAD_SHA=$(git rev-parse HEAD)"
+                 "git push -q origin campaign/w1"
+                 "git push -q origin \"$HEAD_SHA:refs/pull/1/head\""
+                 "git checkout -q main"
+                 "printf 'binding publication candidate\\n' > binding-note"
+                 "git add -A"
+                 "git commit -q -m 'binding publication candidate'"
+                 "BINDTIP=$(git rev-parse HEAD)"
+                 "git push -q origin \"$BINDTIP:refs/heads/ci-subject\""
+                 "git push -q origin \"$BINDTIP:refs/pull/3/head\""
+                 "git reset -q --hard \"$BASE\""
+                 "git push -q origin main"
+                 (string-append "printf 'HEAD=%s\\nBINDTIP=%s\\n' "
+                                "\"$HEAD_SHA\" \"$BINDTIP\" > \"$ROOT/facts-2.txt\"")
+                 "cd \"$ROOT\""
+                 "git clone -q origin.git subject"
+                 "cd subject"
+                 "git config user.name Test"
+                 "git config user.email test@example.invalid"
+                 (format "git config remote.origin.url 'https://github.com/~a'" slug)))))
 
 (define (read-facts path)
   (for/fold ([acc (hash)])
@@ -480,8 +481,7 @@
   (put-datum (build-path fixtures "validation") (source-validation impl digest))
   (build-phase-2! root)
   (hash-union (hash-union facts-1 (read-facts (build-path root "facts-2.txt")))
-              (hasheq 'subject (build-path root "subject")
-                      'origin (build-path root "origin.git"))
+              (hasheq 'subject (build-path root "subject") 'origin (build-path root "origin.git"))
               #:combine (lambda (a b) b)))
 
 (define world-cache (make-hash))
@@ -490,16 +490,16 @@
 (define (shared-world)
   (call-with-semaphore world-lock
                        (lambda ()
-                         (hash-ref!
-                          world-cache
-                          'binding
-                          (lambda ()
-                            (define root (make-temporary-file "native-binding-world-~a" 'directory))
-                            (define env (fixture-env root "/usr/bin:/bin"))
-                            (parameterize ([current-environment-variables env])
-                              (check-not-false (find-executable-path "git")
-                                               "the fixture must resolve git through PATH")
-                              (build-world! root)))))))
+                         (hash-ref! world-cache
+                                    'binding
+                                    (lambda ()
+                                      (define root
+                                        (make-temporary-file "native-binding-world-~a" 'directory))
+                                      (define env (fixture-env root "/usr/bin:/bin"))
+                                      (parameterize ([current-environment-variables env])
+                                        (check-not-false (find-executable-path "git")
+                                                         "the fixture must resolve git through PATH")
+                                        (build-world! root)))))))
 
 ;; ============================================================
 ;; Logging shims (stateful fake `gh` + argv-logging git forwarder)
@@ -595,7 +595,9 @@
                [index (in-naturals)])
       (define body (cdr entry))
       (put (build-path fixtures-dir (format "~a.json" index))
-           (if (pair? body) (car body) body))
+           (if (pair? body)
+               (car body)
+               body))
       (when (pair? body)
         (put (build-path fixtures-dir (format "~a.2.json" index)) (cadr body)))
       (cons (car entry) index)))
@@ -762,11 +764,7 @@
                     "attempt-8"
                     'attempt-fence
                     4)))
-  (put (build-path campaign
-                   ".planning"
-                   "campaigns"
-                   plan-id
-                   (format "coordinator-w~a.json" wave))
+  (put (build-path campaign ".planning" "campaigns" plan-id (format "coordinator-w~a.json" wave))
        (string-append (json-text journal) "\n")))
 
 ;; ============================================================
@@ -787,33 +785,34 @@
 ;; A case gets its OWN subject copy AND its OWN origin bare repository, so a
 ;; publication push can never be observed by a sibling case.
 (define (copy-case-world! cached root)
-  (run-cp! (list "-a" (path->string (hash-ref cached 'subject)) (path->string (build-path root "repo"))))
-  (run-cp! (list "-a" (path->string (hash-ref cached 'origin)) (path->string (build-path root "origin.git"))))
+  (run-cp!
+   (list "-a" (path->string (hash-ref cached 'subject)) (path->string (build-path root "repo"))))
+  (run-cp!
+   (list "-a" (path->string (hash-ref cached 'origin)) (path->string (build-path root "origin.git"))))
   (build-path root "repo"))
 
 ;; fixtures: list of (route . body) / (route first second), a procedure of world.
 (define (with-world proc #:fixtures [fixtures '()])
   (define cached (shared-world))
   (define root (make-temporary-file "native-binding-case-~a" 'directory))
-  (dynamic-wind
-   void
-   (lambda ()
-     (define repo (copy-case-world! cached root))
-     (define world (hash-set cached 'subject repo))
-     (define campaign (build-path root "campaign"))
-     (define world* (hash-set world 'campaign campaign))
-     (write-journal! campaign #:head (hash-ref world 'head))
-     (define env
-       (install-shims! root
-                       (if (procedure? fixtures)
-                           (fixtures world*)
-                           fixtures)))
-     (parameterize ([current-environment-variables env])
-       (check-not-false (find-executable-path "gh")
-                        "the fixture must resolve gh through PATH")
-       (clear-api-cache!)
-       (proc world* root (build-path root "shim.log"))))
-   (lambda () (delete-directory/files root #:must-exist? #f))))
+  (dynamic-wind void
+                (lambda ()
+                  (define repo (copy-case-world! cached root))
+                  (define world (hash-set cached 'subject repo))
+                  (define campaign (build-path root "campaign"))
+                  (define world* (hash-set world 'campaign campaign))
+                  (write-journal! campaign #:head (hash-ref world 'head))
+                  (define env
+                    (install-shims! root
+                                    (if (procedure? fixtures)
+                                        (fixtures world*)
+                                        fixtures)))
+                  (parameterize ([current-environment-variables env])
+                    (check-not-false (find-executable-path "gh")
+                                     "the fixture must resolve gh through PATH")
+                    (clear-api-cache!)
+                    (proc world* root (build-path root "shim.log"))))
+                (lambda () (delete-directory/files root #:must-exist? #f))))
 
 ;; ============================================================
 ;; Proof capture and the per-case runner
@@ -873,12 +872,10 @@
       (thread (lambda ()
                 (for ([a-job (in-list (reverse bucket))])
                   (define outcome
-                    (with-handlers ([exn:fail?
-                                    (lambda (error)
-                                      (list 'error
-                                            (format "~a: ~a"
-                                                    (object-name error)
-                                                    (exn-message error))))])
+                    (with-handlers
+                        ([exn:fail?
+                          (lambda (error)
+                            (list 'error (format "~a: ~a" (object-name error) (exn-message error))))])
                       (list 'ran (run-job a-job))))
                   (async-channel-put channel (cons (job-label a-job) outcome)))
                 (async-channel-put channel 'lane-done)))))
@@ -930,10 +927,7 @@
        (fail (format "~a raised unexpectedly: ~s" label (cadr outcome)))]
       [else
        (define facts (cadr outcome))
-       (check-outcome! label
-                       (hash-ref facts 'result)
-                       (job-expected a-job)
-                       (hash-ref facts 'records))
+       (check-outcome! label (hash-ref facts 'result) (job-expected a-job) (hash-ref facts 'records))
        ((job-assertions a-job) facts label)])))
 
 ;; ============================================================
@@ -970,18 +964,21 @@
 ;; Action thunks
 ;; ============================================================
 
-(define (review-run world root log
+(define (review-run world
+                    root
+                    log
                     #:campaign [campaign #f]
                     #:output [output #f]
                     #:expected-branch [expected-branch #f])
   (delivery-binding-review! (hash-ref world 'subject)
                             plan-id
                             wave
-                            (or output (build-path (or campaign (hash-ref world 'campaign))
-                                                   ".planning"
-                                                   "campaigns"
-                                                   plan-id
-                                                   "binding-w1"))
+                            (or output
+                                (build-path (or campaign (hash-ref world 'campaign))
+                                            ".planning"
+                                            "campaigns"
+                                            plan-id
+                                            "binding-w1"))
                             #:campaign-root (or campaign (hash-ref world 'campaign))
                             #:expected-branch expected-branch))
 
@@ -989,13 +986,7 @@
   (delivery-binding-ci! (hash-ref world 'subject) number branch head))
 
 (define (merged-run world number head #:source [source evidence-relative])
-  (delivery-binding-merged! (hash-ref world 'subject)
-                            plan-id
-                            wave
-                            number
-                            head
-                            wave-branch
-                            source))
+  (delivery-binding-merged! (hash-ref world 'subject) plan-id wave number head wave-branch source))
 
 ;; binding-ci fixtures: an OPEN same-repo PR at the binding branch tip.
 (define (ci-fixtures world #:state [state "open"] #:merged [merged #f])
@@ -1027,8 +1018,7 @@
                                         #:merge-sha api-merge-sha
                                         #:head-sha head
                                         #:base-sha base))))
-        (cons (route slug "pulls/1/merge")
-              (format "{\"merged\":true,\"sha\":\"~a\"}" api-merge-sha))
+        (cons (route slug "pulls/1/merge") (format "{\"merged\":true,\"sha\":\"~a\"}" api-merge-sha))
         (cons (route slug (format "commits/~a" api-merge-sha))
               (json-text (commit-json api-merge-sha (list base))))
         (cons (route slug "branches/main/protection") (json-text (protection-json)))
@@ -1047,17 +1037,28 @@
 ;; Relative proof cost = the number of trusted-helper loads the proof needs.
 ;; Anything not listed costs the default (one staged-trio read set + its gate).
 (define job-costs
-  (hash "binding-review proves a finalized staged trio through the strict gate" 5
-        "binding-review reports awaiting-review for an absent staging directory" 1
-        "binding-review refuses an incomplete trio and a foreign staging path" 5
-        "binding-ci is green at the exact binding head" 0
-        "binding-ci refuses a pending required check" 0
-        "binding-ci refuses an untrusted check and a missing check" 0
-        "binding-ci refuses a closed binding PR" 0
-        "binding-ci refuses a head that differs from the expected head" 0
-        "binding-merged refuses a closed and unmerged implementation PR" 0
-        "binding-pr publishes once and reuses the PR on resume" 12
-        "binding-pr refuses a re-read PR whose head does not match the publication" 6))
+  (hash "binding-review proves a finalized staged trio through the strict gate"
+        5
+        "binding-review reports awaiting-review for an absent staging directory"
+        1
+        "binding-review refuses an incomplete trio and a foreign staging path"
+        5
+        "binding-ci is green at the exact binding head"
+        0
+        "binding-ci refuses a pending required check"
+        0
+        "binding-ci refuses an untrusted check and a missing check"
+        0
+        "binding-ci refuses a closed binding PR"
+        0
+        "binding-ci refuses a head that differs from the expected head"
+        0
+        "binding-merged refuses a closed and unmerged implementation PR"
+        0
+        "binding-pr publishes once and reuses the PR on resume"
+        12
+        "binding-pr refuses a re-read PR whose head does not match the publication"
+        6))
 
 (define (job* label fixtures thunk expected [assertions no-assertions])
   (job label fixtures (case-thunk thunk) expected (hash-ref job-costs label 4) assertions))
@@ -1089,13 +1090,22 @@
                          #:number [number 2]
                          #:head-token [head-token "@HEAD@"]
                          #:head-ref [head-ref binding-name])
-  (string-append "{\"number\":" (number->string number)
+  (string-append "{\"number\":"
+                 (number->string number)
                  ",\"state\":\"open\",\"merged\":false,\"merged_at\":null"
                  ",\"merge_commit_sha\":null,\"user\":{\"login\":\"pr-author\"}"
-                 ",\"head\":{\"ref\":\"" head-ref "\",\"sha\":\"" head-token
-                 "\",\"repo\":{\"full_name\":\"" slug "\"}}"
-                 ",\"base\":{\"ref\":\"main\",\"sha\":\"" base
-                 "\",\"repo\":{\"full_name\":\"" slug "\"}}}"))
+                 ",\"head\":{\"ref\":\""
+                 head-ref
+                 "\",\"sha\":\""
+                 head-token
+                 "\",\"repo\":{\"full_name\":\""
+                 slug
+                 "\"}}"
+                 ",\"base\":{\"ref\":\"main\",\"sha\":\""
+                 base
+                 "\",\"repo\":{\"full_name\":\""
+                 slug
+                 "\"}}}"))
 
 ;; binding-pr fixtures: no PR exists yet (first run), the created PR is re-read
 ;; from the SAME route, and the second run resolves that PR instead of creating
@@ -1146,32 +1156,27 @@
   (test-case "the S8 CLI refuses missing flags and unsupported actions"
     (check-equal? (delivery-refusal (lambda () (delivery-binding-action! '("binding-review"))))
                   "binding-review requires --repo")
-    (check-equal? (delivery-refusal (lambda ()
-                                      (delivery-binding-action! '("binding-review" "--repo" "/tmp/x"))))
-                  "binding-review requires --output and --campaign-root")
+    (check-equal?
+     (delivery-refusal (lambda () (delivery-binding-action! '("binding-review" "--repo" "/tmp/x"))))
+     "binding-review requires --output and --campaign-root")
     (check-equal? (delivery-refusal (lambda ()
                                       (delivery-binding-action! '("binding-pr" "--repo" "/tmp/x"))))
                   "binding-pr requires --output and --campaign-root")
     (check-equal? (delivery-refusal (lambda ()
                                       (delivery-binding-action! '("binding-ci" "--repo" "/tmp/x"))))
                   "binding-ci requires --pr, --expected-branch and --expected-head")
-    (check-equal? (delivery-refusal (lambda ()
-                                      (delivery-binding-action! '("binding-merge"
-                                                                  "--repo"
-                                                                  "/tmp/x"
-                                                                  "--pr"
-                                                                  "1"))))
-                  "binding-merge requires --pr, --expected-branch, --expected-head and --evidence")
-    (check-equal? (delivery-refusal (lambda ()
-                                      (delivery-binding-action! '("binding-resolve-pr" "--repo" "/tmp/x"))))
+    (check-equal?
+     (delivery-refusal (lambda ()
+                         (delivery-binding-action! '("binding-merge" "--repo" "/tmp/x" "--pr" "1"))))
+     "binding-merge requires --pr, --expected-branch, --expected-head and --evidence")
+    (check-equal? (delivery-refusal
+                   (lambda () (delivery-binding-action! '("binding-resolve-pr" "--repo" "/tmp/x"))))
                   "binding-resolve-pr requires --expected-branch")
-    (check-equal? (delivery-refusal (lambda ()
-                                      (delivery-binding-action! '("binding-publish"
-                                                                  "--repo"
-                                                                  "/tmp/x"))))
-                  (string-append "unsupported action binding-publish; this module implements "
-                                 "binding-review, binding-pr, binding-resolve-pr, binding-ci and "
-                                 "binding-merge only")))
+    (check-equal?
+     (delivery-refusal (lambda () (delivery-binding-action! '("binding-publish" "--repo" "/tmp/x"))))
+     (string-append "unsupported action binding-publish; this module implements "
+                    "binding-review, binding-pr, binding-resolve-pr, binding-ci and "
+                    "binding-merge only")))
 
   (test-case "binding-pr builds Python's exact publication title and body"
     (check-equal? (binding-publish-title plan-id wave "binding/x")
@@ -1202,16 +1207,12 @@
     (lambda (facts label)
       (define payload (ok-value facts))
       (check-equal? (hash-ref payload 'status) expected-status label)
-      (check-equal? (key-names payload)
-                    (or keys
-                        '("binding"
-                          "branch"
-                          "delivery-head-sha"
-                          "implementation-sha"
-                          "merge-sha"
-                          "output"
-                          "status"))
-                    label)
+      (check-equal?
+       (key-names payload)
+       (or
+        keys
+        '("binding" "branch" "delivery-head-sha" "implementation-sha" "merge-sha" "output" "status"))
+       label)
       (check-equal? (mutations (hash-ref facts 'records)) '() "review never mutates")))
 
   (define (merged-happy-assertions facts label)
@@ -1228,15 +1229,19 @@
            '()
            (lambda (world root log)
              (define staging (stage-finalized! world))
-             (hasheq 'payload (delivery-binding-review! (hash-ref world 'subject)
-                                                        plan-id
-                                                        wave
-                                                        staging
-                                                        #:campaign-root (hash-ref world 'campaign)
-                                                        #:expected-branch wave-branch)
-                     'staging (path->string staging)
-                     'merge (hash-ref world 'impl)
-                     'head (hash-ref world 'head)))
+             (hasheq 'payload
+                     (delivery-binding-review! (hash-ref world 'subject)
+                                               plan-id
+                                               wave
+                                               staging
+                                               #:campaign-root (hash-ref world 'campaign)
+                                               #:expected-branch wave-branch)
+                     'staging
+                     (path->string staging)
+                     'merge
+                     (hash-ref world 'impl)
+                     'head
+                     (hash-ref world 'head)))
            'value
            (lambda (facts label)
              (define bundle (ok-value facts))
@@ -1268,64 +1273,61 @@
                                        (staging-path world)
                                        #:campaign-root (hash-ref world 'campaign)))
            'value
-           (review-payload-assertions "awaiting-review"
-                                      '("branch" "output" "status")))
+           (review-payload-assertions "awaiting-review" '("branch" "output" "status")))
      (job* "binding-review refuses a review that does not bind the merge identity"
            '()
            (lambda (world root log)
              (define merge (hash-ref world 'impl))
-             (stage-finalized! world #:review (staged-review merge
-                                                             #:reviewed-sha (make-string 40 #\b)))
+             (stage-finalized! world
+                               #:review (staged-review merge #:reviewed-sha (make-string 40 #\b)))
              (review-run world root log))
            "finalized binding review is not bound to the publication evidence")
      (job* "binding-review refuses a review digest that differs from the evidence"
            '()
            (lambda (world root log)
              (define merge (hash-ref world 'impl))
-             (stage-finalized! world #:review (staged-review merge
-                                                             #:content-digest (make-string 64 #\b)))
+             (stage-finalized! world
+                               #:review (staged-review merge #:content-digest (make-string 64 #\b)))
              (review-run world root log))
            "finalized binding review is not bound to the publication evidence")
      (job* "binding-review refuses a non-APPROVED review verdict"
            '()
            (lambda (world root log)
              (define merge (hash-ref world 'impl))
-             (stage-finalized! world #:review (staged-review merge
-                                                             #:verdict "CHANGES_REQUESTED"))
+             (stage-finalized! world #:review (staged-review merge #:verdict "CHANGES_REQUESTED"))
              (review-run world root log))
            "finalized binding review is not bound to the publication evidence")
-     (job* "binding-review refuses an incomplete trio and a foreign staging path"
-           '()
-           (lambda (world root log)
-             (define staging (stage-finalized! world))
-             (delete-file (build-path staging review-relative))
-             (define incomplete
-               (delivery-refusal
-                (lambda ()
-                  (delivery-binding-review! (hash-ref world 'subject)
-                                            plan-id
-                                            wave
-                                            staging
-                                            #:campaign-root (hash-ref world 'campaign)))))
-             ;; any other directory is not the deterministic staging directory
-             (make-directory* (build-path (hash-ref world 'campaign) "elsewhere"))
-             (define foreign
-               (delivery-refusal
-                (lambda ()
-                  (delivery-binding-review! (hash-ref world 'subject)
-                                            plan-id
-                                            wave
-                                            (build-path (hash-ref world 'campaign) "elsewhere")
-                                            #:campaign-root (hash-ref world 'campaign)))))
-             (list incomplete foreign))
-           'value
-           (lambda (facts label)
-             (check-equal? (ok-value facts)
-                           (list (format "binding staging trio is incomplete or unsafe: ~a-w~a.rktd"
-                                         plan-id
-                                         wave)
-                                 "binding output must be a deterministic campaign staging directory for generation 0")
-                           label)))
+     (job*
+      "binding-review refuses an incomplete trio and a foreign staging path"
+      '()
+      (lambda (world root log)
+        (define staging (stage-finalized! world))
+        (delete-file (build-path staging review-relative))
+        (define incomplete
+          (delivery-refusal (lambda ()
+                              (delivery-binding-review! (hash-ref world 'subject)
+                                                        plan-id
+                                                        wave
+                                                        staging
+                                                        #:campaign-root (hash-ref world 'campaign)))))
+        ;; any other directory is not the deterministic staging directory
+        (make-directory* (build-path (hash-ref world 'campaign) "elsewhere"))
+        (define foreign
+          (delivery-refusal (lambda ()
+                              (delivery-binding-review! (hash-ref world 'subject)
+                                                        plan-id
+                                                        wave
+                                                        (build-path (hash-ref world 'campaign)
+                                                                    "elsewhere")
+                                                        #:campaign-root (hash-ref world 'campaign)))))
+        (list incomplete foreign))
+      'value
+      (lambda (facts label)
+        (check-equal?
+         (ok-value facts)
+         (list (format "binding staging trio is incomplete or unsafe: ~a-w~a.rktd" plan-id wave)
+               "binding output must be a deterministic campaign staging directory for generation 0")
+         label)))
      ;; ------------------------------------------------------------
      ;; binding-ci
      ;; ------------------------------------------------------------
@@ -1335,26 +1337,19 @@
            'value
            (lambda (facts label)
              (define world (shared-world))
-             (check-hashes-equal? (ok-value facts)
-                                  (hasheq 'status
-                                          "green"
-                                          'pr
-                                          3
-                                          'branch
-                                          binding-name
-                                          'head
-                                          (hash-ref world 'bindtip))
-                                  label)
+             (check-hashes-equal?
+              (ok-value facts)
+              (hasheq 'status "green" 'pr 3 'branch binding-name 'head (hash-ref world 'bindtip))
+              label)
              (check-equal? (mutations (hash-ref facts 'records)) '() "binding-ci never mutates")))
      (job* "binding-ci refuses a pending required check"
            (lambda (world)
              (define tip (hash-ref world 'bindtip))
              (fixtures-with (ci-fixtures world)
                             (route slug (check-runs-route tip))
-                            (json-text (check-runs-json
-                                        (list (check-run-json #:sha tip
-                                                              #:status "in_progress"
-                                                              #:conclusion 'null))))))
+                            (json-text (check-runs-json (list (check-run-json #:sha tip
+                                                                              #:status "in_progress"
+                                                                              #:conclusion 'null))))))
            (lambda (world root log) (ci-run world 3 (hash-ref world 'bindtip)))
            "pending, failed, or untrusted check: ci")
      (job* "binding-ci refuses an untrusted check and a missing check"
@@ -1362,14 +1357,12 @@
              (define tip (hash-ref world 'bindtip))
              (fixtures-with (ci-fixtures world)
                             (route slug (check-runs-route tip))
-                            (json-text (check-runs-json
-                                        (list (check-run-json #:sha tip #:app-id 42))))))
+                            (json-text (check-runs-json (list (check-run-json #:sha tip
+                                                                              #:app-id 42))))))
            (lambda (world root log)
              (define tip (hash-ref world 'bindtip))
              (define untrusted (probe (lambda () (ci-run world 3 tip))))
-             (set-fixture! root
-                           (route slug (check-runs-route tip))
-                           (json-text (check-runs-json '())))
+             (set-fixture! root (route slug (check-runs-route tip)) (json-text (check-runs-json '())))
              (define missing (probe (lambda () (ci-run world 3 tip))))
              (hasheq 'untrusted untrusted 'missing missing))
            'value
@@ -1448,8 +1441,7 @@
                                              #:base-sha base)))
                    (cons (route slug (format "commits/~a" api-merge-sha))
                          (json-text (commit-json api-merge-sha (list base))))
-                   (cons (route slug "branches/main/protection")
-                         (json-text (protection-json)))
+                   (cons (route slug "branches/main/protection") (json-text (protection-json)))
                    (cons (route slug (check-runs-route head))
                          (json-text (check-runs-json (list (check-run-json #:sha head)))))
                    (cons (route slug "actions/runs/1001")
@@ -1486,103 +1478,93 @@
      ;; ------------------------------------------------------------
      ;; binding-pr (binding_publish): the ONE non-idempotent POST
      ;; ------------------------------------------------------------
-     (job* "binding-pr publishes once and reuses the PR on resume"
-           pr-fixtures
-           (lambda (world root log)
-             (define repo (hash-ref world 'subject))
-             (define staging (stage-finalized! world))
-             (define first
-               (probe (lambda ()
-                        (delivery-binding-pr! repo
-                                              plan-id
-                                              wave
-                                              staging
-                                              #:campaign-root (hash-ref world 'campaign)))))
-             (define tip (rev-parse repo (format "refs/remotes/origin/~a" binding-name)))
-             (define show (show-commit repo tip))
-             (define second
-               (probe (lambda ()
-                        (delivery-binding-pr! repo
-                                              plan-id
-                                              wave
-                                              staging
-                                              #:campaign-root (hash-ref world 'campaign)))))
-             (hasheq 'first first 'second second 'tip tip 'show show))
-           'value
-           (lambda (facts label)
-             (define bundle (ok-value facts))
-             (define records (hash-ref facts 'records))
-             (define first (hash-ref bundle 'first))
-             (define second (hash-ref bundle 'second))
-             (define tip (hash-ref bundle 'tip))
-             (check-equal? (car first) 'value (format "~a first run: ~s" label first))
-             (check-equal? (car second) 'value (format "~a resume: ~s" label second))
-             (check-hashes-equal? (cadr first)
-                                  (hasheq 'status "opened" 'pr 2 'branch binding-name 'head tip)
-                                  label)
-             (check-hashes-equal? (cadr second)
-                                  (hasheq 'status "exists" 'pr 2 'branch binding-name 'head tip)
-                                  label)
-             ;; resolve-before-create: ONE POST across both runs.
-             (check-equal? (mutations records)
-                           (list (list "api"
-                                       "--hostname"
-                                       "github.com"
-                                       "-X"
-                                       "POST"
-                                       (route slug "pulls")
-                                       "-f"
-                                       "base=main"
-                                       "-f"
-                                       (format "body=~a"
-                                               (binding-publish-body plan-id
-                                                                     wave
-                                                                     tip
-                                                                     binding-name
-                                                                     evidence-relative))
-                                       "-f"
-                                       (format "head=~a" binding-name)
-                                       "-f"
-                                       (format "title=~a"
-                                               (binding-publish-title plan-id wave binding-name))))
-                           "the binding PR POST is Python's exact argv, attempted once")
-             ;; Order: the branch push precedes the POST; the POST precedes the
-             ;; refreshed re-read of the created PR.
-             (define push-at
-               (position-of records
-                            (lambda (record)
-                              (and (equal? (car record) "git")
-                                   (member "push" (cdr record))
-                                   #t))
-                            "push"))
-             (define post-at
-               (position-of records
-                            (lambda (record)
-                              (and (equal? (car record) "gh")
-                                   (equal? (argv-method (cdr record)) "POST")))
-                            "POST"))
-             (check-true (< push-at post-at) "the publication push precedes the PR creation")
-             (check-true (< post-at (position-of records
-                                                 (lambda (record)
-                                                   (gh-read? (route slug "pulls/2") record))
-                                                 "pulls/2"))
-                         "the created PR is re-read after the POST")
-             ;; The publication commit is Python's exact subject and touches
-             ;; EXACTLY the three staged evidence artifacts.
-             (define lines
-               (for/list ([line (in-list (string-split (hash-ref bundle 'show) "\n"))]
-                          #:unless (string=? (string-trim line) ""))
-                 (string-trim line)))
-             (check-equal? (car lines)
-                           (format "W~a binding draft: ~a-w~a" wave plan-id wave)
-                           label)
-             (check-equal? (sort (cdr lines) string<?)
-                           (sort (list review-relative validation-relative evidence-relative)
-                                 string<?)
-                           "the binding publication commit is evidence-only")))
+     (job*
+      "binding-pr publishes once and reuses the PR on resume"
+      pr-fixtures
+      (lambda (world root log)
+        (define repo (hash-ref world 'subject))
+        (define staging (stage-finalized! world))
+        (define first
+          (probe (lambda ()
+                   (delivery-binding-pr! repo
+                                         plan-id
+                                         wave
+                                         staging
+                                         #:campaign-root (hash-ref world 'campaign)))))
+        (define tip (rev-parse repo (format "refs/remotes/origin/~a" binding-name)))
+        (define show (show-commit repo tip))
+        (define second
+          (probe (lambda ()
+                   (delivery-binding-pr! repo
+                                         plan-id
+                                         wave
+                                         staging
+                                         #:campaign-root (hash-ref world 'campaign)))))
+        (hasheq 'first first 'second second 'tip tip 'show show))
+      'value
+      (lambda (facts label)
+        (define bundle (ok-value facts))
+        (define records (hash-ref facts 'records))
+        (define first (hash-ref bundle 'first))
+        (define second (hash-ref bundle 'second))
+        (define tip (hash-ref bundle 'tip))
+        (check-equal? (car first) 'value (format "~a first run: ~s" label first))
+        (check-equal? (car second) 'value (format "~a resume: ~s" label second))
+        (check-hashes-equal? (cadr first)
+                             (hasheq 'status "opened" 'pr 2 'branch binding-name 'head tip)
+                             label)
+        (check-hashes-equal? (cadr second)
+                             (hasheq 'status "exists" 'pr 2 'branch binding-name 'head tip)
+                             label)
+        ;; resolve-before-create: ONE POST across both runs.
+        (check-equal?
+         (mutations records)
+         (list (list "api"
+                     "--hostname"
+                     "github.com"
+                     "-X"
+                     "POST"
+                     (route slug "pulls")
+                     "-f"
+                     "base=main"
+                     "-f"
+                     (format "body=~a"
+                             (binding-publish-body plan-id wave tip binding-name evidence-relative))
+                     "-f"
+                     (format "head=~a" binding-name)
+                     "-f"
+                     (format "title=~a" (binding-publish-title plan-id wave binding-name))))
+         "the binding PR POST is Python's exact argv, attempted once")
+        ;; Order: the branch push precedes the POST; the POST precedes the
+        ;; refreshed re-read of the created PR.
+        (define push-at
+          (position-of records
+                       (lambda (record)
+                         (and (equal? (car record) "git") (member "push" (cdr record)) #t))
+                       "push"))
+        (define post-at
+          (position-of records
+                       (lambda (record)
+                         (and (equal? (car record) "gh") (equal? (argv-method (cdr record)) "POST")))
+                       "POST"))
+        (check-true (< push-at post-at) "the publication push precedes the PR creation")
+        (check-true (< post-at
+                       (position-of records
+                                    (lambda (record) (gh-read? (route slug "pulls/2") record))
+                                    "pulls/2"))
+                    "the created PR is re-read after the POST")
+        ;; The publication commit is Python's exact subject and touches
+        ;; EXACTLY the three staged evidence artifacts.
+        (define lines
+          (for/list ([line (in-list (string-split (hash-ref bundle 'show) "\n"))]
+                     #:unless (string=? (string-trim line) ""))
+            (string-trim line)))
+        (check-equal? (car lines) (format "W~a binding draft: ~a-w~a" wave plan-id wave) label)
+        (check-equal? (sort (cdr lines) string<?)
+                      (sort (list review-relative validation-relative evidence-relative) string<?)
+                      "the binding publication commit is evidence-only")))
      (job* "binding-pr refuses a re-read PR whose head does not match the publication"
-           (lambda (world)
-             (pr-fixtures world #:head-ref "campaign/other"))
+           (lambda (world) (pr-fixtures world #:head-ref "campaign/other"))
            (lambda (world root log)
              (delivery-binding-pr! (hash-ref world 'subject)
                                    plan-id

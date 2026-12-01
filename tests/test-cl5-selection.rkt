@@ -94,18 +94,19 @@
     (define module-rel "extensions/gsd/wave-status.rkt")
     (define source (file->string (build-path repo-root module-rel)))
     (define calls '())
-    (define (record! kind detail) (set! calls (cons (list kind detail) calls)) #t)
+    (define (record! kind detail)
+      (set! calls (cons (list kind detail) calls))
+      #t)
     (dynamic-wind
      void
      (lambda ()
        (make-directory* (build-path tree "extensions" "gsd"))
-       (call-with-output-file (build-path tree module-rel)
-                              (lambda (out) (display source out)))
+       (call-with-output-file (build-path tree module-rel) (lambda (out) (display source out)))
        (parameterize ([current-admission-refresh (lambda (wt) (record! 'refresh (path->string wt)))]
                       [current-derived-restore (lambda (wt) (record! 'restore (path->string wt)))]
                       [current-case-runner
                        (lambda (wt case #:label label)
-                         (record! 'run (list label (file->string (build-path wt module-rel)))) )])
+                         (record! 'run (list label (file->string (build-path wt module-rel)))))])
          (define case (selection-case 'D5))
          (define original (apply-case! tree case))
          ((current-admission-refresh) tree)
@@ -116,7 +117,10 @@
        (check-equal? (length (filter (lambda (kind) (eq? kind 'refresh)) kinds)) 1)
        (check-equal? (length (filter (lambda (kind) (eq? kind 'restore)) kinds)) 1)
        ;; The refresh ran while the injected text was present.
-       (define run-entry (for/first ([c (in-list calls)] #:when (eq? (car c) 'run)) c))
+       (define run-entry
+         (for/first ([c (in-list calls)]
+                     #:when (eq? (car c) 'run))
+           c))
        (check-true (string-contains? (second (second run-entry)) "silent fallback"))
        (check-equal? (file->string (build-path tree module-rel)) source))
      (lambda () (delete-directory/files tree))))
@@ -171,8 +175,7 @@
      (lambda ()
        (make-directory* (build-path repo "tests"))
        (for ([rel (in-list (list "tests/.quick-admission.rktd" "tests/.coverage-manifest.json"))])
-         (call-with-output-file (build-path repo rel)
-                                (lambda (out) (display "original\n" out))))
+         (call-with-output-file (build-path repo rel) (lambda (out) (display "original\n" out))))
        (define (git . args)
          (define-values (exit-code o e)
            (let-values ([(proc out in err)
@@ -199,5 +202,4 @@
        (check-equal? (git "status" "--porcelain") "")
        (check-equal? (file->string (build-path repo "tests/.quick-admission.rktd")) "original\n")
        (check-equal? (git "diff" "--cached" "--name-only") ""))
-     (lambda () (delete-directory/files repo))))
-)
+     (lambda () (delete-directory/files repo)))))

@@ -419,28 +419,26 @@
               "git add -A"
               "git commit -q -m 'later review edit'")
         '()))
-  (run-script!
-   root
-   "build-2.sh"
-   (append
-    script-preamble
-    (list "cd work"
-          "BASE=$(sed -n 's/^BASE=//p' \"$ROOT/facts-1.txt\")"
-          "SQUASH=$(git rev-parse main)")
-    publication-lines
-    (list "PUB=$(git rev-parse HEAD)")
-    drift-lines
-    (list "git push -q origin main"
-          "cd \"$ROOT\""
-          "git clone -q origin.git subject"
-          "cd subject"
-          "git config user.name Test"
-          "git config user.email test@example.invalid"
-          (format "git config remote.origin.url 'https://github.com/~a'" slug)
-          (format "git config 'url.~a.insteadOf' 'https://github.com/~a'"
-                  (path->string (build-path root "origin.git"))
-                  slug)
-          "printf 'PUB=%s\\n' \"$PUB\" > \"$ROOT/facts-2.txt\""))))
+  (run-script! root
+               "build-2.sh"
+               (append script-preamble
+                       (list "cd work"
+                             "BASE=$(sed -n 's/^BASE=//p' \"$ROOT/facts-1.txt\")"
+                             "SQUASH=$(git rev-parse main)")
+                       publication-lines
+                       (list "PUB=$(git rev-parse HEAD)")
+                       drift-lines
+                       (list "git push -q origin main"
+                             "cd \"$ROOT\""
+                             "git clone -q origin.git subject"
+                             "cd subject"
+                             "git config user.name Test"
+                             "git config user.email test@example.invalid"
+                             (format "git config remote.origin.url 'https://github.com/~a'" slug)
+                             (format "git config 'url.~a.insteadOf' 'https://github.com/~a'"
+                                     (path->string (build-path root "origin.git"))
+                                     slug)
+                             "printf 'PUB=%s\\n' \"$PUB\" > \"$ROOT/facts-2.txt\""))))
 
 (define (build-world! root variant)
   (build-world-phase-1! root variant)
@@ -1072,19 +1070,16 @@
 
 (test-case "status refuses a malformed origin/main head and an absent or non-single-parent publication"
   (check-jobs!
-   (list (job* "malformed-main"
-               'happy
-               "malformed origin/main head"
-               status-run
-               #:override-main "not-a-sha")
-         (job* "absent-publication"
-               'no-publication
-               (format "W~a verified; delivery pending: protected campaign binding is absent" wave)
-               status-run)
-         (job* "non-single-parent"
-               'merge-publication
-               "binding publication is not a single-parent protected commit"
-               status-run))))
+   (list
+    (job* "malformed-main" 'happy "malformed origin/main head" status-run #:override-main "not-a-sha")
+    (job* "absent-publication"
+          'no-publication
+          (format "W~a verified; delivery pending: protected campaign binding is absent" wave)
+          status-run)
+    (job* "non-single-parent"
+          'merge-publication
+          "binding publication is not a single-parent protected commit"
+          status-run))))
 
 (test-case "status refuses receipt, campaign, implementation, publication and trio mismatches"
   (define ancestry-refusal
