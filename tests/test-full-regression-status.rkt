@@ -4,9 +4,22 @@
 ;; @suite fast
 ;; @boundary unit
 
-(require rackunit
+(require racket/file
+         racket/path
+         racket/string
+         json
+         rackunit
          rackunit/text-ui
+         (prefix-in reporting: (file "../scripts/run-tests/reporting.rkt"))
          "../scripts/run-tests/full-regression-status.rkt")
+
+;; repo root anchor (tests/ -> checkout root), used by the workflow pin.
+(define this-file
+  (let ([src (syntax-source #'here)])
+    (cond
+      [(path? src) (simplify-path (path->complete-path src))]
+      [else (simplify-path (find-system-path 'run-file))])))
+(define repo-root (simplify-path (build-path (path-only this-file) 'up)))
 
 (define (record name
                 #:verdict [verdict "pass"]
@@ -22,7 +35,8 @@
     (for/list ([i (in-range files)])
       (hasheq 'path
               (if (and per-file-duplicate (= i 1))
-                  "tests/generated-duplicate.rkt"
+                  ;; repeat record 0's path: a genuine duplicate
+                  (format "tests/generated-~a-0.rkt" name)
                   (format "tests/generated-~a-~a.rkt" name i))
               'category
               (cond
@@ -170,25 +184,35 @@
     ;; job's authority are unchanged.
 
     (test-case "inconsistent totals are malformed, never pass"
-      ;; pass=1 + fail=0 + timeout=0 + skip=0 != file_count=3
-      (define shards (list (record "shard-inconsistent" #:files 3)))
+      ;; verdict pass -> pass=file_count=3, plus fail=1: 3+1 != 3.
+      (define shards
+        (append (passing-records "shard" 5) (list (record "shard-inconsistent" #:files 3 #:fail 1))))
       (define result (summary #:shards shards))
       (check-equal? (status result) "timeout")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "timeout")
+      (check-not-false (member "malformed" (json-ref (lane result 'linux_shards) 'record_verdicts))
+                       "the inconsistent record itself must classify as malformed")
       (check-true (pair? (json-ref (lane result 'linux_shards) 'reasons))
                   "count reconciliation failure must be recorded as a reason"))
 
     (test-case "absent per-file evidence is malformed, never pass"
-      (define shards (list (record "shard-nofiles" #:with-per-file #f)))
+      (define shards
+        (append (passing-records "shard" 5) (list (record "shard-nofiles" #:with-per-file #f))))
       (define result (summary #:shards shards))
       (check-equal? (status result) "timeout")
-      (check-equal? (json-ref (lane result 'linux_shards) 'status) "timeout"))
+      (check-equal? (json-ref (lane result 'linux_shards) 'status) "timeout")
+      (check-not-false (member "malformed" (json-ref (lane result 'linux_shards) 'record_verdicts))
+                       "the per-file-less record itself must classify as malformed"))
 
     (test-case "duplicate per-file paths are malformed, never pass"
-      (define shards (list (record "shard-dupfile" #:files 2 #:per-file-duplicate #t)))
+      (define shards
+        (append (passing-records "shard" 5)
+                (list (record "shard-dupfile" #:files 2 #:per-file-duplicate #t))))
       (define result (summary #:shards shards))
       (check-equal? (status result) "timeout")
-      (check-equal? (json-ref (lane result 'linux_shards) 'status) "timeout"))
+      (check-equal? (json-ref (lane result 'linux_shards) 'status) "timeout")
+      (check-not-false (member "malformed" (json-ref (lane result 'linux_shards) 'record_verdicts))
+                       "the duplicate-path record itself must classify as malformed"))
 
     (test-case "missing head sha identity is rejected"
       (define shards
@@ -228,7 +252,46 @@
                  (list (record "platform" #:head-sha "40bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
                  #:expected-sha "40bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
       (check-equal? (status result) "pass")
-      (check-equal? (json-ref (lane result 'linux_shards) 'status) "pass"))))
+      (check-equal? (json-ref (lane result 'linux_shards) 'status) "pass"))
+
+    ;; Audit-Fixture #10074 (TEST-F02 review): the aggregator default is
+    ;; fail-open (identity check skipped without --expected-sha), so the
+    ;; workflow wiring IS the enforcement — pin it like the other CI
+    ;; drift contracts.
+    (test-case "full-regression workflow passes --expected-sha github.sha"
+      (define workflow-text
+        (file->string (build-path repo-root ".github" "workflows" "full-regression.yml")))
+      (check-true (string-contains? workflow-text "--expected-sha \"${{ github.sha }}\"")
+                  "full-regression.yml must pin the aggregator to the run's head SHA"))
+
+    ;; Audit-Fixture #10074 (TEST-F02 review): producer-side attestation —
+    ;; write-json-results! injects run_summary.run_sha from #:head-sha,
+    ;; defaulting to "unknown" outside a git identity.
+    (test-case "producer attests run_summary.run_sha from #:head-sha"
+      (define out (make-temporary-file "q-l4-sha-~a.json"))
+      (dynamic-wind void
+                    (lambda ()
+                      (reporting:write-json-results! out
+                                                     (list)
+                                                     #:head-sha
+                                                     "40dddddddddddddddddddddddddddddddddddddddd")
+                      (define payload (call-with-input-file out read-json))
+                      (check-equal? (json-ref (json-ref payload 'run_summary) 'run_sha #f)
+                                    "40dddddddddddddddddddddddddddddddddddddddd"))
+                    (lambda ()
+                      (with-handlers ([exn:fail? void])
+                        (delete-directory/files out)))))
+
+    (test-case "producer without git identity attests unknown"
+      (define out (make-temporary-file "q-l4-sha-~a.json"))
+      (dynamic-wind void
+                    (lambda ()
+                      (reporting:write-json-results! out (list) #:head-sha #f)
+                      (define payload (call-with-input-file out read-json))
+                      (check-equal? (json-ref (json-ref payload 'run_summary) 'run_sha #f) "unknown"))
+                    (lambda ()
+                      (with-handlers ([exn:fail? void])
+                        (delete-directory/files out)))))))
 
 (module+ test
   (define failures (run-tests suite))

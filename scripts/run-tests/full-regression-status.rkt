@@ -124,7 +124,8 @@
         (json-ref (json-ref (lane-record-payload record) 'run_summary (hasheq)) 'run_sha #f))
       (unless (and (string? sha) (string=? sha expected-sha))
         (set! identity-violated? #t)
-        (add-reason! (format "evidence head sha identity mismatch: ~a"
+        (add-reason! (format "evidence head sha ~a: ~a"
+                             (if (string? sha) "mismatch" "missing")
                              (lane-record-source record))))))
   ;; Audit-Fixture #10074 (TEST-F02): the same shard identity must never
   ;; appear on two records — duplicated evidence re-presents one run as two.
