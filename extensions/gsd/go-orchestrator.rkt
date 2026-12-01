@@ -256,30 +256,37 @@
   ;; re-counted (totals live in the durable record).
   (define-values (budget-proceed? budget-refreshed-record budget-refusal)
     (resume-after-budget-pause! base-dir plan-id record))
+  ;; Audit-Fixture GSD-F1 (#10063): the budget refusal must be TERMINAL.
+  ;; This cond used to sit in statement position — the denial result was
+  ;; constructed and discarded, and sequencing fell through to the
+  ;; freshness check, the durable build-identity stamp, and full campaign
+  ;; execution, so a paused campaign kept dispatching model turns. All
+  ;; downstream work is now nested inside the proceed branch.
   (cond
     [(not budget-proceed?) (campaign-result 'error '() budget-refusal)]
-    [budget-refreshed-record (set! record budget-refreshed-record)]
-    [else (void)])
-  (define freshness ((current-gsd-freshness-check) base-dir))
-  (cond
-    [(and (freshness-stale? freshness) (not allow-stale?))
-     (campaign-result 'error '() (freshness-refusal-message freshness))]
     [else
-     (when (freshness-offline-warning freshness)
-       (log-warning "~a" (freshness-offline-warning freshness)))
-     (when (and allow-stale? (freshness-stale? freshness))
-       (set-campaign-record-stale-override! record #t)
-       (log-warning
-        "gsd freshness: stale override accepted — recording stale-override: true (running ~a, checkout ~a)"
-        (freshness-running-version freshness)
-        (or (freshness-checkout-version freshness) "?")))
-     ;; Every campaign record identifies the exact build that produced it.
-     (stamp-campaign-build-identity! record base-dir)
-     (execute-stamped-campaign-request! request
-                                        run-prompt
-                                        record
-                                        freshness
-                                        #:lease-owner lease-owner)]))
+     (when budget-refreshed-record
+       (set! record budget-refreshed-record))
+     (define freshness ((current-gsd-freshness-check) base-dir))
+     (cond
+       [(and (freshness-stale? freshness) (not allow-stale?))
+        (campaign-result 'error '() (freshness-refusal-message freshness))]
+       [else
+        (when (freshness-offline-warning freshness)
+          (log-warning "~a" (freshness-offline-warning freshness)))
+        (when (and allow-stale? (freshness-stale? freshness))
+          (set-campaign-record-stale-override! record #t)
+          (log-warning
+           "gsd freshness: stale override accepted — recording stale-override: true (running ~a, checkout ~a)"
+           (freshness-running-version freshness)
+           (or (freshness-checkout-version freshness) "?")))
+        ;; Every campaign record identifies the exact build that produced it.
+        (stamp-campaign-build-identity! record base-dir)
+        (execute-stamped-campaign-request! request
+                                           run-prompt
+                                           record
+                                           freshness
+                                           #:lease-owner lease-owner)])]))
 
 (define (execute-stamped-campaign-request! request
                                            run-prompt

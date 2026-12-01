@@ -123,7 +123,7 @@
 ((file . "extensions/gsd/go-orchestrator.rkt")
  (recorded-at
   .
-  "GSD execution robustness: lease-owned tracker sweep; 1692 lines / 11 defines; below 1700")
- (line-count . 1692)
+  "GSD execution robustness: lease-owned tracker sweep; 1692 lines / 11 defines; below 1700. Audit-Fixture #10063 re-record: budget refusal gate made terminal (downstream work nested in the proceed branch); 1699 lines / 11 defines, below unchanged 1700.")
+ (line-count . 1699)
  (top-level-define-count . 11)
  (w7-target-max-lines . 1700))
