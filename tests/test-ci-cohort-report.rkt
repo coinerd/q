@@ -3,7 +3,6 @@
 ;; @speed fast
 ;; @suite testing
 ;; @boundary unit
-;; @isolation none
 ;; W4: Synthetic tests for cohort-report.rkt — reproducible 20-PR cohort evidence.
 ;;
 ;; Tests cover: exactly 20 SHAs, fewer than 20 (rejected and accepted with

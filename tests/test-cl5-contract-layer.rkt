@@ -1,6 +1,6 @@
 #lang racket
 
-;; @suite default  ;; @speed medium
+;; @suite default  ;; @speed slow
 ;; @boundary unit
 
 ;; tests/test-cl5-contract-layer.rkt — CL5 F3 contract-layer integration.

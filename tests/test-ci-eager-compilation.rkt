@@ -2,7 +2,7 @@
 
 ;; @speed fast
 ;; @suite fast
-;; @isolation offline
+;; @isolation process
 ;; @boundary integration
 
 ;; W2 (v1.00.30) — eager compilation containment (issue #9688).

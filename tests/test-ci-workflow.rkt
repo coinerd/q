@@ -12,7 +12,7 @@
 ;; canonical version for each action. A lane pinned to a SHA must pin
 ;; the SAME SHA as the release lanes, and a superseded ref (checkout
 ;; v5, download-artifact v7, upload-artifact v4) must not survive
-;; anywhere. Test-facing mutable tags (@v7, @v8) are out of scope here.
+;; anywhere. Test-facing mutable tags (v7, v8) are out of scope here.
 ;; Composite actions (.github/actions/*) are held to the same
 ;; one-canonical-SHA policy (#9883: dependabot bumped every workflow lane
 ;; to download-artifact v8.0.2 while a composite action kept v8.0.1).

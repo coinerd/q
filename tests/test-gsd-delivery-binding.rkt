@@ -26,7 +26,7 @@
 ;; route coexist. A `git` forwarder logs argv too, so the ORDER of the push, the
 ;; worktree build and the PR creation POST is provable from one log.
 ;;
-;; `@HEAD@` in a fixture body is substituted by the shim with the case repo's
+;; The at-delimited HEAD placeholder in a fixture body is substituted by the shim with the case repo's
 ;; `refs/remotes/origin/<binding branch>` tip: the publication commit SHA is
 ;; only known at run time, and the fake GitHub must echo the real one.
 ;;

@@ -2,7 +2,7 @@
 
 ;; @suite gsd
 ;; @speed fast
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-wave-doc-lint.rkt
 ;; BUG-0041 (campaign W4): wave-doc lint at /go entry with recorded
 ;; verdicts. W0 pinned the ABSENCE of the seam; this suite verifies the

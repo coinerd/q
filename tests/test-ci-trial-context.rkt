@@ -4,7 +4,7 @@
 ;; @suite workflows
 ;; @boundary integration
 ;; @isolation temp-dir
-;; @mutates temp-dir
+;; @mutates temp
 ;; @timeout 180
 
 ;; tests/test-ci-trial-context.rkt — testing-framework refactor §11.5.

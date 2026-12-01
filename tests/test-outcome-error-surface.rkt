@@ -2,7 +2,7 @@
 
 ;; @suite gsd
 ;; @speed fast
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-outcome-error-surface.rkt
 ;; BUG-0043 fix verification (this release W2; flips the W0 pin).
 ;;

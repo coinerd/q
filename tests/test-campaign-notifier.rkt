@@ -2,7 +2,7 @@
 
 ;; @suite gsd
 ;; @speed fast
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-campaign-notifier.rkt
 ;; BUG-0040 (this release W6): the W0 characterization pin FLIPPED.
 ;;

@@ -4,7 +4,7 @@
 ;; @suite workflows
 ;; @boundary unit
 ;; @isolation temp-dir
-;; @mutates temp-dir
+;; @mutates temp
 ;; @covers scripts/ci/observed-environment.rkt
 ;; @covers .github/workflows/ci.yml
 
