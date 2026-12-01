@@ -101,6 +101,16 @@
               (lambda ()
                 ((dynamic-require '"../llm/anthropic.rkt" 'make-anthropic-provider)
                  (hash 'api-key "test-key" 'base-url url 'model "conformance-model"))))
+        ;; Audit-Fixture #10070 (PROV-F03): the Kimi path rides
+        ;; anthropic-do-http-request via provider-name "kimi-coding".
+        (list "kimi-coding"
+              (lambda ()
+                ((dynamic-require '"../runtime/provider/provider-factory.rkt"
+                                  'create-provider-for-name)
+                 "kimi-coding"
+                 url
+                 "test-key"
+                 "conformance-model")))
         (list "azure-openai"
               (lambda ()
                 ((dynamic-require '"../llm/azure-openai.rkt" 'make-azure-openai-provider)
@@ -143,6 +153,13 @@
 (define (body-read-entries recorded)
   (filter (lambda (h) (eq? (hash-ref h 'kind #f) 'body-read)) recorded))
 
+;; Audit-Fixture #10070 (PROV-F03): eager request-budget and TTFB entries.
+(define (request-budget-entries recorded)
+  (filter (lambda (h) (eq? (hash-ref h 'kind #f) 'request-budget)) recorded))
+
+(define (connect-ttfb-entries recorded)
+  (filter (lambda (h) (eq? (hash-ref h 'kind #f) 'connect-ttfb)) recorded))
+
 ;; ————————————————————————————————————————————————————————————
 ;; Conformance matrix
 ;; ————————————————————————————————————————————————————————————
@@ -176,6 +193,12 @@
         (hash-ref entry 'total)))
 
 (define (check-stream-conformance fixture-name parametrize expected-args expected-body)
+  ;; Audit-Fixture #10070 (PROV-F03): expected-request / expected-ttfb pin
+  ;; the eager budgets each adapter must hand the shared boundary. F1's
+  ;; values (900 / 120 / 600) are pairwise-distinct sentinels so a dropped
+  ;; or swapped field cannot accidentally pass.
+  (define expected-request (if (string=? fixture-name "F1") 900 90))
+  (define expected-ttfb (if (string=? fixture-name "F1") 120 90))
   (unless observer-landed?
     (observer-missing-error))
   (define peer (make-local-peer))
@@ -187,16 +210,24 @@
                      (define provider (make))
                      (define stream-obs (stream-entries (observe-stream provider)))
                      (define body-obs (body-read-entries (observe-send provider)))
-                     (list name stream-obs body-obs)))))
+                     (define req-obs (request-budget-entries (observe-send provider)))
+                     (define ttfb-obs (connect-ttfb-entries (observe-send provider)))
+                     (list name stream-obs body-obs req-obs ttfb-obs)))))
   (define baseline #f)
   (for ([entry (in-list results)])
     (define name (car entry))
     (define stream-obs (cadr entry))
     (define body-obs (caddr entry))
+    (define req-obs (list-ref entry 3))
+    (define ttfb-obs (list-ref entry 4))
+    ;; Audit-Fixture #10070 (PROV-F03): the kimi path is EAGER by design
+    ;; (kimi-eager-stream-chunks — no SSE mechanism), so it asserts the
+    ;; body/request/TTFB budgets below but not the stream entries.
+    (define expect-stream? (not (equal? name "kimi-coding")))
     (check-true
-     (pair? stream-obs)
+     (or (not expect-stream?) (pair? stream-obs))
      (format "~a ~a: the shared stream mechanism must observe one entry" fixture-name name))
-    (when (pair? stream-obs)
+    (when (and expect-stream? (pair? stream-obs))
       (define args (mechanism-args (car stream-obs)))
       (cond
         [(not baseline) (set! baseline args)]
@@ -212,7 +243,22 @@
     (when (pair? body-obs)
       (check-equal? (hash-ref (car body-obs) 'read-timeout #f)
                     expected-body
-                    (format "~a: ~a body-read budget" fixture-name name))))
+                    (format "~a: ~a body-read budget" fixture-name name)))
+    ;; Audit-Fixture #10070 (PROV-F03): the eager request and TTFB budgets
+    ;; must arrive at the shared boundary resolved from the same policy.
+    (check-true
+     (pair? req-obs)
+     (format "~a ~a: the request-budget mechanism must observe one entry" fixture-name name))
+    (when (pair? req-obs)
+      (check-equal? (hash-ref (car req-obs) 'budget #f)
+                    expected-request
+                    (format "~a: ~a eager request budget" fixture-name name)))
+    (check-true (pair? ttfb-obs)
+                (format "~a ~a: the connect-ttfb mechanism must observe one entry" fixture-name name))
+    (when (pair? ttfb-obs)
+      (check-equal? (hash-ref (car ttfb-obs) 'ttfb #f)
+                    expected-ttfb
+                    (format "~a: ~a eager TTFB budget" fixture-name name))))
   (peer 'stop))
 
 (test-case "F1 conformance: legacy request=900 sse-read=600 across all adapters"

@@ -76,13 +76,17 @@
   ;; timeout input (RL-3). The eager-body budget comes from the policy
   ;; (explicit body-read > legacy sse-read > 120 fallback), replacing the
   ;; direct legacy-sse-read read of v1.00.05 W1.
-  (define read-timeout
-    (request-network-policy-body-read-budget-secs
-     (resolve-request-network-policy-for-model model-name)))
+  ;; Audit-Fixture #10070 (PROV-F03): the eager request-budget and TTFB
+  ;; windows were dropped here (read-only) — anthropic AND the kimi-coding
+  ;; path through this constructor fell back to the shared defaults instead
+  ;; of the resolved policy. All three resolved fields now propagate.
+  (define policy (resolve-request-network-policy-for-model model-name))
   (make-provider-http-request url-str
                               headers
                               (jsexpr->bytes body)
-                              #:read-timeout read-timeout
+                              #:timeout (request-network-policy-request-budget-secs policy)
+                              #:connect-timeout (request-network-policy-connect-ttfb-secs policy)
+                              #:read-timeout (request-network-policy-body-read-budget-secs policy)
                               #:status-checker
                               (lambda (sl rb) (check-provider-status! "Anthropic" sl rb))))
 

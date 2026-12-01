@@ -322,8 +322,14 @@
                                     #:status-checker [status-checker #f])
   ;; v1.00.13 W2 (#9466): body-read budget observation for the cross-adapter
   ;; conformance harness (RL-10/AC-3). Zero overhead when unset.
+  ;; Audit-Fixture #10070 (PROV-F03): the eager request-budget and TTFB
+  ;; budgets join the observation, so adapters that drop resolved policy
+  ;; fields at this boundary are caught by the conformance harness instead
+  ;; of silently falling back to defaults.
   (define observer (current-request-mechanism-observer))
   (when observer
+    (observer (hasheq 'kind 'request-budget 'budget timeout-secs))
+    (observer (hasheq 'kind 'connect-ttfb 'ttfb connect-timeout-secs))
     (observer
      (hasheq 'kind 'body-read 'read-timeout (or read-timeout-secs http-read-timeout-default))))
   (define-values (host path-str port ssl?) (parse-provider-url url-str))
