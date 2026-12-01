@@ -24,6 +24,6 @@
 (define (fast-inventory-file? path)
   (and (member path (fast-inventory-files)) #t))
 
-;; Per-file metadata (@speed/@suite/@boundary/@covers ...) as a hash.
+;; Per-file metadata (speed/suite/boundary/covers annotations) as a hash.
 (define (fast-inventory-metadata path)
   (get-file-metadata path))

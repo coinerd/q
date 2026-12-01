@@ -6,7 +6,7 @@
 ;; scripts/validate-plan.rkt, the shared kernel in wave-executor.rkt,
 ;; and /go's coordinator all rely on. Restored after the file was lost
 ;; (never committed) in a previous attempt — committed immediately.
-;; Tags: @fast @isolated
+;; Tags: fast, isolated (process).
 
 (require rackunit
          (file "../extensions/gsd/wave-status.rkt")) ; repo-relative, robust under raco test

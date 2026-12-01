@@ -2,7 +2,7 @@
 ;; @covers extensions/gsd/reconciliation-checkpoint.rkt
 ;; @speed fast
 ;; @suite gsd
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-gsd-reconciliation-checkpoint.rkt
 ;; v1.00.33 W0 (BUG-0074 wiring): the post-DONE tracker reconciliation
 ;; checkpoint. tracker-reconciliation.rkt is already covered by

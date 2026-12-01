@@ -2,7 +2,7 @@
 
 ;; @suite gsd
 ;; @speed fast
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-campaign-infra-retry-config.rkt — BUG-0067 settings wiring.
 ;;
 ;; policy.rkt documented "Settings key: gsd.campaign-infra-retries" since

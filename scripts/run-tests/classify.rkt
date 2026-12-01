@@ -34,7 +34,7 @@
          metadata-bool
          metadata-line-match
          get-file-metadata
-         ;; Schema v1 + report-only lint (W1)
+         ;; Schema v1 + enforced metadata lint
          metadata-schema-version
          schema-known-tags
          schema-reserved-tags
@@ -52,6 +52,7 @@
          summarize-findings
          findings->jsexpr
          lint-summary->jsexpr
+         lint-exit-code
          print-lint-report
          ;; Canonical test-file discovery + deterministic inventory (W2)
          sha256-hex
@@ -282,14 +283,15 @@
                         (if (or suite speed) 'explicit 'heuristic))]))))
 
 ;; ============================================================
-;; Metadata schema (v1) and report-only lint (W1)
+;; Metadata schema (v1) and enforced lint
 ;; ============================================================
 ;;
 ;; The declarative metadata contract was previously implicit and unenforced.
 ;; Schema v1 makes it explicit: a fixed tag vocabulary, allowed values per
 ;; tag, required tags, and a single canonical @isolation vocabulary. The lint
-;; is REPORT-ONLY in W1 (the CLI mode always exits 0); enforcement is
-;; deferred to W3. Documented in docs/TEST_CONVENTIONS.md.
+;; is ENFORCED (Audit-Fixture #10061): invalid findings fail with exit 1
+;; through the shared lint-exit-code verdict; missing required tags warn
+;; without failing. Documented in docs/TEST_CONVENTIONS.md.
 
 (define metadata-schema-version 1)
 
@@ -712,10 +714,11 @@
           'per_area
           (hash-ref s 'per_area)))
 
-;; ---- Report-only CLI lint (W1) ----
+;; ---- Metadata lint report ----
 ;; Prints per-file findings (errors and warnings; info findings stay in the
-;; structured result) and an aggregate with per-area counts. ALWAYS exits 0
-;; in this wave; enforcement is deferred to W3.
+;; structured result) and an aggregate with per-area counts. Returns the
+;; summary; every consuming CLI exits through lint-exit-code below so the
+;; blocking verdict is identical in all invocation modes.
 
 (define (print-lint-report files)
   (define results (validate-files files))
@@ -756,6 +759,14 @@
             (hash-ref a 'missing_required)
             (hash-ref a 'files)))
   s)
+
+;; lint-exit-code : lint-summary? -> (integer-in 0 1)
+;;   THE shared lint verdict (Audit-Fixture #10061): any invalid finding
+;;   fails (exit 1); warnings (e.g. missing required tags) never do. The
+;;   direct CLI, the runner, and the compatibility facade all exit through
+;;   this one function so the blocking gate cannot drift between modes.
+(define (lint-exit-code summary)
+  (if (> (hash-ref summary 'invalid_count 0) 0) 1 0))
 
 ;; ============================================================
 ;; Canonical test-file discovery (W2) — the ONE repository-owned
@@ -1482,7 +1493,7 @@
 ;; ============================================================
 
 ;; All metadata parsing routes through the schema-aware parser above (see
-;; `validate-file` for schema v1 and the report-only lint). Heuristic
+;; `validate-file` for schema v1 and the enforced metadata lint). Heuristic
 ;; (filename/path-based) classification results are labeled 'heuristic rather
 ;; than 'explicit so downstream reports can distinguish declarative metadata
 ;; from heuristic fallbacks.
@@ -1766,7 +1777,9 @@
         (resolve-repository-root)))
   (cond
     [inventory? (emit-metadata-inventory-json #:root root)]
-    [lint? (print-lint-report (discover-metadata-files #:root root))]
+    [lint?
+     (define summary (print-lint-report (discover-metadata-files #:root root)))
+     (exit (lint-exit-code summary))]
     [else
      (eprintf
       "usage: racket scripts/run-tests/classify.rkt [--metadata-inventory-json | --lint-metadata] [--root <dir>]\n")

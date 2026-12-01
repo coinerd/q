@@ -2,7 +2,7 @@
 
 ;; @speed fast
 ;; @suite arch
-;; @boundary architecture
+;; @boundary unit
 
 ;; tests/test-request-policy-architecture.rkt
 ;; Unification (RL-1..RL-3/RL-10, AC-1/AC-2): architecture gate for request

@@ -2,7 +2,7 @@
 
 ;; @suite gsd
 ;; @speed fast
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-campaign-cost-tracking.rkt
 ;; BUG-0039 characterization pin (this release W0) — FLIPPED by W5 (next release).
 ;;

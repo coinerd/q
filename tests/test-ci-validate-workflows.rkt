@@ -4,7 +4,7 @@
 ;; @suite workflows
 ;; @boundary unit
 ;; @isolation temp-dir
-;; @mutates temp-dir
+;; @mutates temp
 ;; @timeout 180
 
 ;; tests/test-ci-validate-workflows.rkt — testing-framework refactor §11.5.

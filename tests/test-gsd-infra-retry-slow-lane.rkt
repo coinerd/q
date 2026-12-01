@@ -2,7 +2,7 @@
 
 ;; @suite gsd
 ;; @speed fast
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-gsd-infra-retry-slow-lane.rkt — BUG-0067 pure seams.
 ;;
 ;; The launch-day incidents of this campaign (campaign 6ae3ac51): three api.z.ai

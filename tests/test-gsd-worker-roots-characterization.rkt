@@ -2,7 +2,7 @@
 
 ;; @speed fast
 ;; @suite gsd
-;; @boundary pure
+;; @boundary unit
 
 ;; q/tests/test-gsd-worker-roots-characterization.rkt
 ;;

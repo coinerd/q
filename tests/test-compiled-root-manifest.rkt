@@ -12,7 +12,7 @@
 ;;
 ;; Runner metadata: pure validation (no raco make / git subprocesses),
 ;; but SHA-256 of the fixture executable is paid per make/validate call;
-;; @timeout guards against slow shared runners.
+;; A timeout guards against slow shared runners.
 
 ;; @speed fast
 ;; @suite fast

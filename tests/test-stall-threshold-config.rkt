@@ -2,7 +2,7 @@
 
 ;; @suite gsd
 ;; @speed fast
-;; @boundary pure
+;; @boundary unit
 ;; tests/test-stall-threshold-config.rkt
 ;; BUG-0044 settings-key pin (campaign W1; FLIPPED from W0).
 ;;

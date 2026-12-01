@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; @speed fast  ;; @suite security-baseline
+;; @speed fast  ;; @suite security
 ;; @boundary unit
 ;; tests/test-shell-risk-severity-baseline.rkt — severity baseline
 ;; for the shell command risk classifier (util/shell-risk.rkt).
