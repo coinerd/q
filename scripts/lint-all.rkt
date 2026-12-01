@@ -109,6 +109,13 @@
         [(string-prefix? (car rest) "--only=")
          (string-split (substring (car rest) (string-length "--only=")) ",")]
         [(and (string=? (car rest) "--only") (pair? (cdr rest))) (string-split (cadr rest) ",")]
+        [(string=? (car rest) "--only")
+         ;; Audit-Fixture #10075 (TEST-F04 review): a trailing bare --only
+         ;; must not silently run ALL checks — that is the same defect class
+         ;; as an ignored selection.
+         (eprintf "lint-all: --only requires a comma-separated check list~n")
+         (eprintf "  known checks: ~a~n" (string-join (map car checks) ", "))
+         (exit 1)]
         [else (loop (cdr rest))])))
   (when (list? only-names)
     (define known-names (map car checks))
@@ -121,7 +128,10 @@
                   '("")
                   only-names)))
     (unless (null? invalid)
-      (eprintf "lint-all: invalid --only selection: ~a~n" (string-join invalid ", "))
+      (if (and (= (length invalid) 1) (string=? (car invalid) ""))
+          (eprintf "lint-all: empty --only selection\n")
+          (eprintf "lint-all: invalid --only selection: ~a~n"
+                   (string-join (map (λ (n) (format "~s" n)) invalid) " ")))
       (eprintf "  known checks: ~a~n" (string-join known-names ", "))
       (exit 1)))
 

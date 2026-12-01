@@ -1,6 +1,6 @@
-;; @suite default
 ;; @speed slow
-;; @boundary unit
+;; @suite default
+;; @boundary integration
 ;; @isolation process
 ;; @mutates temp
 
@@ -109,9 +109,13 @@
   (dynamic-wind
    void
    (lambda ()
+     (write-stub! root "lint-format.rkt" 0)
      (define-values (code stdout stderr) (run-lint-all root '("--only=format,nonexistent-check")))
      (check-equal? code 1 "a mixed --only selection must not succeed")
-     (check-true (string-contains? stderr "nonexistent-check") "the unknown token must be reported"))
+     (check-true (string-contains? stderr "nonexistent-check") "the unknown token must be reported")
+     ;; A mutating lint must not partially run: validation happens before
+     ;; any check executes.
+     (check-false (string-contains? stdout "[PASS]") "no check may run on an invalid selection"))
    (lambda ()
      (with-handlers ([exn:fail? void])
        (delete-directory/files root)))))
@@ -125,9 +129,35 @@
                   ;; to be ignored and ran ALL checks).
                   (write-stub! root "lint-format.rkt" 0)
                   (define-values (code stdout stderr) (run-lint-all root '("--only" "format")))
-                  (check-equal? (banner-checks stdout)
-                                "── q CI Lint (1 checks) ──"
-                                (format "space spelling must filter; stderr: ~a" stderr)))
+                  (check-true (string-contains? (banner-checks stdout) "q CI Lint (1 checks)")
+                              (format "space spelling must filter; stderr: ~a" stderr)))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (delete-directory/files root)))))
+
+(test-case "space spelling with unknown token fails closed"
+  (define root (make-root!))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define-values (code stdout stderr) (run-lint-all root '("--only" "nonexistent-check")))
+     (check-equal? code 1 "unknown token via space spelling must not succeed")
+     (check-true (string-contains? stderr "nonexistent-check") "the unknown token must be reported"))
+   (lambda ()
+     (with-handlers ([exn:fail? void])
+       (delete-directory/files root)))))
+
+(test-case "trailing bare --only fails closed and runs nothing"
+  (define root (make-root!))
+  (dynamic-wind void
+                (lambda ()
+                  (write-stub! root "lint-format.rkt" 0)
+                  (define-values (code stdout stderr) (run-lint-all root '("--only")))
+                  (check-equal? code 1 "a trailing bare --only must not succeed")
+                  (check-true (string-contains? stderr "comma-separated")
+                              "the usage error must name the required form")
+                  (check-false (string-contains? stdout "[PASS]")
+                               "no check may run on a bare --only"))
                 (lambda ()
                   (with-handlers ([exn:fail? void])
                     (delete-directory/files root)))))
