@@ -88,6 +88,7 @@
                              '("../runtime/" "../../runtime/"
                                              "../../../runtime/"
                                              "../tui/"
+                                             "../../tui/"
                                              "../extensions/"
                                              "../../extensions/"))
               (format

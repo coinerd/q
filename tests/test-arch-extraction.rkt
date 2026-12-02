@@ -8,7 +8,8 @@
 ;; fidelity for the supported Racket require forms, and fail-closed behavior
 ;; on unreadable source.
 ;;
-;; RED on 49ae004d5c:
+;; RED at the characterization base 49ae004d5c (pre-fix; the PR base has
+;; since advanced):
 ;;   - (prefix-in p "x.rkt") extracted the PREFIX (or nothing) instead of the
 ;;     module path — prefix imports were invisible to the architecture gates.
 ;;   - nested module-path forms, e.g. (only-in (prefix-in q "x.rkt") id),
