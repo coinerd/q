@@ -56,7 +56,10 @@
                        (lambda ()
                          (when (agent-session-compacting? sess)
                            (set-agent-session-compacting?! sess #f)
-                           (hash-remove! ownership-owner-threads sess)))))
+                           (hash-remove! ownership-owner-threads sess))))
+  ;; FLOW-F3 (#10069): a deferred close completes at ownership release,
+  ;; never while the compaction writer still owns the session.
+  (finish-deferred-close-at-release! sess))
 
 (define (try-claim-prompt! sess)
   (call-with-semaphore
@@ -75,12 +78,95 @@
 (define (prompt-owner-thread sess)
   (hash-ref ownership-owner-threads sess #f))
 
+;; ── FLOW-F3 (#10069): closure request / pending cleanup / completed closure ──
+;; Destructive close cleanup must run EXACTLY ONCE and never while a writer
+;; owns the session. The registry distinguishes the three states: 'request
+;; (close requested, writer coordination in progress), 'pending (ownership
+;; timeout or same-thread close: cleanup deferred to ownership release) and
+;; 'done (destructive cleanup completed). All transitions are atomic under
+;; the shared session-operation-lock. The REQUEST marking itself lives in
+;; runtime/agent-session.rkt (close-session!) so the lifecycle trace ledger's
+;; evidence anchors (W0-2/W0-3: agent-session-closed? / guarded-set-closed!)
+;; resolve against their owning file; this module exposes the
+;; registry primitives it composes.
+(define close-cleanup-state (make-weak-hasheq))
+
+;; Current close-cleanup state symbol for SESS ('request | 'pending | 'done | #f).
+(define (session-close-state-ref sess)
+  (call-with-semaphore session-operation-lock (lambda () (hash-ref close-cleanup-state sess #f))))
+
+;; Set SESS's close-cleanup state symbol (caller coordinates the transition).
+(define (session-close-state-set! sess state)
+  (call-with-semaphore session-operation-lock (lambda () (hash-set! close-cleanup-state sess state))))
+
+;; Installed by runtime/agent-session.rkt: procedure agent-session? -> void?
+;; that runs the destructive close cleanup.
+(define deferred-close-finisher (box #f))
+
+(define (register-deferred-close-finisher! f)
+  (set-box! deferred-close-finisher f))
+
+;; Defer destructive cleanup until ownership release (timeout / same-thread
+;; close). Returns 'pending when cleanup is deferred to the ownership-release
+;; hook, or 'inline when the writer ALREADY released inside this critical
+;; section — the release raced ahead of the timeout transition, so the close
+;; must complete inline (request -> done right here) or no future release
+;; would ever consume the pending state and the close would be orphaned.
+;; No-op-with-'pending is impossible for an open request: an open 'request
+;; always transitions (this is the orphan-prevention invariant, F1 #10069).
+(define (mark-close-pending! sess)
+  (call-with-semaphore session-operation-lock
+                       (lambda ()
+                         (cond
+                           [(not (eq? (hash-ref close-cleanup-state sess #f) 'request)) 'pending]
+                           [(or (agent-session-prompt-running? sess) (agent-session-compacting? sess))
+                            (hash-set! close-cleanup-state sess 'pending)
+                            'pending]
+                           [else
+                            ;; Writer released while the closer was timing
+                            ;; out: claim inline (request -> done).
+                            (hash-set! close-cleanup-state sess 'done)
+                            'inline]))))
+
+;; Exactly-once claim for INLINE completion: request -> done. A pending
+;; close is left alone (the ownership-release hook completes it).
+(define (claim-close-cleanup! sess)
+  (call-with-semaphore session-operation-lock
+                       (lambda ()
+                         (if (eq? (hash-ref close-cleanup-state sess #f) 'request)
+                             (begin
+                               (hash-set! close-cleanup-state sess 'done)
+                               #t)
+                             #f))))
+
+;; At ownership release: consume a pending deferred close (pending -> done)
+;; and run the finisher OUTSIDE the operation lock — cleanup claims other
+;; session resources and must not run under the ownership lock.
+(define (finish-deferred-close-at-release! sess)
+  (define finish?
+    (call-with-semaphore session-operation-lock
+                         (lambda ()
+                           (and (eq? (hash-ref close-cleanup-state sess #f) 'pending)
+                                (not (agent-session-prompt-running? sess))
+                                (not (agent-session-compacting? sess))
+                                (begin
+                                  (hash-set! close-cleanup-state sess 'done)
+                                  #t)))))
+  (when finish?
+    (define f (unbox deferred-close-finisher))
+    (when f
+      (f sess))))
+
 (define (release-prompt! sess)
   (call-with-semaphore session-operation-lock
                        (lambda ()
                          (when (agent-session-prompt-running? sess)
                            (set-agent-session-prompt-running?! sess #f)
-                           (hash-remove! ownership-owner-threads sess)))))
+                           (hash-remove! ownership-owner-threads sess))))
+  ;; FLOW-F3 (#10069): a deferred close completes at ownership release —
+  ;; including exceptional unwind (the release runs in dynamic-wind) —
+  ;; never while a writer still owns the session.
+  (finish-deferred-close-at-release! sess))
 
 ;; v0.79.2 GAP-4: Injectable callback for persisting archived WS entries.
 ;; Signature: (-> ws-entry? void?). Runtime wires real implementation.
@@ -113,7 +199,12 @@
          try-claim-prompt!
          release-prompt!
          prompt-owner-thread
-         current-prompt-operation-session)
+         current-prompt-operation-session
+         mark-close-pending!
+         claim-close-cleanup!
+         session-close-state-ref
+         session-close-state-set!
+         register-deferred-close-finisher!)
 
 ;; Valid session phases derived from boolean flags
 (define (valid-session-phase? phase)
