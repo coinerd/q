@@ -115,9 +115,9 @@
   ;; value instead of leaking the final/mid-flight observation. The
   ;; parameter is never consulted for execution decisions.
   (parameterize ([current-iteration-fsm-state state-idle])
-    (run-iteration-loop/v2/scoped cfg)))
+    (run-scoped-iteration-loop cfg)))
 
-(define (run-iteration-loop/v2/scoped cfg)
+(define (run-scoped-iteration-loop cfg)
   ;; Unpack loop-config fields into local bindings
   (let ([context (loop-config-context cfg)]
         [prov (loop-config-provider cfg)]
