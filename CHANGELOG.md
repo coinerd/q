@@ -1,3 +1,38 @@
+## v1.01.01 — 2026-12-02
+
+Released 2026-12-02.
+
+> v1.01.01: Audit-Fixture remediation — close ten verified audit defects and
+> five characterization-first P2 findings across verification gates, terminal
+> authority, provider reliability, and architectural ownership, with red-first
+> evidence and exact-head review for every fix.
+
+### User-Visible Changes
+
+- Verification gates are enforceable: the metadata-lint CLI publishes its
+  verdict as a real exit code (#10061), architecture cycle detection reads
+  nested require forms correctly (#10066), the lint-all entrypoint fails
+  closed on unknown or missing mandatory scripts (#10075), and L4 regression
+  evidence is identity-bound to the run that produced it (#10074).
+- Terminal authority: tool-dispatch start-vs-timeout arbitration can no longer
+  both dispatch and answer synthetically (#10062); /go campaign budget refusal
+  is terminal for the whole downstream sequence (#10063); a durable pause
+  vetoes the legacy timeout retry (#10071).
+- Provider reliability: peer-closed stream errors wrap with full retryable
+  metadata on OpenAI-compatible/anthropic paths (#10065); connection-pool
+  reuse re-earns validity only after the declared body is fully drained
+  (#10064); anthropic/azure propagate the same request/TTFB budget policy
+  fields as the other adapters (#10070).
+- Architectural ownership: dependency extraction fails closed on unreadable
+  source and reads `prefix-in` module paths correctly, and the dependency
+  policy's browser layer is enforced with the browser→runtime coupling
+  removed (#10067). Iteration FSM observation is invocation-scoped
+  telemetry (#10068). Session closure defers destructive cleanup until
+  writer ownership releases, exactly once, including exceptional unwind
+  (#10069). Mid-session conclusion dedup is session-owned and synchronized
+  across publisher threads (#10072). Blackboard subscriptions are explicitly
+  owned — no orphaned registrations across multiple buses (#10073).
+
 ## v1.01.00 — 2026-11-30
 
 Released 2026-11-30.
