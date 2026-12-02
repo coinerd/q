@@ -68,7 +68,7 @@
                   repository-backend-supported?
                   close-session-repository!)
          (only-in "session/lifecycle-state.rkt" make-lifecycle-state lifecycle-state? lifecycle-state)
-         (only-in "session/session-events.rkt" wire-session-event-handlers!)
+         (only-in "session/session-events.rkt" wire-session-event-handlers! seed-mid-session-dedup!)
          (only-in "../llm/token-budget.rkt" estimate-context-tokens)
          (only-in "session/session-controls.rkt"
                   set-model!
@@ -544,6 +544,11 @@
    current-id
    "session.forked"
    (hasheq 'newSessionId new-id 'parentSessionId current-id 'forkPoint (or parent-entry-id "latest")))
+
+  ;; RKT-F1 (#10072): the fork inherits the parent's mid-session dedup set —
+  ;; the forked session carries the parent's conclusions and must not
+  ;; re-persist what the parent already persisted.
+  (seed-mid-session-dedup! sess new-sess)
 
   (when (agent-session-extension-registry sess)
     (maybe-dispatch-hooks (agent-session-extension-registry sess)

@@ -10,10 +10,12 @@
          rackunit/text-ui
          racket/string
          racket/set
+         racket/runtime-path
          (only-in "../runtime/session/session-events.rkt"
                   current-mid-session-bridge-enabled
-                  current-mid-session-persisted-ids
                   major-forward-transition?))
+
+(define-runtime-path session-events-module "../runtime/session/session-events.rkt")
 
 (define suite
   (test-suite "gapf-mid-session-bridge"
@@ -77,30 +79,19 @@
       (check-equal? (current-mid-session-bridge-enabled) #f))
 
     ;; ============================================================
-    ;; v0.97.11 W0: GAP-E dedup parameter tests
+    ;; RKT-F1 (#10072): the GAP-E dedup parameter is gone — authoritative
+    ;; dedup is session-owned and synchronized (weak per-session registry
+    ;; under a dedicated lock). Behavioral pins: cross-thread, concurrent,
+    ;; same-thread and cross-session dispositions live in
+    ;; tests/test-mid-session-dedup-ownership.rkt.
     ;; ============================================================
 
-    (test-case "GAP-E: current-mid-session-persisted-ids defaults to empty set"
-      (define ids (current-mid-session-persisted-ids))
-      (check-true (set? ids))
-      (check-equal? (set-count ids) 0))
-
-    (test-case "GAP-E: persisted IDs can be accumulated via parameterize"
-      (parameterize ([current-mid-session-persisted-ids (set "c1" "c2")])
-        (define ids (current-mid-session-persisted-ids))
-        (check-true (set-member? ids "c1"))
-        (check-true (set-member? ids "c2"))
-        (check-false (set-member? ids "c3")))
-      ;; Reset after scope
-      (check-equal? (set-count (current-mid-session-persisted-ids)) 0))
-
-    (test-case "GAP-E: dedup set prevents duplicate ID addition"
-      (parameterize ([current-mid-session-persisted-ids (set "c1")])
-        ;; Adding same ID again — set deduplicates
-        (current-mid-session-persisted-ids (set-add (current-mid-session-persisted-ids) "c1"))
-        (check-equal? (set-count (current-mid-session-persisted-ids)) 1 "dedup works")
-        ;; Adding new ID
-        (current-mid-session-persisted-ids (set-add (current-mid-session-persisted-ids) "c2"))
-        (check-equal? (set-count (current-mid-session-persisted-ids)) 2)))))
+    (test-case "RKT-F1: no ambient dedup parameter remains in the contract"
+      ;; dynamic-require raises exn:fail for an identifier the module does
+      ;; not provide; the ambient current-mid-session-persisted-ids must be
+      ;; gone from the provide surface. (Source-relative path: BUG-0033.)
+      (check-exn exn:fail?
+                 (lambda ()
+                   (dynamic-require session-events-module 'current-mid-session-persisted-ids))))))
 
 (run-tests suite)

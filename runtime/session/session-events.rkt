@@ -76,7 +76,7 @@
                 (#:request-id string? #:load-history procedure? #:compact-and-persist procedure?)
                 symbol?)])
          current-mid-session-bridge-enabled
-         current-mid-session-persisted-ids
+         seed-mid-session-dedup!
          major-forward-transition?
          maybe-persist-mid-session!)
 
@@ -87,9 +87,28 @@
 ;; v0.97.5 GAP-F: Mid-session bridge on major forward transitions
 (define current-mid-session-bridge-enabled (make-parameter #f))
 
-;; GAP-E v0.97.11: Dedup set — tracks conclusion IDs already persisted mid-session
-;; to avoid redundant backend writes on repeated forward transitions.
-(define current-mid-session-persisted-ids (make-parameter (set)))
+;; RKT-F1 (#10072): authoritative mid-session dedup is SESSION-OWNED and
+;; synchronized. The historical current-mid-session-persisted-ids parameter
+;; was thread-local ambient state: the publisher thread that executed a
+;; transition held the only updated copy, so the same session's next
+;; transition on a different thread saw a stale/empty set and re-persisted
+;; conclusions (duplicate backend writes), while sibling sessions inherited
+;; unrelated sets. The registry is keyed weakly by session identity and every
+;; read-update runs atomically under a dedicated lock; bridge enablement
+;; policy (current-mid-session-bridge-enabled, default #f) is unchanged.
+(define mid-session-dedup-lock (make-semaphore 1))
+(define mid-session-persisted-by-session (make-weak-hasheq))
+
+;; Seed a session's dedup set from another session's (fork inheritance: the
+;; forked session carries the parent's conclusions and must not re-persist
+;; what the parent already persisted).
+(define (seed-mid-session-dedup! from-sess to-sess)
+  (call-with-semaphore
+   mid-session-dedup-lock
+   (lambda ()
+     (define from-box (hash-ref mid-session-persisted-by-session from-sess #f))
+     (when from-box
+       (hash-set! mid-session-persisted-by-session to-sess (box (unbox from-box)))))))
 
 (define major-forward-transitions
   '((exploration . planning) (planning . implementation) (implementation . verification)))
@@ -108,19 +127,25 @@
     (when backend
       (with-handlers ([exn:fail? (lambda (e)
                                    (log-warning "mid-session bridge failed: ~a" (exn-message e)))])
-        ;; GAP-E v0.97.11: Dedup — only persist conclusions not yet stored
-        (define already-persisted (current-mid-session-persisted-ids))
-        (define all-conclusions (agent-session-task-conclusions sess))
-        (define new-conclusions
-          (filter (lambda (c) (not (set-member? already-persisted (task-conclusion-id c))))
-                  all-conclusions))
-        (when (pair? new-conclusions)
-          (persist-high-value-conclusions! new-conclusions
-                                           #:backend backend
-                                           #:session-id (agent-session-session-id sess))
-          (current-mid-session-persisted-ids (for/fold ([s already-persisted])
-                                                       ([c (in-list new-conclusions)])
-                                               (set-add s (task-conclusion-id c)))))))))
+        ;; RKT-F1 (#10072): the dedup set lives with the session, updated
+        ;; atomically so concurrent publisher threads persist exactly once.
+        (call-with-semaphore
+         mid-session-dedup-lock
+         (lambda ()
+           (define already-box
+             (hash-ref! mid-session-persisted-by-session sess (lambda () (box (set)))))
+           (define already-persisted (unbox already-box))
+           (define all-conclusions (agent-session-task-conclusions sess))
+           (define new-conclusions
+             (filter (lambda (c) (not (set-member? already-persisted (task-conclusion-id c))))
+                     all-conclusions))
+           (when (pair? new-conclusions)
+             (persist-high-value-conclusions! new-conclusions
+                                              #:backend backend
+                                              #:session-id (agent-session-session-id sess))
+             (set-box! already-box
+                       (for/fold ([s already-persisted]) ([c (in-list new-conclusions)])
+                         (set-add s (task-conclusion-id c)))))))))))
 
 ;; Durable manual compaction lifecycle. Shared claim/release primitives prevent
 ;; manual and automatic compaction from owning the session guard concurrently.
