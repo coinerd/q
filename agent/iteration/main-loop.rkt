@@ -109,6 +109,15 @@
 (define current-iteration-fsm-state (make-parameter state-idle))
 
 (define (run-iteration-loop/v2 cfg)
+  ;; FLOW-F2 (#10068): FSM observation is invocation-scoped telemetry. The
+  ;; parameterize bounds every observation SET to this invocation: normal,
+  ;; exceptional, recursive and cancelled exits restore the caller's ambient
+  ;; value instead of leaking the final/mid-flight observation. The
+  ;; parameter is never consulted for execution decisions.
+  (parameterize ([current-iteration-fsm-state state-idle])
+    (run-iteration-loop/v2/scoped cfg)))
+
+(define (run-iteration-loop/v2/scoped cfg)
   ;; Unpack loop-config fields into local bindings
   (let ([context (loop-config-context cfg)]
         [prov (loop-config-provider cfg)]
