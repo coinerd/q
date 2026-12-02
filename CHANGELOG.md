@@ -2,10 +2,11 @@
 
 Released 2026-12-02.
 
-> v1.01.01: Audit-Fixture remediation — close ten verified audit defects and
-> five characterization-first P2 findings across verification gates, terminal
-> authority, provider reliability, and architectural ownership, with red-first
-> evidence and exact-head review for every fix.
+> v1.01.01: Audit-Fixture remediation (milestone #902) — close ten verified
+> audit defects and five characterization-first P2 findings across
+> verification gates, terminal authority, provider reliability, and
+> architectural ownership, with red-first evidence and exact-head review for
+> every fix.
 
 ### User-Visible Changes
 
@@ -28,10 +29,69 @@ Released 2026-12-02.
   policy's browser layer is enforced with the browser→runtime coupling
   removed (#10067). Iteration FSM observation is invocation-scoped
   telemetry (#10068). Session closure defers destructive cleanup until
-  writer ownership releases, exactly once, including exceptional unwind
+  writer ownership releases — exactly once, including exceptional unwind —
+  and can no longer be orphaned by a release racing the ownership timeout
   (#10069). Mid-session conclusion dedup is session-owned and synchronized
   across publisher threads (#10072). Blackboard subscriptions are explicitly
   owned — no orphaned registrations across multiple buses (#10073).
+
+### Breaking / Behavior Changes
+
+- No public API or authority-model breaking change. `load-browser-settings`
+  now accepts the merged settings hash instead of a `q-settings` struct
+  (browser layer may not import runtime; the single production caller
+  unwraps the struct) and `stop-blackboard-subscriber!` tears down every
+  registration the subscriber created rather than only the latest — both
+  are the documented-intent behaviors, with the single-runtime contract
+  preserved (#10067, #10073).
+- A deferred session close (ownership timeout or same-thread close) now
+  returns before destructive cleanup and completes it at ownership release;
+  this replaces the previous fall-through that could emit `session.closed`
+  while a prompt or compaction writer still owned the session (#10069).
+- The tier-ownership matrix artifact is version-scoped:
+  `artifacts/tier-ownership/v1.01.01-w0/` is added for this release while
+  all historical pinned artifacts remain available.
+
+### Migration Notes
+
+- No data migration is required. Existing sessions, campaigns, checkpoints,
+  receipts and staged journals remain readable; session-close deferral is
+  internal to the runtime lifecycle and invisible to callers (the
+  `close-session!` signature and idle-close behavior are unchanged).
+- Callers of `load-browser-settings` outside the runtime must pass the
+  merged settings hash (`q-settings-merged`); in-tree callers are updated.
+- Comprehensive verification remains the authoritative policy for PR
+  decisions; nothing in this release changes verification or admission
+  policy.
+
+### Testing
+
+- Each remediation wave landed with a deterministic red-first fixture
+  (5–6 cases per wave incl. controls), pinned neighboring suites, the
+  governance battery (milestone gate, arch parameters, deterministic clock,
+  subsystem maps, tier-ownership artifact identity), `./qt quick`, and
+  lint 22–23 passed with only non-blocking advisories.
+- Exact-head required CI was green (18/18 checks) on every reviewed merge;
+  independent read-only reviews at exact heads gated each merge, including
+  one demonstrated race fix (#10069 review F1) and one missed-caller fix
+  (#10067).
+- Comprehensive regression, platform, security, workflow, TUI, smoke and
+  release-publish verification remain authoritative CI gates; no local
+  targeted result is presented as a complete regression verdict.
+
+### Operational / Release
+
+- Accepted safeguards: fail-closed selection and admission, exact-head CI
+  on reviewed heads, independent reviews, pinned evidence, preserved failed
+  runs, no post-hoc threshold changes, and rollback to comprehensive
+  verification.
+- Milestone #902 records this release and carries no required-fix
+  obligations (registry and milestone agree there is nothing to gate for
+  v1.01.01).
+- Activation states in this release: comprehensive verification remains
+  activated as the authoritative policy; production selective verification,
+  reduced verification, D5 adoption and all CL5 research workflows remain
+  **not activated**. No scheduler state was activated by this release.
 
 ## v1.01.00 — 2026-11-30
 
