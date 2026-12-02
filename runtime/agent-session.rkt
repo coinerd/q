@@ -68,7 +68,7 @@
                   repository-backend-supported?
                   close-session-repository!)
          (only-in "session/lifecycle-state.rkt" make-lifecycle-state lifecycle-state? lifecycle-state)
-         (only-in "session/session-events.rkt" wire-session-event-handlers! seed-mid-session-dedup!)
+         (only-in "session/session-events.rkt" wire-session-event-handlers!)
          (only-in "../llm/token-budget.rkt" estimate-context-tokens)
          (only-in "session/session-controls.rkt"
                   set-model!
@@ -545,11 +545,6 @@
    "session.forked"
    (hasheq 'newSessionId new-id 'parentSessionId current-id 'forkPoint (or parent-entry-id "latest")))
 
-  ;; RKT-F1 (#10072): the fork inherits the parent's mid-session dedup set —
-  ;; the forked session carries the parent's conclusions and must not
-  ;; re-persist what the parent already persisted.
-  (seed-mid-session-dedup! sess new-sess)
-
   (when (agent-session-extension-registry sess)
     (maybe-dispatch-hooks (agent-session-extension-registry sess)
                           'session-start
@@ -577,43 +572,83 @@
 
 (define (close-session! sess #:timeout-ms [timeout-ms default-close-ownership-timeout-ms])
   (define sid (agent-session-session-id sess))
-  ;; Guard: only execute cleanup once per session.
-  (when (agent-session-closed? sess)
-    (log-warning "session-lifecycle: close-session! called on already-closed session ~a" sid)
-    (void))
-  ;; Mark closed atomically so concurrent callers see the guard.
-  (guarded-set-closed! sess #t)
-  ;; ── W0-F3: coordinate with prompt/compaction ownership ──
-  ;; A close must not deactivate the session or close its repository while a
-  ;; prompt is still writing (session.updated after session.closed). Request
-  ;; graceful shutdown, cancel the active provider stream, then wait (bounded)
-  ;; for prompt/compaction ownership to be released by their dynamic-wind
-  ;; cleanup before running the destructive steps below.
-  (when (or (agent-session-prompt-running? sess) (agent-session-compacting? sess))
-    (guarded-set-shutdown-requested! sess #t)
-    (define token (dict-ref (agent-session-config sess) 'cancellation-token #f))
-    (when token
-      (cancel-token! token))
-    ;; Same-thread close (e.g. an extension hook inside the prompt) must not
-    ;; wait for itself; the prompt cleanup performs the release on unwind.
-    (define owner-thread (prompt-owner-thread sess))
-    (unless (and owner-thread (eq? owner-thread (current-thread)))
-      (define deadline (+ (current-inexact-milliseconds) timeout-ms))
-      (let wait-for-ownership ()
-        (cond
-          [(and (not (agent-session-prompt-running? sess)) (not (agent-session-compacting? sess)))
-           (void)]
-          [(>= (current-inexact-milliseconds) deadline)
-           (log-warning
-            "session-lifecycle: close ~a timed out (~a ms) waiting for prompt/compaction ownership"
-            sid
-            timeout-ms)]
-          [else
-           (sleep 0.01)
-           (wait-for-ownership)]))))
+  ;; FLOW-F3 (#10069): closure request, pending cleanup and completed closure
+  ;; are semantically distinct. The request below feeds the exactly-once
+  ;; cleanup claim (claim-close-cleanup!) — the historical guard warned but
+  ;; still fell through, so a concurrent or repeated close re-ran the
+  ;; destructive steps. The marking is race-tolerant: the claim under the
+  ;; session-operation-lock is the atomic gate, so a lost interleave here
+  ;; only duplicates an idempotent 'request. (No nested lock acquisition —
+  ;; the session-operation-lock is not reentrant.)
+  (define request
+    (cond
+      [(eq? (session-close-state-ref sess) 'done) 'already-done]
+      [(agent-session-closed? sess) 'already-requested]
+      [else
+       (guarded-set-closed! sess #t)
+       (session-close-state-set! sess 'request)
+       'requested]))
+  (cond
+    [(memq request '(already-done already-requested))
+     (log-warning "session-lifecycle: close-session! called on already-closed session ~a" sid)
+     (void)]
+    [else
+     ;; ── W0-F3: coordinate with prompt/compaction ownership ──
+     ;; A close must not deactivate the session or close its repository while
+     ;; a prompt is still writing (session.updated after session.closed).
+     ;; Request graceful shutdown, cancel the active provider stream, then
+     ;; wait (bounded) for ownership release by the writer's dynamic-wind.
+     (when (or (agent-session-prompt-running? sess) (agent-session-compacting? sess))
+       (guarded-set-shutdown-requested! sess #t)
+       (define token (dict-ref (agent-session-config sess) 'cancellation-token #f))
+       (when token
+         (cancel-token! token))
+       ;; Same-thread close (e.g. an extension hook inside the prompt) must
+       ;; not wait for itself: defer destructive cleanup to the writer's
+       ;; unwind — cleanup runs at ownership release, never mid-prompt.
+       (define owner-thread (prompt-owner-thread sess))
+       (cond
+         [(and owner-thread (eq? owner-thread (current-thread)))
+          ;; The caller owns the session, so this defers; 'inline is
+          ;; unreachable here by construction but handled for safety.
+          (when (eq? (mark-close-pending! sess) 'inline)
+            (run-destructive-close-cleanup! sess))]
+         [else
+          (define deadline (+ (current-inexact-milliseconds) timeout-ms))
+          (let wait-for-ownership ()
+            (cond
+              [(and (not (agent-session-prompt-running? sess)) (not (agent-session-compacting? sess)))
+               (void)]
+              [(>= (current-inexact-milliseconds) deadline)
+               ;; Ownership timeout: do NOT destroy resources the writer
+               ;; still owns — defer destructive cleanup to ownership
+               ;; release. mark-close-pending! is atomic with the ownership
+               ;; observation: if the writer released while this closer was
+               ;; timing out, it claims request->done inline ('inline) so
+               ;; the close completes here instead of being orphaned with a
+               ;; pending state no future release would consume.
+               (log-warning
+                "session-lifecycle: close ~a deferred (timeout ~a ms waiting for prompt/compaction ownership)"
+                sid
+                timeout-ms)
+               (when (eq? (mark-close-pending! sess) 'inline)
+                 (run-destructive-close-cleanup! sess))]
+              [else
+               (sleep 0.01)
+               (wait-for-ownership)]))]))
+     ;; ── Cleanup ──
+     ;; Completed inline when no ownership was outstanding or the writer
+     ;; released within the bounded wait; pending closes complete at
+     ;; ownership release (finish-deferred-close-at-release!).
+     (when (claim-close-cleanup! sess)
+       (run-destructive-close-cleanup! sess))]))
+
+(define (run-destructive-close-cleanup! sess)
+  (define sid (agent-session-session-id sess))
+
   ;; ── Cleanup steps ──
-  ;; Each step is wrapped to prevent one failure from suppressing subsequent steps.
-  ;; Logging provides session and operation context for diagnosis.
+  ;; Each step is wrapped to prevent one failure from suppressing subsequent
+  ;; steps. Logging provides session and operation context for diagnosis.
 
   ;; Step 1: Browser service cleanup (F8)
   (with-handlers ([exn:fail?
@@ -707,6 +742,11 @@
                                 sid
                                 (exn-message e)))])
     (release-session-scratch-root! sid)))
+
+;; FLOW-F3 (#10069): the destructive cleanup doubles as the deferred-close
+;; finisher — release-prompt!/release-compaction! complete pending closes at
+;; ownership release (normal, timeout and exceptional unwind paths alike).
+(register-deferred-close-finisher! run-destructive-close-cleanup!)
 
 ;; ============================================================
 ;; Re-exported from extracted sub-modules
