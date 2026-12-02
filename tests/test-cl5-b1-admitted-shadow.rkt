@@ -46,7 +46,11 @@
 
 ;; Admitted authority-table pins from CL5-B1-ADMISSION-PROPOSAL.md ("applied").
 (define registry-sha256 "f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23")
-(define admission-sha256 "4f29c2240c5b6df0d86b8402802cb1d9f19fd649dbfcd9e1f4c0237d034d039b")
+;; Pin updated for the current release preparation: tests/.quick-admission.rktd
+;; was refreshed (reviewed diff = the release-prep commit) because
+;; util/version.rkt sits inside the recorded owner closure. Derive nothing
+;; here from a version literal (BUG-0009).
+(define admission-sha256 "a5679a07dc0d99bf43d3dd275f60eed4c1103113db7023741ed1348118bf3794")
 (define racket-exe-sha256 "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c")
 
 (define (contains? haystack needle)

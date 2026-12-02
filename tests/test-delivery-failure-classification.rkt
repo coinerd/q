@@ -37,10 +37,16 @@
 ;; The classifier's answer for one recorded case. The golden carries the Python
 ;; original's exact reason; the Racket classifier must reproduce it byte for
 ;; byte, and the caller's assertions run against that recorded text.
-(define (classify label args cmd exit stderr)
+;; Version-derived fixture values ride the golden token mechanism per call
+;; (the campaign branch follows q-version), so a version bump cannot stale a
+;; golden row. Static cases pass no tokens: their literals must not be
+;; re-tokenized (the token's 12-char prefix would collide inside them).
+(define goldens-tokens (list (cons "campaign-w3-branch" (format "campaign/v~a-w3" q-version))))
+
+(define (classify label args cmd exit stderr #:tokens [tokens '()])
   (define reason
     (hash-ref (golden-outcome classification-group
-                              '()
+                              tokens
                               label
                               (hasheq 'args args 'cmd cmd 'exit exit 'stderr stderr))
               'value))
@@ -65,6 +71,7 @@
   (test-case "F8: the ref is recovered from the arguments when stderr omits it"
     (define reason
       (classify "remote-ref-missing-from-args"
+                #:tokens goldens-tokens
                 (list "git"
                       "-C"
                       "/repo"

@@ -629,11 +629,11 @@
           }
         },
         {
-          "case": "{args [\"git\" \"-C\" \"/repo\" \"fetch\" \"origin\" \"refs/heads/campaign/v1.01.00-w3:refs/remotes/origin/campaign/v1.01.00-w3\"]\n cmd \"git\"\n exit 128\n stderr \"fatal: couldn't find remote ref\"}",
+          "case": "{args [\"git\" \"-C\" \"/repo\" \"fetch\" \"origin\" \"refs/heads/{{campaign-w3-branch}}:refs/remotes/origin/{{campaign-w3-branch}}\"]\n cmd \"git\"\n exit 128\n stderr \"fatal: couldn't find remote ref\"}",
           "label": "remote-ref-missing-from-args",
           "outcome": {
             "ok": true,
-            "value": "remote-ref-missing: refs/heads/campaign/v1.01.00-w3 is not published on origin; push the verified head first (git, exit 128)"
+            "value": "remote-ref-missing: refs/heads/{{campaign-w3-branch}} is not published on origin; push the verified head first (git, exit 128)"
           }
         },
         {
