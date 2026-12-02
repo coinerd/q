@@ -15,7 +15,8 @@
 
 (require racket/port
          racket/string
-         racket/runtime-path)
+         racket/runtime-path
+         racket/list)
 
 (provide extract-requires
          require-spec->paths
@@ -36,42 +37,47 @@
 ;; Returns a flat list of require-spec items (strings, symbols, or
 ;; lists like (only-in "../tools/tool.rkt" ...)).
 ;; Uses Racket's `read` for robust multi-line require parsing.
+;; ARC-F02 (#10067): fail closed — reader errors propagate so the
+;; architecture gates fail loudly; an unreadable file must never be
+;; silently interpreted as dependency-free.
 (define (extract-requires filepath)
-  (with-handlers ([exn:fail? (lambda (e) '())])
-    (define src (file->string filepath))
-    ;; Skip #lang line, then read top-level forms
-    (define lines (string-split src "\n"))
-    (define rest
-      (string-join (if (string-prefix? (car lines) "#lang")
-                       (cdr lines)
-                       lines)
-                   "\n"))
-    (define forms (port->list read (open-input-string rest)))
-    (append* (for/list ([form forms])
-               (cond
-                 [(and (pair? form)
-                       (memq (car form)
-                             '(require require/typed
-                                       require/typed/contract)))
-                  ;; (require x y z) / (require/typed path spec ...) — cdr gives the specs
-                  (if (and (pair? (cdr form)) (pair? (cadr form)))
-                      ;; (require (only-in ...) x y) — flattened
-                      (cdr form)
-                      (cdr form))]
-                 [else '()])))))
+  (define src (file->string filepath))
+  ;; Skip #lang line, then read top-level forms
+  (define lines (string-split src "\n"))
+  (define rest
+    (string-join (if (string-prefix? (car lines) "#lang")
+                     (cdr lines)
+                     lines)
+                 "\n"))
+  (define forms (port->list read (open-input-string rest)))
+  (append* (for/list ([form forms])
+             (cond
+               [(and (pair? form)
+                     (memq (car form)
+                           '(require require/typed
+                                     require/typed/contract)))
+                ;; (require x y z) / (require/typed path spec ...) — cdr gives the specs
+                (cdr form)]
+               [else '()]))))
 
 ;; Extract all string paths from a require-spec.
-;; Handles: strings, (only-in "path" ...), (prefix-in "pref" "path"), etc.
+;; ARC-F02 (#10067): the module path of (only-in mp ident ...),
+;; (except-in mp ident ...) and (rename-in mp [orig bind] ...) is the SECOND
+;; element; (prefix-in prefix mp) carries the module path as the LAST
+;; element. Nested module-path forms recurse to their innermost strings.
 (define (require-spec->paths spec)
   (cond
     [(string? spec) (list spec)]
     [(symbol? spec) '()] ; e.g. racket/contract
     [(pair? spec)
      (case (car spec)
-       [(only-in prefix-in rename-in except-in)
-        ;; Second argument is usually the path
-        (if (and (pair? (cdr spec)) (string? (cadr spec)))
-            (list (cadr spec))
+       [(only-in except-in rename-in)
+        (if (pair? (cdr spec))
+            (require-spec->paths (cadr spec))
+            '())]
+       [(prefix-in)
+        (if (pair? (cdr spec))
+            (require-spec->paths (last spec))
             '())]
        [(require/typed require/typed/contract)
         ;; (require/typed "path" spec ...) — module path is the second element

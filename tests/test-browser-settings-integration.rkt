@@ -5,32 +5,33 @@
 ;; @boundary integration
 
 ;; tests/test-browser-settings-integration.rkt — F5: load-browser-settings
+;; ARC-F03 (#10067): load-browser-settings takes the MERGED settings hash;
+;; the q-settings struct boundary is unwrapped by the runtime caller.
 
 (require rackunit
-         "../browser/settings.rkt"
-         "../runtime/settings.rkt")
+         "../browser/settings.rkt")
 
 ;; ---------------------------------------------------------------------------
 ;; load-browser-settings from q runtime config
 ;; ---------------------------------------------------------------------------
 
 (test-case "load-browser-settings: defaults when no browser config"
-  (define q-cfg (q-settings (hash) (hash) (hash)))
-  (define bs (load-browser-settings q-cfg))
+  (define q-cfg-merged (hash))
+  (define bs (load-browser-settings q-cfg-merged))
   (check-true (browser-settings? bs))
   (check-false (browser-settings-enabled? bs))
   (check-equal? (browser-settings-allowed-schemes bs) '("https" "http"))
   (check-equal? (browser-settings-max-sessions bs) 3))
 
 (test-case "load-browser-settings: enabled? from config"
-  (define q-cfg (q-settings (hash) (hash) (hasheq 'browser (hasheq 'enabled? #t))))
-  (define bs (load-browser-settings q-cfg))
+  (define q-cfg-merged (hasheq 'browser (hasheq 'enabled? #t)))
+  (define bs (load-browser-settings q-cfg-merged))
   (check-true (browser-settings? bs))
   (check-true (browser-settings-enabled? bs)))
 
 (test-case "load-browser-settings: returns browser-settings? struct"
-  (define q-cfg (q-settings (hash) (hash) (hash)))
-  (define bs (load-browser-settings q-cfg))
+  (define q-cfg-merged (hash))
+  (define bs (load-browser-settings q-cfg-merged))
   (check-true (browser-settings? bs))
   (check-false (browser-settings-enabled? bs))
   (check-equal? (browser-settings-allowed-schemes bs) '("https" "http"))
@@ -45,8 +46,8 @@
   (check-eq? (browser-settings-profile-kind bs) 'ephemeral))
 
 (test-case "load-browser-settings vs default-browser-settings parity"
-  (define q-cfg (q-settings (hash) (hash) (hash)))
-  (define loaded (load-browser-settings q-cfg))
+  (define q-cfg-merged (hash))
+  (define loaded (load-browser-settings q-cfg-merged))
   (define default (default-browser-settings))
   (check-equal? (browser-settings-enabled? loaded) (browser-settings-enabled? default))
   (check-equal? (browser-settings-allowed-schemes loaded) (browser-settings-allowed-schemes default))

@@ -12,6 +12,7 @@
 ;;   5. Initialize browser service for a session
 
 (require racket/runtime-path
+         (only-in "settings.rkt" q-settings-merged)
          (only-in "../browser/service.rkt" make-secure-browser-service current-browser-service)
          (only-in "../browser/settings.rkt"
                   load-browser-settings
@@ -79,7 +80,9 @@
 ;; Pass the result of (config-settings cfg) as the first argument.
 (define (configure-session-browser! q-cfg event-bus)
   (when q-cfg
-    (define browser-cfg (load-browser-settings q-cfg))
+    ;; ARC-F03 (#10067): the q-settings struct boundary stays in runtime;
+    ;; browser/settings.rkt only ever sees the merged settings hash.
+    (define browser-cfg (load-browser-settings (q-settings-merged q-cfg)))
     (when (browser-settings-enabled? browser-cfg)
       (define-values (adapter _sidecar-state) (try-make-playwright-adapter browser-cfg))
       (define browser-svc

@@ -5,10 +5,11 @@
 ;; Struct for browser configuration, default values,
 ;; and integration with the q runtime settings system.
 ;;
-;; ARCH-01: This module imports from runtime/settings.rkt (upward coupling).
-;; Intended migration: extract `setting-ref` to a util/ module in v0.99.x.
-
-(require "../runtime/settings.rkt")
+;; ARCH-01 / ARC-F03 (#10067): the historical runtime/settings.rkt import
+;; (upward coupling) is removed. load-browser-settings now accepts the
+;; MERGED settings hash; the runtime caller unwraps the q-settings struct
+;; itself, so the browser layer depends only on plain hashes — matching the
+;; dependency policy (browser forbidden-from (runtime tui extensions)).
 
 (provide (struct-out browser-settings)
          default-browser-settings
@@ -76,10 +77,13 @@
 (define (json-null->false v)
   (if (eq? v 'null) #f v))
 
-(define (load-browser-settings q-settings)
+;; load-browser-settings : (hash/c symbol? any/c) -> browser-settings?
+;; Accepts the MERGED q settings hash (q-settings-merged); the runtime
+;; caller owns the q-settings struct boundary.
+(define (load-browser-settings merged-settings)
   ;; M4: Derive defaults from default-browser-settings to prevent drift
   (define defaults (default-browser-settings))
-  (define bs (setting-ref q-settings 'browser (hash)))
+  (define bs (hash-ref merged-settings 'browser (hash)))
   (browser-settings
    (hash-ref bs 'enabled? (browser-settings-enabled? defaults))
    (hash-ref bs 'allowed-schemes (browser-settings-allowed-schemes defaults))
