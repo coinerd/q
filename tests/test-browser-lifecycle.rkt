@@ -12,8 +12,7 @@
          "../browser/service.rkt"
          "../browser/settings.rkt"
          "../browser/adapter.rkt"
-         "../browser/adapters/mock.rkt"
-         "../runtime/settings.rkt")
+         "../browser/adapters/mock.rkt")
 
 ;; ---------------------------------------------------------------------------
 ;; F7: exec-context browser-service field
@@ -69,7 +68,7 @@
 
 (test-case "load-browser-settings from config returns browser-settings?"
   (define bs
-    ;; Create a minimal q-settings with browser config
-    (load-browser-settings (q-settings (hash) (hash) (hasheq 'browser (hasheq 'enabled? #t)))))
+    ;; ARC-F03 (#10067): load-browser-settings takes the merged hash
+    (load-browser-settings (hasheq 'browser (hasheq 'enabled? #t))))
   (check-true (browser-settings? bs))
   (check-true (browser-settings-enabled? bs)))

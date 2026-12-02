@@ -74,6 +74,32 @@
 (define boundary-tests
   (test-suite "architecture-boundaries"
 
+    (test-case "Browser modules must not import from runtime/, tui/, extensions/"
+      ;; ARC-F03 (#10067): the dependency policy declares browser as a
+      ;; zero-exception layer (forbidden-from runtime tui extensions). This
+      ;; gate makes that policy enforceable — browser/settings.rkt importing
+      ;; runtime/settings.rkt is exactly the coupling it forbids.
+      (define browser-files (rkt-files-in-recursive "browser"))
+      (check-true (pair? browser-files) "sanity: browser layer is scanned")
+      (define violations
+        (for/list ([f (in-list browser-files)])
+          (define reqs (extract-requires f))
+          (if (imports-from? reqs
+                             '("../runtime/" "../../runtime/"
+                                             "../../../runtime/"
+                                             "../tui/"
+                                             "../../tui/"
+                                             "../extensions/"
+                                             "../../extensions/"))
+              (format
+               "~a: imports from forbidden layer (policy: browser forbidden-from (runtime tui extensions))"
+               (find-relative-path q-dir f))
+              #f)))
+      (define actual-violations (filter identity violations))
+      (check-equal? actual-violations
+                    '()
+                    (format "Browser modules importing from forbidden layers: ~a" actual-violations)))
+
     (test-case "Only known exceptions in runtime/ import from tools/ or extensions/"
       ;; Use recursive scan to include subdirectory modules (runtime/iteration/*, etc.)
       (define runtime-files (rkt-files-in-recursive "runtime"))

@@ -47,8 +47,8 @@
 ;; ---------------------------------------------------------------------------
 
 (test-case "H5: profile-kind string value normalized to symbol"
-  ;; load-browser-settings expects a q-settings? object, so test via default
-  ;; and verify the string->symbol logic directly
+  ;; load-browser-settings takes the merged settings hash (ARC-F03 #10067),
+  ;; so this case exercises the string->symbol logic directly
   (let ([pk "persistent"])
     (check-equal? (if (string? pk)
                       (string->symbol pk)

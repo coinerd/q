@@ -98,15 +98,17 @@
 (test-case "load-browser-settings treats JSON null sidecar-path as auto-discover #f"
   (define settings
     (make-minimal-settings #:overrides (hasheq 'browser (hasheq 'enabled? #t 'sidecar-path 'null))))
-  (define browser-cfg (load-browser-settings settings))
+  ;; ARC-F03 (#10067): load-browser-settings takes the merged settings hash
+  (define browser-cfg (load-browser-settings (q-settings-merged settings)))
   (check-true (browser-settings-enabled? browser-cfg))
   (check-false (browser-settings-sidecar-path browser-cfg)))
 
 (test-case "load-browser-settings reads headless? with default #t and override #f"
-  (check-true (browser-settings-headless? (load-browser-settings (make-minimal-settings))))
+  (check-true (browser-settings-headless?
+               (load-browser-settings (q-settings-merged (make-minimal-settings)))))
   (define settings
     (make-minimal-settings #:overrides (hasheq 'browser (hasheq 'enabled? #t 'headless? #f))))
-  (check-false (browser-settings-headless? (load-browser-settings settings))))
+  (check-false (browser-settings-headless? (load-browser-settings (q-settings-merged settings)))))
 
 ;; ---------------------------------------------------------------------------
 ;; current-browser-settings parameter
