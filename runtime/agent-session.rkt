@@ -57,7 +57,8 @@
          "../util/ids.rkt"
          (only-in "runtime-helpers.rkt" emit-session-event! maybe-dispatch-hooks)
          (only-in "../agent/event-emitter.rkt" emit-typed-event!)
-         (only-in "../agent/blackboard-subscriber.rkt" stop-blackboard-subscriber!)
+         (only-in "../agent/blackboard.rkt" current-blackboard)
+         (only-in "../agent/blackboard-subscriber.rkt" stop-blackboard-subscription!)
          (only-in "../agent/event-structs/session-events.rkt"
                   session-start-event
                   session-resumed-event
@@ -704,13 +705,13 @@
                         (exn-message e)))])
       (guarded-set-active! sess #f)))
 
-  ;; Step 3: Stop blackboard subscriber (idempotent)
+  ;; Step 3: Stop this session's blackboard subscription (idempotent, R1 #10097)
   (with-handlers ([exn:fail? (lambda (e)
                                (log-warning
                                 "session-lifecycle: cleanup step 3 (blackboard) failed for ~a: ~a"
                                 sid
                                 (exn-message e)))])
-    (stop-blackboard-subscriber!))
+    (stop-blackboard-subscription! (current-blackboard)))
 
   ;; Step 4: Clear hot-swap state (idempotent)
   (with-handlers ([exn:fail? (lambda (e)

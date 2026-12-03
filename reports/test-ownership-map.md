@@ -5,9 +5,9 @@ Every production area must have an accountable test destination.
 
 | Area | Production source | Suite | Tests | Boundary tags | Owning path |
 |---|---|---|---|---|---|
-| runtime | runtime/ | runtime | 163 | e2e, integration, unit | tests |
+| runtime | runtime/ | runtime | 164 | e2e, integration, unit | tests |
 | provider | llm/ (provider adapters) | provider | 8 | integration, unit | tests |
-| session | agent/ (agent session) | runtime | 141 | e2e, integration, unit | tests |
+| session | agent/ (agent session) | runtime | 142 | e2e, integration, unit | tests |
 | tools | tools/ + agent/roles/tool-gateway | tools | 3 | unit | tests |
 | extensions | extensions/ | extensions | 273 | e2e, integration, unit | tests |
 | tui | tui/ | tui | 90 | integration, unit | tests |
