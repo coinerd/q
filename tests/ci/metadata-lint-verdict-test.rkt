@@ -76,6 +76,10 @@
 (define (make-lint-root! tag content)
   (define root (make-temporary-file (format "q-lint-verdict-~a-~~a" tag) 'directory))
   (make-directory* (build-path root "tests"))
+  ;; q-root marker: makes the fixture root resolvable as `base-dir` when
+  ;; the CLI is launched from it (the two-root fixture depends on this).
+  (make-directory* (build-path root "scripts"))
+  (display-to-file "#lang racket/base\n" (build-path root "scripts" "run-tests.rkt") #:exists 'replace)
   (when content
     (display-to-file content (build-path root "tests" "sample-test.rkt") #:exists 'replace))
   root)
@@ -84,11 +88,11 @@
 ;;   Runs the exact direct CLI command CI uses, from the root, with an
 ;;   explicit --root (identical inventory either way; pinned by
 ;;   tests/ci/metadata-discovery-test.rkt).
-(define (run-direct-lint root)
+(define (run-direct-lint-from cwd-root selected-root)
   (define racket-bin
     (or (find-executable-path "racket") (error 'metadata-lint-verdict-test "racket not on PATH")))
   (define-values (proc out in err)
-    (parameterize ([current-directory root])
+    (parameterize ([current-directory cwd-root])
       (subprocess #f
                   #f
                   #f
@@ -96,12 +100,15 @@
                   (path->string classify-script)
                   "--lint-metadata"
                   "--root"
-                  (path->string root))))
+                  (path->string selected-root))))
   (close-output-port in)
   (define stdout (port->string out))
   (define stderr (port->string err))
   (subprocess-wait proc)
   (values (subprocess-status proc) stdout stderr))
+
+(define (run-direct-lint root)
+  (run-direct-lint-from root root))
 
 (define (check-verdict! tag content expected-code)
   (define root (make-lint-root! tag content))
@@ -149,3 +156,63 @@
 
 (test-case "direct metadata lint: empty tests/ exits 0 (negative control)"
   (check-verdict! "empty" #f 0))
+
+;; ------------------------------------------------------------
+;; Audit #10105 fixtures — selected-root exclusivity and repeated
+;; enum-tag order independence. Both go through the real CLI.
+;; ------------------------------------------------------------
+
+(define invalid-header (sample-with-header "suite nosuchsuite" "speed fast"))
+
+(test-case "direct metadata lint: --root B is read exclusively even when cwd root A is valid"
+  (define cwd-root (make-lint-root! "two-root-cwd" header-sample))
+  (define selected-root (make-lint-root! "two-root-selected" invalid-header))
+  (define-values (code stdout stderr) (run-direct-lint-from cwd-root selected-root))
+  (check-equal? code
+                1
+                (format "invalid selected root was masked by valid cwd root; stdout: ~a; stderr: ~a"
+                        stdout
+                        stderr))
+  (check-true (string-contains? stdout "invalid="))
+  (check-true (string-contains? stdout "error @"))
+  (with-handlers ([exn:fail? void]) (delete-directory/files cwd-root))
+  (with-handlers ([exn:fail? void]) (delete-directory/files selected-root)))
+
+(test-case "direct metadata lint: valid --root B passes even when cwd root A is invalid"
+  (define cwd-root (make-lint-root! "two-root-invalid-cwd" invalid-header))
+  (define selected-root (make-lint-root! "two-root-valid-selected" header-sample))
+  (define-values (code stdout stderr) (run-direct-lint-from cwd-root selected-root))
+  (check-equal? code
+                0
+                (format "valid selected root was judged by cwd root; stdout: ~a; stderr: ~a"
+                        stdout
+                        stderr))
+  (check-true (string-contains? stdout "invalid=0"))
+  (with-handlers ([exn:fail? void]) (delete-directory/files cwd-root))
+  (with-handlers ([exn:fail? void]) (delete-directory/files selected-root)))
+
+(define (duplicate-suite-header invalid-first?)
+  (string-append "#lang racket/base\n"
+                 (if invalid-first?
+                     ";; @suite nosuchsuite\n;; @speed fast\n;; @suite all\n"
+                     ";; @suite all\n;; @speed fast\n;; @suite nosuchsuite\n")
+                 "(module test racket/base\n  (require rackunit)\n  (check-true #t))\n"))
+
+(test-case "direct metadata lint: duplicate @suite with invalid value fails in both orders"
+  (check-verdict! "duplicate-suite-invalid-first" (duplicate-suite-header #t) 1)
+  (check-verdict! "duplicate-suite-invalid-last" (duplicate-suite-header #f) 1))
+
+(test-case "direct metadata lint: repeated valid declarations and warnings keep exiting 0"
+  ;; Control: the single-valued policy rejects invalid declarations, not
+  ;; repetition itself; missing-required remains a warning, not a failure.
+  (check-verdict! "duplicate-valid-suite"
+                  (string-append "#lang racket/base\n;; @suite all\n;; @speed fast\n"
+                                 ";; @suite default\n"
+                                 "(module test racket/base\n  (require rackunit)\n"
+                                 "  (check-true #t))\n")
+                  0)
+  (check-verdict! "duplicate-valid-with-warning"
+                  (string-append "#lang racket/base\n;; @suite all\n;; @suite default\n"
+                                 "(module test racket/base\n  (require rackunit)\n"
+                                 "  (check-true #t))\n")
+                  0))
