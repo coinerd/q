@@ -93,11 +93,21 @@
             (or traceability (manifest-trace tag-name "unknown" #f commit #f))))
 
 ;; ---------------------------------------------------------------------------
+;; #10111: a bundle with no explicit trusted producer run carries an explicit
+;; sentinel ("local" for a local/recovery build, "dry-run" for a dry run),
+;; never an empty or inferred GITHUB_RUN_* value.
+(define local-run-sentinel "local")
+(define dry-run-sentinel "dry-run")
+
+(define (explicit-run-field name)
+  (define value (getenv name))
+  (and value (non-empty-string? value) value))
+
 (define (default-provenance m)
   (hasheq 'workflow_run_id
-          "local"
+          local-run-sentinel
           'workflow_run_url
-          "local"
+          local-run-sentinel
           'workflow_source_sha
           (manifest-commit m)
           'generator_tooling_sha
@@ -519,17 +529,13 @@
         (getenv "GITHUB_WORKFLOW_SHA")
         (getenv "GITHUB_SHA")
         commit))
-  (define run-id (or (getenv "Q_RELEASE_WORKFLOW_RUN_ID") (getenv "GITHUB_RUN_ID") "local"))
-  (define run-url
-    (or (getenv "Q_RELEASE_WORKFLOW_RUN_URL")
-        (and (getenv "GITHUB_SERVER_URL")
-             (getenv "GITHUB_REPOSITORY")
-             (not (string=? run-id "local"))
-             (format "~a/~a/actions/runs/~a"
-                     (getenv "GITHUB_SERVER_URL")
-                     (getenv "GITHUB_REPOSITORY")
-                     run-id))
-        "local"))
+  (define trusted-run-id (explicit-run-field "Q_RELEASE_WORKFLOW_RUN_ID"))
+  (define trusted-run-url (explicit-run-field "Q_RELEASE_WORKFLOW_RUN_URL"))
+  (when (or (and trusted-run-id (not trusted-run-url)) (and trusted-run-url (not trusted-run-id)))
+    (fail! (string-append "trusted producer run lineage requires both "
+                          "Q_RELEASE_WORKFLOW_RUN_ID and Q_RELEASE_WORKFLOW_RUN_URL")))
+  (define run-id (or trusted-run-id local-run-sentinel))
+  (define run-url (or trusted-run-url local-run-sentinel))
   (define provenance
     (hasheq 'workflow_run_id
             run-id
@@ -582,9 +588,9 @@
                     tag-object))
   (displayln (manifest->json-string (build-manifest inputs)
                                     #:provenance (hasheq 'workflow_run_id
-                                                         "dry-run"
+                                                         dry-run-sentinel
                                                          'workflow_run_url
-                                                         "dry-run"
+                                                         dry-run-sentinel
                                                          'workflow_source_sha
                                                          head
                                                          'generator_tooling_sha
