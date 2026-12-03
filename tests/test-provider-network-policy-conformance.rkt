@@ -29,7 +29,8 @@
          (only-in "../llm/stream.rkt"
                   current-http-request-timeout
                   current-model-timeouts
-                  current-model-sse-read-timeouts))
+                  current-model-sse-read-timeouts)
+         (only-in "../llm/model-defaults.rkt" OPENAI-DEFAULT-MODEL))
 
 ;; ————————————————————————————————————————————————————————————
 ;; Observer resolution (guarded: red until W2 lands)
@@ -129,22 +130,21 @@
 
 ;; Run one adapter's stream path against the peer, recording what the shared
 ;; mechanism boundary received. Returns the list of observed hashes.
-(define (observe-stream provider)
+(define (observe-stream provider #:settings [settings (hash 'model "conformance-model")])
   (define recorded (box '()))
   (parameterize ([observer (lambda (info) (set-box! recorded (cons info (unbox recorded))))])
     (with-handlers ([exn:fail? (lambda (_) (void))])
-      (define gen
-        (provider-stream provider (make-model-request '() '() (hash 'model "conformance-model"))))
+      (define gen (provider-stream provider (make-model-request '() '() settings)))
       (gen)) ; pull once: the mechanism boundary fires before the first read
     (unbox recorded)))
 
 ;; Run one adapter's send (non-streaming) path, recording the body-read budget
 ;; the shared HTTP boundary received.
-(define (observe-send provider)
+(define (observe-send provider #:settings [settings (hash 'model "conformance-model")])
   (define recorded (box '()))
   (parameterize ([observer (lambda (info) (set-box! recorded (cons info (unbox recorded))))])
     (with-handlers ([exn:fail? (lambda (_) (void))])
-      (provider-send provider (make-model-request '() '() (hash 'model "conformance-model"))))
+      (provider-send provider (make-model-request '() '() settings)))
     (unbox recorded)))
 
 (define (stream-entries recorded)
@@ -291,3 +291,80 @@
       (check-equal? (hash-ref args 'initial) 120 (format "~a initial bound" name))
       (check-equal? (hash-ref args 'content) 60 (format "~a content bound" name))))
   (peer 'stop))
+
+;; Audit-Fixture PROV-F03-N01 (#10108): the eager Azure path took its model
+;; from the OpenAI request body, which substitutes OPENAI-DEFAULT-MODEL when
+;; the verifier omits settings.model, while the stream path used the
+;; configured Azure fallback. Distinct per-model policy values expose the
+;; divergence at the real mechanism seam. Explicit-model controls must keep
+;; selecting their own policy on both paths.
+(define azure-configured-model "azure-configured-model")
+(define azure-explicit-model "azure-explicit-model")
+
+(define (azure-policy-parameterize thunk)
+  (parameterize ([current-http-request-timeout 600]
+                 [current-model-timeouts
+                  (hash OPENAI-DEFAULT-MODEL 31 azure-configured-model 47 azure-explicit-model 59)]
+                 [current-model-sse-read-timeouts (hash)])
+    (thunk)))
+
+(define (azure-policy-observations settings)
+  (define peer (make-local-peer))
+  (define-values (stream-obs send-obs)
+    (azure-policy-parameterize
+     (lambda ()
+       (define provider
+         ((dynamic-require '"../llm/azure-openai.rkt" 'make-azure-openai-provider)
+          (hash 'api-key
+                "test-key"
+                'base-url
+                (peer 'url)
+                'model
+                azure-configured-model
+                'api-version
+                "2024-02-15-preview")))
+       (values (stream-entries (observe-stream provider #:settings settings))
+               (observe-send provider #:settings settings)))))
+  (peer 'stop)
+  (values stream-obs send-obs))
+
+(define (azure-first-stream-policy stream-obs)
+  (define entries (stream-entries stream-obs))
+  (and (pair? entries) (mechanism-args (car entries))))
+
+(define (azure-first-eager-value send-obs kind field)
+  (define entries (filter (lambda (h) (eq? (hash-ref h 'kind #f) kind)) send-obs))
+  (and (pair? entries) (hash-ref (car entries) field #f)))
+
+(test-case "PROV-F03-N01: omitted Azure request model agrees across eager and stream paths"
+  (define-values (stream-obs send-obs) (azure-policy-observations (hasheq)))
+  (define stream-policy (azure-first-stream-policy stream-obs))
+  (check-true (hash? stream-policy) "Azure stream mechanism must observe one policy")
+  (when (hash? stream-policy)
+    (check-equal? (hash-ref stream-policy 'initial)
+                  47
+                  "Azure stream initial must use configured model")
+    (check-equal? (hash-ref stream-policy 'thinking)
+                  47
+                  "Azure stream thinking must use configured model"))
+  (check-equal? (azure-first-eager-value send-obs 'request-budget 'budget)
+                47
+                "Azure eager request budget must use configured model")
+  (check-equal? (azure-first-eager-value send-obs 'connect-ttfb 'ttfb)
+                47
+                "Azure eager TTFB must use configured model"))
+
+(test-case "PROV-F03-N01: explicit Azure request model is preserved on both paths"
+  (define-values (stream-obs send-obs)
+    (azure-policy-observations (hasheq 'model azure-explicit-model)))
+  (define stream-policy (azure-first-stream-policy stream-obs))
+  (check-true (hash? stream-policy) "Azure stream mechanism must observe one policy")
+  (when (hash? stream-policy)
+    (check-equal? (hash-ref stream-policy 'initial) 59 "explicit model must win in stream")
+    (check-equal? (hash-ref stream-policy 'thinking) 59 "explicit model must win in stream"))
+  (check-equal? (azure-first-eager-value send-obs 'request-budget 'budget)
+                59
+                "explicit model must win in eager request")
+  (check-equal? (azure-first-eager-value send-obs 'connect-ttfb 'ttfb)
+                59
+                "explicit model must win in eager TTFB"))

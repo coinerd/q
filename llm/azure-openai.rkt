@@ -51,7 +51,7 @@
 ;; Azure-specific HTTP request
 ;; ============================================================
 
-(define (azure-do-http-request base-url api-key api-version path body)
+(define (azure-do-http-request base-url api-key api-version path body model-name)
   (define url-str
     (string-append (string-trim base-url "/")
                    path
@@ -61,7 +61,8 @@
   (define headers (list (format "api-key: ~a" api-key) "Content-Type: application/json"))
   ;; v1.00.13 W2 (#9466): the resolved request-network policy is the ONLY
   ;; timeout input (RL-3); the eager-body budget comes from policy.
-  (define model-name (and (hash? body) (hash-ref body 'model #f)))
+  ;; PROV-F03-N01 (#10108): the caller supplies the normalized effective model;
+  ;; the OpenAI body builder substitutes its own default when settings omit one.
   (define policy (resolve-request-network-policy-for-model model-name))
   (make-provider-http-request url-str
                               headers
@@ -103,14 +104,30 @@
   (when (string=? api-key "")
     (raise-credential-error "api-key is required in config" "azure-openai"))
 
+  ;; PROV-F03-N01 (#10108): one effective-model normalization for both the
+  ;; eager and streaming policy lookups. An omitted settings.model must use
+  ;; Azure's configured fallback, not the OpenAI default injected into the
+  ;; request body by openai-build-request-body.
+  (define (effective-model req)
+    (define settings (model-request-settings req))
+    (if (and (hash? settings) (hash-has-key? settings 'model))
+        (hash-ref settings 'model)
+        model-name))
+
   (make-provider (lambda () "Azure OpenAI")
                  (lambda () (hasheq 'streaming #t))
                  (lambda (req)
                    (define body (openai-build-request-body req))
                    (define js
-                     (azure-do-http-request base-url api-key api-version "/chat/completions" body))
+                     (azure-do-http-request base-url
+                                            api-key
+                                            api-version
+                                            "/chat/completions"
+                                            body
+                                            (effective-model req)))
                    (openai-parse-response-from-jsexpr js model-name))
-                 (lambda (req) (azure-stream base-url api-key api-version req model-name))))
+                 (lambda (req)
+                   (azure-stream base-url api-key api-version req (effective-model req)))))
 
 ;; W2.2: Replaced inline parser with shared openai-parse-response.
 ;; Azure responses may lack a 'model' key, so we inject it.
@@ -145,9 +162,9 @@
   ;; the v1.00.12 SS-6 adapter-parity deferral. Parity change vs the old
   ;; defaults: thinking window 60 → policy value; total 600 →
   ;; the policy total budget: 2x request with a 600 s floor, when request > 300.
-  (define policy
-    (resolve-request-network-policy-for-model
-     (hash-ref (model-request-settings req) 'model model-name)))
+  ;; PROV-F03-N01 (#10108): effective-model was normalized by the provider
+  ;; constructor, so both request paths resolve policy from the same model.
+  (define policy (resolve-request-network-policy-for-model model-name))
   (define request-custodian (make-custodian))
   (define (cleanup-response!)
     (custodian-shutdown-all request-custodian))
