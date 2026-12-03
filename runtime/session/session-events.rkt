@@ -94,8 +94,11 @@
 (define session-handler-lock (make-semaphore 1))
 (define session-handler-ownership (make-weak-hasheq))
 
-(define (handlers-live? sess)
-  (and (not (agent-session-closed? sess))
+(define (handlers-live? sess [evt #f])
+  ;; RKT-F1-N2 (#10098 review): close marks closed? before publishing
+  ;; "session.closed", so the terminal conclusion-bridge handler stays live
+  ;; for that event while ownership exists; all others stay fenced.
+  (and (or (not (agent-session-closed? sess)) (and evt (equal? (event-ev evt) "session.closed")))
        (call-with-semaphore session-handler-lock
                             (lambda ()
                               (define owned (hash-ref session-handler-ownership sess #f))
@@ -356,6 +359,9 @@
 (define (wire-session-event-handlers! sess fork-handler)
   (define bus (agent-session-event-bus sess))
   (when bus
+    ;; RKT-F1-N2 (#10098 review): re-wiring must detach prior subscriptions
+    ;; first; otherwise their ids are orphaned when the box is replaced.
+    (teardown-session-event-handlers! sess)
     (define owned (box '()))
     (call-with-semaphore session-handler-lock
                          (lambda ()
@@ -368,9 +374,9 @@
       (define id
         (subscribe! bus
                     (lambda (evt)
-                      (when (handlers-live? sess)
+                      (when (handlers-live? sess evt)
                         (handler evt)))
-                    #:filter (lambda (evt) (and (handlers-live? sess) (filter evt)))))
+                    #:filter (lambda (evt) (and (handlers-live? sess evt) (filter evt)))))
       (define orphan?
         (call-with-semaphore session-handler-lock
                              (lambda ()

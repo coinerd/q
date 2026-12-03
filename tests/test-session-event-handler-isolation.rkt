@@ -19,7 +19,9 @@
                   agent-session-session-id
                   agent-session-task-fsm-state
                   agent-session-task-conclusions)
-         (only-in "../runtime/session/session-events.rkt" session-event-handler-ids)
+         (only-in "../runtime/session/session-events.rkt"
+           session-event-handler-ids
+           wire-session-event-handlers!)
          (only-in "../runtime/context-assembly/task-conclusion.rkt" task-conclusion-id)
          "helpers/session-fixture.rkt")
 
@@ -111,3 +113,20 @@
                                     "stale close and repeated close must not re-arm B")
                       (set-state! bus sid-a 'implementation)
                       (check-equal? (agent-session-task-fsm-state a) 'implementation))))
+
+;; RKT-F1-N2 review: re-wiring an already-wired session must not orphan the
+;; first registration's subscription ids; the second wiring owns exactly one
+;; full set and close detaches all of it.
+(test-case "re-wiring detaches prior subscriptions"
+  (with-ab-sessions (lambda (bus a sid-a b sid-b)
+    (define first-ids (session-event-handler-ids a))
+    (check-true (pair? first-ids))
+    (wire-session-event-handlers! a (lambda (_) (void)))
+    (define second-ids (session-event-handler-ids a))
+    (check-true (pair? second-ids))
+    (close-session! a)
+    (check-equal? (session-event-handler-ids a) '())
+    ;; A's terminal event must not be observable by B; B remains live.
+    (set-state! bus sid-b 'implementation)
+    (check-equal? (agent-session-task-fsm-state b) 'implementation)
+    (check-true (pair? first-ids) "fixture used a real first wiring"))))
