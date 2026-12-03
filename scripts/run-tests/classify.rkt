@@ -182,14 +182,19 @@
   (define m (regexp-match pattern line))
   (and m (list line (string-trim (or (cadr m) "")))))
 
-(define (get-file-metadata f)
+(define (get-file-metadata f #:root [root base-dir])
+  ;; Relative inventory paths are resolved against the SELECTED root, never
+  ;; against the module-load `base-dir`: a --root override must be the sole
+  ;; discovery/reading basis (audit #10105 N01). The cache key includes the
+  ;; root so two roots cannot share one relative-path entry.
+  (define root* (simplify-path (path->complete-path root)))
   (hash-ref! metadata-cache
-             f
+             (cons root* f)
              (lambda ()
                (define full-path
                  (if (absolute-path? f)
                      f
-                     (build-path base-dir f)))
+                     (build-path root* f)))
                (cond
                  [(not (file-exists? full-path)) (hash)]
                  [else
@@ -368,11 +373,12 @@
 (define (clean-tag-value v)
   (string-trim (regexp-replace* #rx";.*$" (or v "") "")))
 
-(define (extract-header-tags f)
+(define (extract-header-tags f #:root [root base-dir])
+  (define root* (simplify-path (path->complete-path root)))
   (define full-path
     (if (absolute-path? f)
         f
-        (build-path base-dir f)))
+        (build-path root* f)))
   (cond
     [(not (file-exists? full-path)) '()]
     [else
@@ -399,6 +405,29 @@
               #:when (string=? (car tv) tag))
     (cdr tv)))
 
+(define (raw-tag-values tags tag)
+  (for/list ([tv (in-list tags)]
+             #:when (string=? (car tv) tag))
+    (cdr tv)))
+
+;; Single-valued enforcement (audit #10105 N02): a valid first enum value
+;; cannot mask a later invalid declaration, in either order. The first value
+;; keeps its historical semantics; later single-token declarations are also
+;; validated. Multi-word prose mentions (e.g. `@speed slow because the ...`)
+;; are not declarations and stay out of the verdict.
+(define declaration-token-pattern #px"^[A-Za-z0-9_./-]+$")
+
+(define (single-token-declaration? v)
+  (and v
+       (= 1 (length (metadata-tokens v)))
+       (regexp-match? declaration-token-pattern v)))
+
+(define (declared-enum-values tags tag)
+  (define vals (raw-tag-values tags tag))
+  (cond
+    [(null? vals) '()]
+    [else (cons (car vals) (filter single-token-declaration? (cdr vals)))]))
+
 ;; ---- Findings ----
 
 (define (make-finding kind code tag message)
@@ -423,9 +452,9 @@
 ;;   'findings       list of finding hashes ('kind 'error|'warning|'info,
 ;;                    'code, 'tag, 'message)
 ;;   'normalized     metadata with canonical isolation values
-(define (validate-file f)
-  (define meta (get-file-metadata f))
-  (define tags (extract-header-tags f))
+(define (validate-file f #:root [root base-dir])
+  (define meta (get-file-metadata f #:root root))
+  (define tags (extract-header-tags f #:root root))
   (define findings '())
   (define (add! kind code tag message)
     (set! findings (cons (make-finding kind code tag message) findings)))
@@ -452,8 +481,7 @@
   ;; 2. Enum validations. These use the RAW header value so malformed
   ;;    spellings that the lenient parser silently drops are still visible
   ;;    to the lint.
-  (define suite-raw (raw "suite"))
-  (when suite-raw
+  (for ([suite-raw (in-list (declared-enum-values tags "suite"))])
     (for ([tok (in-list (metadata-tokens suite-raw))])
       (unless (member tok schema-suite-values)
         (add!
@@ -461,13 +489,11 @@
          'invalid-suite
          "suite"
          (format "unknown suite value `~a` (valid: ~a)" tok (string-join schema-suite-values " "))))))
-  (define speed-raw (raw "speed"))
-  (when speed-raw
+  (for ([speed-raw (in-list (declared-enum-values tags "speed"))])
     (for ([tok (in-list (metadata-tokens speed-raw))])
       (unless (member tok schema-speed-values)
         (add! 'error 'invalid-speed "speed" (format "invalid speed `~a` (valid: fast slow)" tok)))))
-  (define boundary-raw (raw "boundary"))
-  (when boundary-raw
+  (for ([boundary-raw (in-list (declared-enum-values tags "boundary"))])
     (unless (member boundary-raw schema-boundary-values)
       (add! 'error
             'invalid-boundary
@@ -475,8 +501,7 @@
             (format "invalid boundary `~a` (valid: ~a)"
                     boundary-raw
                     (string-join schema-boundary-values " ")))))
-  (define mutates-raw (raw "mutates"))
-  (when mutates-raw
+  (for ([mutates-raw (in-list (declared-enum-values tags "mutates"))])
     (for ([tok (in-list (metadata-tokens mutates-raw))])
       (unless (member tok schema-mutates-values)
         (add! 'error
@@ -485,33 +510,30 @@
               (format "invalid mutates token `~a` (valid: ~a)"
                       tok
                       (string-join schema-mutates-values " "))))))
-  (define isolation-header-raw (raw "isolation"))
-  (cond
-    [(not isolation-header-raw) (void)]
-    [(deprecated-isolation-alias? isolation-header-raw)
-     (add! 'warning
-           'deprecated-isolation-alias
-           "isolation"
-           (format "deprecated alias `~a` normalizes to `~a`"
-                   isolation-header-raw
-                   (canonical-isolation isolation-header-raw)))]
-    [(not (member isolation-header-raw schema-isolation-values))
-     (add! 'error
-           'invalid-isolation
-           "isolation"
-           (format "invalid isolation `~a` (canonical vocabulary: ~a)"
-                   isolation-header-raw
-                   (string-join schema-isolation-values " ")))])
-  (define timeout-raw (raw "timeout"))
-  (when (and timeout-raw
-             (not (or (string=? timeout-raw "")
-                      (regexp-match? schema-timeout-value-pattern timeout-raw))))
-    (add! 'error
-          'malformed-timeout
-          "timeout"
-          (format "malformed timeout `~a` (expected positive integer seconds)" timeout-raw)))
-  (define requires-raw (raw "requires"))
-  (when requires-raw
+  (for ([isolation-header-raw (in-list (declared-enum-values tags "isolation"))])
+    (cond
+      [(deprecated-isolation-alias? isolation-header-raw)
+       (add! 'warning
+             'deprecated-isolation-alias
+             "isolation"
+             (format "deprecated alias `~a` normalizes to `~a`"
+                     isolation-header-raw
+                     (canonical-isolation isolation-header-raw)))]
+      [(not (member isolation-header-raw schema-isolation-values))
+       (add! 'error
+             'invalid-isolation
+             "isolation"
+             (format "invalid isolation `~a` (canonical vocabulary: ~a)"
+                     isolation-header-raw
+                     (string-join schema-isolation-values " ")))]))
+  (for ([timeout-raw (in-list (declared-enum-values tags "timeout"))])
+    (unless (or (string=? timeout-raw "")
+                (regexp-match? schema-timeout-value-pattern timeout-raw))
+      (add! 'error
+            'malformed-timeout
+            "timeout"
+            (format "malformed timeout `~a` (expected positive integer seconds)" timeout-raw))))
+  (for ([requires-raw (in-list (declared-enum-values tags "requires"))])
     (for ([tok (in-list (metadata-tokens requires-raw))])
       (unless (member tok schema-requires-values)
         (add! 'error
@@ -555,8 +577,8 @@
                   (hash-ref meta 'speed #f))))
 
 ;; validate-files : (listof path-string?) -> (listof hash?)
-(define (validate-files files)
-  (map validate-file files))
+(define (validate-files files #:root [root base-dir])
+  (map (lambda (f) (validate-file f #:root root)) files))
 
 ;; ---- Aggregation ----
 
@@ -720,8 +742,8 @@
 ;; summary; every consuming CLI exits through lint-exit-code below so the
 ;; blocking verdict is identical in all invocation modes.
 
-(define (print-lint-report files)
-  (define results (validate-files files))
+(define (print-lint-report files #:root [root base-dir])
+  (define results (validate-files files #:root root))
   (printf ";; METADATA LINT — schema v~a — ENFORCED (invalid tags fail; missing tags warn)~n"
           metadata-schema-version)
   (printf ";; ════════════════════════════════════════════════════════════~n")
@@ -1778,7 +1800,8 @@
   (cond
     [inventory? (emit-metadata-inventory-json #:root root)]
     [lint?
-     (define summary (print-lint-report (discover-metadata-files #:root root)))
+     (define summary
+       (print-lint-report (discover-metadata-files #:root root) #:root root))
      (exit (lint-exit-code summary))]
     [else
      (eprintf
