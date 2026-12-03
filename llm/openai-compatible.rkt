@@ -399,14 +399,19 @@
     (define pool (current-conn-pool))
     (define request-custodian (and (not pool) (make-custodian)))
     (define pooled-entry-box (box #f))
-    (define (cleanup-response!)
+    (define (cleanup-response! #:outcome [outcome 'ok])
       (if pool
           (let ([entry (unbox pooled-entry-box)])
             (when entry
               (with-handlers ([exn:fail? void])
                 ;; Idempotent via released?-box; a faulted/abandoned entry
-                ;; is discarded by the pool, never reused.
-                (pool-release! pool entry))))
+                ;; is discarded by the pool, never reused. Audit-Fixture
+                ;; #10102 (PROV-F01 R1): an ABNORMAL adapter outcome releases
+                ;; with #:outcome 'fault — even a fully wire-drained error
+                ;; body (e.g. a 5xx status whose Content-Length body the
+                ;; status check just read to EOF) is discarded, so the next
+                ;; acquire is a reacquisition (fresh dial), never a reuse.
+                (pool-release! pool entry #:outcome outcome))))
           (custodian-shutdown-all request-custodian)))
     ;; Convert pooled header LINES ("Field: value") to http-sendrecv-style
     ;; header pairs so downstream consumers see identical shapes.
@@ -419,7 +424,8 @@
     (define result-vec
       (with-handlers ([exn:fail?
                        (lambda (e)
-                         (cleanup-response!)
+                         ;; #10102 R1: setup-phase failure = abnormal outcome.
+                         (cleanup-response! #:outcome 'fault)
                          (if (provider-error? e)
                              (raise e)
                              (raise (provider-error
@@ -463,17 +469,25 @@
                                          #:method "POST"
                                          #:headers headers
                                          #:data body-bytes))))
-                #:cleanup cleanup-response!))
+                ;; #10102 R1: a TTFB-phase timeout is an abnormal outcome —
+                ;; release for discard, never reuse.
+                #:cleanup (lambda () (cleanup-response! #:outcome 'fault))))
              (vector sl rh rp)))
          #:timeout (request-network-policy-request-budget-secs policy)
-         #:cleanup cleanup-response!)))
+         ;; #10102 R1: a request-budget timeout is an abnormal outcome —
+         ;; release for discard, never reuse.
+         #:cleanup (lambda () (cleanup-response! #:outcome 'fault)))))
     (define status-line (vector-ref result-vec 0))
     (define response-headers (vector-ref result-vec 1))
     (define response-port (vector-ref result-vec 2))
     ;; Any failure after acquisition but before ownership reaches the lazy
     ;; generator must close the response port, including error-body timeouts.
     (with-handlers ([exn? (lambda (e)
-                            (cleanup-response!)
+                            ;; #10102 R1: an exchange whose outcome turned
+                            ;; abnormal AFTER the body drained (the 5xx status
+                            ;; check) releases with 'fault — discard by
+                            ;; reacquisition, never reuse.
+                            (cleanup-response! #:outcome 'fault)
                             (raise e))])
       (define status-str
         (if (bytes? status-line)
@@ -535,10 +549,14 @@
        (define provider-gen
          (generator ()
                     (with-handlers ([exn:break? (lambda (e)
-                                                  (cleanup-thunk)
+                                                  ;; #10102 R1: stream-phase
+                                                  ;; failure = abnormal outcome.
+                                                  (cleanup-thunk #:outcome 'fault)
                                                   (raise e))]
                                     [exn:fail? (lambda (e)
-                                                 (cleanup-thunk)
+                                                 ;; #10102 R1: stream-phase
+                                                 ;; failure = abnormal outcome.
+                                                 (cleanup-thunk #:outcome 'fault)
                                                  (openai-wrap-stream-error e))])
                       (let loop ()
                         (define chunk (gen))
@@ -556,7 +574,8 @@
        owned-stream)
      (lambda ()
        (unless (unbox stream-owns-resources?)
-         (cleanup-thunk)))))
+         ;; Ownership never transferred: the prelude raised — abnormal.
+         (cleanup-thunk #:outcome 'fault)))))
 
   (make-provider (lambda () "openai-compatible")
                  (lambda () (hasheq 'streaming #t 'token-counting #f))

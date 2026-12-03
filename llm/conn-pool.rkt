@@ -34,6 +34,13 @@
 ;;   - PER-HOST idle TTL overrides (networking.pool.host-idle-ttl, host →
 ;;     secs) so operators can pin aggressive keep-alive closers (e.g.
 ;;     api.z.ai) without lowering the global TTL.
+;;   - #10102 (PROV-F01 R1/N1): the ADAPTER owns the exchange outcome — an
+;;     abnormal outcome after complete wire drainage (e.g. a 5xx status whose
+;;     error body was fully read) releases the entry with #:outcome 'fault:
+;;     discard-by-reacquisition, never reuse. Content-Length must be
+;;     UNAMBIGUOUS framing: numeric-prefix garbage ("12abc") and conflicting
+;;     duplicate values raise "ambiguous framing" (fault + discard);
+;;     identical duplicates dedupe (RFC 7230 §3.3.2).
 ;;
 ;; Stats (pool-stats): hits / misses / evictions / fault-closes /
 ;; stale-reuse-retries — exposed for bake-period evidence.
@@ -708,11 +715,40 @@
     (define chunked?
       (for/or ([h (in-list header-lines)])
         (regexp-match? #rx"(?i:^transfer-encoding:[^\r\n]*chunked)" h)))
+    ;; Audit-Fixture #10102 (PROV-F01 N1): Content-Length is only usable
+    ;; framing when it is UNAMBIGUOUS. The old prefix regexp silently matched
+    ;; the leading digits of garbage ("12abc" → 12 — a GUESSED body boundary),
+    ;; and pure garbage ("abc") degraded the exchange to EOF-delimited
+    ;; single-use instead of being rejected. Strict rules (RFC 7230 §3.3.2):
+    ;; every present value must be a pure decimal token (surrounding OWS
+    ;; tolerated); CONFLICTING duplicates reject; IDENTICAL duplicates dedupe;
+    ;; an absent header keeps the legacy EOF-delimited path. Ambiguity raises
+    ;; exn:fail:network mentioning "ambiguous framing" — the fault wrapper in
+    ;; pool-send-request! marks the entry single-use, so the caller redials
+    ;; rather than guessing a body boundary.
     (define content-length
       (and (not chunked?)
-           (for/or ([h (in-list header-lines)])
-             (define m (regexp-match #rx"(?i:^content-length:[ \t]*([0-9]+))" h))
-             (and m (string->number (cadr m))))))
+           (let ()
+             (define cl-values
+               (for/list ([h (in-list header-lines)]
+                          #:when (regexp-match? #rx"(?i:^content-length:)" h))
+                 (define m (regexp-match #rx"(?i:^content-length:[ \t]*(.*?)[ \t\r]*$)" h))
+                 (string-trim (if m
+                                  (cadr m)
+                                  ""))))
+             (define (ambiguous! detail)
+               (raise (exn:fail:network (format "llm/conn-pool: ambiguous framing from ~a:~a: ~a"
+                                                (pooled-connection-host entry)
+                                                (pooled-connection-port-number entry)
+                                                detail)
+                                        (current-continuation-marks))))
+             (cond
+               [(null? cl-values) #f]
+               [(not (andmap (lambda (v) (equal? v (car cl-values))) cl-values))
+                (ambiguous! "conflicting duplicate Content-Length headers")]
+               [(not (regexp-match? #rx"^[0-9]+$" (car cl-values)))
+                (ambiguous! (format "non-numeric Content-Length value ~s" (car cl-values)))]
+               [else (string->number (car cl-values))]))))
     (cond
       [content-length
        ;; Deterministic framing: reusability is NOT decided here — the
