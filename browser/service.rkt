@@ -16,6 +16,7 @@
          "../util/error/errors.rkt")
 
 (provide secure-browser-service?
+         secure-browser-service-settings
          (contract-out
           [make-secure-browser-service
            (->*
@@ -49,7 +50,8 @@
          session-manager ; browser-session-manager
          policy-settings ; browser-policy-settings
          event-bus ; (or/c #f any)
-         artifact-dir) ; (or/c string? #f)
+         artifact-dir ; (or/c string? #f)
+         settings) ; browser-settings? — configured owner of cap/vision
   #:transparent)
 
 (define (make-secure-browser-service adapter
@@ -60,7 +62,7 @@
   (define mgr
     (make-browser-session-manager #:max-sessions (browser-settings-max-sessions settings)
                                   #:max-actions (browser-settings-max-actions-per-session settings)))
-  (secure-browser-service adapter mgr policy event-bus artifact-dir))
+  (secure-browser-service adapter mgr policy event-bus artifact-dir settings))
 
 ;; ---------------------------------------------------------------------------
 ;; Convert browser-settings → browser-policy-settings
@@ -196,10 +198,9 @@
     (with-browser-error-wrap
      (browser-adapter-screenshot adapter session-id #:selector selector #:full-page? #f)))
 
-  ;; W1: enforce screenshot-max-bytes from policy settings
+  ;; Enforce screenshot-max-bytes from the settings owned by this service.
   (define max-bytes
-    (browser-settings-screenshot-max-bytes (or (current-browser-settings)
-                                               (default-browser-settings))))
+    (browser-settings-screenshot-max-bytes (secure-browser-service-settings svc)))
   (define enforced-result (enforce-screenshot-max-bytes result max-bytes))
 
   (log-browser-action! session-id 'screenshot enforced-result artifact-dir)
