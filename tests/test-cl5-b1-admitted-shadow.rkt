@@ -50,7 +50,7 @@
 ;; was refreshed (reviewed diff = the release-prep commit) because
 ;; util/version.rkt sits inside the recorded owner closure. Derive nothing
 ;; here from a version literal (BUG-0009).
-(define admission-sha256 "a5679a07dc0d99bf43d3dd275f60eed4c1103113db7023741ed1348118bf3794")
+(define admission-sha256 "d70124b87b0c577c9f2213c2c1487b7729dd4eaa7a56af8042d92b9e3417be83")
 (define racket-exe-sha256 "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c")
 
 (define (contains? haystack needle)

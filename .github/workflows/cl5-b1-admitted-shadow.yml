@@ -41,7 +41,7 @@ jobs:
           git merge-base --is-ancestor "$PINNED_SHA" HEAD
           allowed='.github/workflows/cl5-b1-admitted-shadow.yml
           README.md
-          artifacts/tier-ownership/v1.01.01-w0/ownership-matrix.json
+          artifacts/tier-ownership/v1.01.02-w0/ownership-matrix.json
           docs/reports/CL5-B1-ADMITTED-SHADOW-DESIGN.md
           docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json
           docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json
@@ -157,7 +157,7 @@ jobs:
           echo "$WORKLOAD_SHA256  docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json" | sha256sum -c -
           echo "$SELECTION_FILE_SHA256  docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json" | sha256sum -c -
           echo 'f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23  scripts/cl5/contract-escalation.rkt' | sha256sum -c -
-          echo 'a5679a07dc0d99bf43d3dd275f60eed4c1103113db7023741ed1348118bf3794  tests/.quick-admission.rktd' | sha256sum -c -
+          echo 'd70124b87b0c577c9f2213c2c1487b7729dd4eaa7a56af8042d92b9e3417be83  tests/.quick-admission.rktd' | sha256sum -c -
           racket scripts/cl5/selector-origin-selection.rkt \
             --workload docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json \
             --root cl5-pin --revision "$PINNED_SHA" \
