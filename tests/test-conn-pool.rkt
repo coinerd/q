@@ -858,30 +858,32 @@
 ;; sequential and cannot express this).
 (define (make-scripted-server conn->responder)
   (define conn-count (box -1))
-  (make-raw-server
-   (lambda (cin cout)
-     ;; Handler invocations are serialized by make-raw-server's accept loop,
-     ;; so the box update needs no synchronization.
-     (set-box! conn-count (add1 (unbox conn-count)))
-     (define respond! (conn->responder (unbox conn-count)))
-     (let loop ()
-       (define req-line (read-line cin 'return-linefeed))
-       (unless (eof-object? req-line)
-         (define req-cl
-           (let hdr-loop ([len 0])
-             (define hdr (read-line cin 'return-linefeed))
-             (cond
-               [(or (eof-object? hdr) (equal? hdr "")) len]
-               [else
-                (define m (regexp-match #rx"(?i:^content-length:[ \t]*([0-9]+)[ \t]*$)" hdr))
-                (hdr-loop (if m (string->number (cadr m)) len))])))
-         ;; Drain the request body off the wire so a follow-up request on the
-         ;; same keep-alive connection starts at a clean boundary.
-         (when (and (real? req-cl) (positive? req-cl))
-           (read-bytes req-cl cin))
-         (respond! cout)
-         (flush-output cout)
-         (loop))))))
+  (make-raw-server (lambda (cin cout)
+                     ;; Handler invocations are serialized by make-raw-server's accept loop,
+                     ;; so the box update needs no synchronization.
+                     (set-box! conn-count (add1 (unbox conn-count)))
+                     (define respond! (conn->responder (unbox conn-count)))
+                     (let loop ()
+                       (define req-line (read-line cin 'return-linefeed))
+                       (unless (eof-object? req-line)
+                         (define req-cl
+                           (let hdr-loop ([len 0])
+                             (define hdr (read-line cin 'return-linefeed))
+                             (cond
+                               [(or (eof-object? hdr) (equal? hdr "")) len]
+                               [else
+                                (define m
+                                  (regexp-match #rx"(?i:^content-length:[ \t]*([0-9]+)[ \t]*$)" hdr))
+                                (hdr-loop (if m
+                                              (string->number (cadr m))
+                                              len))])))
+                         ;; Drain the request body off the wire so a follow-up request on the
+                         ;; same keep-alive connection starts at a clean boundary.
+                         (when (and (real? req-cl) (positive? req-cl))
+                           (read-bytes req-cl cin))
+                         (respond! cout)
+                         (flush-output cout)
+                         (loop))))))
 
 (define r1-error-body "{\"error\":{\"message\":\"boom\"}}")
 
@@ -923,25 +925,22 @@
      (define e (pool-acquire! pool "127.0.0.1" pno #f))
      (define stats (pool-stats-for pool))
      (check-equal? (pool-stats-hits stats) 0 "abnormal drained outcome must not be reused")
-     (check-equal? (pool-stats-misses stats)
-                   2
-                   "the replacement connection is a fresh reacquisition")
+     (check-equal? (pool-stats-misses stats) 2 "the replacement connection is a fresh reacquisition")
      (pool-release! pool e #:outcome 'fault)
      (pool-shutdown! pool))
    (lambda () (stop-test-server! alive? cust close!))))
 
 (test-case "#10102 R1 control: healthy wire-drained SSE stream is still reused"
   (define-values (pno alive? cust close!)
-    (make-scripted-server
-     (lambda (_n)
-       (lambda (cout)
-         ;; The SSE body ends exactly at the [DONE] line's newline, so the
-         ;; declared Content-Length is fully off the wire the moment the
-         ;; stream terminates normally.
-         (fprintf cout
-                  "HTTP/1.1 200 OK\r\nContent-Length: ~a\r\n\r\n~a"
-                  (string-length r1-sse-body)
-                  r1-sse-body)))))
+    (make-scripted-server (lambda (_n)
+                            (lambda (cout)
+                              ;; The SSE body ends exactly at the [DONE] line's newline, so the
+                              ;; declared Content-Length is fully off the wire the moment the
+                              ;; stream terminates normally.
+                              (fprintf cout
+                                       "HTTP/1.1 200 OK\r\nContent-Length: ~a\r\n\r\n~a"
+                                       (string-length r1-sse-body)
+                                       r1-sse-body)))))
   (dynamic-wind
    void
    (lambda ()
@@ -960,9 +959,7 @@
      ;; Normal outcome + fully drained wire ⇒ the connection checks in and
      ;; the next acquire is a HIT (healthy reuse preserved).
      (define e (pool-acquire! pool "127.0.0.1" pno #f))
-     (check-equal? (pool-stats-hits (pool-stats-for pool))
-                   1
-                   "healthy drained stream stays reusable")
+     (check-equal? (pool-stats-hits (pool-stats-for pool)) 1 "healthy drained stream stays reusable")
      (pool-release! pool e)
      (pool-shutdown! pool))
    (lambda () (stop-test-server! alive? cust close!))))
@@ -972,12 +969,11 @@
 ;; peer after the discard answers a clean Content-Length: 2 exchange.
 (define (check-ambiguous-cl-rejected! case-name conn0-response)
   (define-values (pno alive? cust close!)
-    (make-scripted-server
-     (lambda (n)
-       (lambda (cout)
-         (if (zero? n)
-             (display conn0-response cout)
-             (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" cout))))))
+    (make-scripted-server (lambda (n)
+                            (lambda (cout)
+                              (if (zero? n)
+                                  (display conn0-response cout)
+                                  (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" cout))))))
   (dynamic-wind
    void
    (lambda ()
@@ -986,9 +982,7 @@
      (define msg (box #f))
      (with-handlers ([exn:fail:network? (lambda (e) (set-box! msg (exn-message e)))])
        (pool-send-request! e1 "/"))
-     (check-pred string?
-                 (unbox msg)
-                 (format "~a must be rejected as ambiguous framing" case-name))
+     (check-pred string? (unbox msg) (format "~a must be rejected as ambiguous framing" case-name))
      (check-true (and (string? (unbox msg)) (string-contains? (unbox msg) "ambiguous framing")))
      (pool-release! pool e1 #:outcome 'fault)
      ;; Correct incompatible fresh-peer script handling: the redialed peer
@@ -1008,8 +1002,9 @@
                                 "HTTP/1.1 200 OK\r\nContent-Length: 12abc\r\n\r\nHelloWorld12"))
 
 (test-case "#10102 N1: conflicting duplicate Content-Length headers are rejected"
-  (check-ambiguous-cl-rejected! "conflicting Content-Length: 5 / 7"
-                                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 7\r\n\r\nabcdefg"))
+  (check-ambiguous-cl-rejected!
+   "conflicting Content-Length: 5 / 7"
+   "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 7\r\n\r\nabcdefg"))
 
 (test-case "#10102 N1: non-numeric garbage Content-Length is rejected"
   ;; Previously this silently degraded to EOF-delimited single-use instead
@@ -1023,18 +1018,17 @@
      (lambda (_n)
        (lambda (cout)
          (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok" cout)))))
-  (dynamic-wind
-   void
-   (lambda ()
-     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
-     (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
-     (check-equal? (get-via e1) '("HTTP/1.1 200 OK" "ok"))
-     (pool-release! pool e1)
-     (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
-     (check-equal? (pool-stats-hits (pool-stats-for pool))
-                   1
-                   "identical duplicates keep deterministic framing and stay reusable")
-     (check-equal? (get-via e2) '("HTTP/1.1 200 OK" "ok"))
-     (pool-release! pool e2)
-     (pool-shutdown! pool))
-   (lambda () (stop-test-server! alive? cust close!))))
+  (dynamic-wind void
+                (lambda ()
+                  (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+                  (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
+                  (check-equal? (get-via e1) '("HTTP/1.1 200 OK" "ok"))
+                  (pool-release! pool e1)
+                  (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
+                  (check-equal? (pool-stats-hits (pool-stats-for pool))
+                                1
+                                "identical duplicates keep deterministic framing and stay reusable")
+                  (check-equal? (get-via e2) '("HTTP/1.1 200 OK" "ok"))
+                  (pool-release! pool e2)
+                  (pool-shutdown! pool))
+                (lambda () (stop-test-server! alive? cust close!))))

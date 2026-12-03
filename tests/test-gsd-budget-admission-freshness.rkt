@@ -38,9 +38,7 @@
                   campaign-budget-pause-message
                   campaign-record-budget-pause
                   set-campaign-record-execution-policy!)
-         (only-in "../extensions/gsd/campaign-repository.rkt"
-                  persist-campaign!
-                  load-campaign-record)
+         (only-in "../extensions/gsd/campaign-repository.rkt" persist-campaign! load-campaign-record)
          (only-in "../extensions/gsd/campaign-result.rkt"
                   campaign-result-status
                   campaign-result-message
@@ -99,9 +97,7 @@
   (call-with-output-file
    (build-path dir ".q" "config.json")
    (lambda (out)
-     (write-json (hasheq 'gsd (hasheq 'campaign
-                                     (hasheq 'max-cost max-cost
-                                             'max-tokens max-tokens)))
+     (write-json (hasheq 'gsd (hasheq 'campaign (hasheq 'max-cost max-cost 'max-tokens max-tokens)))
                  out))
    #:exists 'replace))
 
@@ -122,11 +118,10 @@
 
 (define (admit! dir rec dispatches)
   (parameterize ([current-gsd-freshness-check (lambda (_) fresh-f)])
-    (execute-campaign-request!
-     (make-request dir rec)
-     (lambda (_)
-       (set-box! dispatches (add1 (unbox dispatches)))
-       (make-loop-result '() 'completed (hasheq))))))
+    (execute-campaign-request! (make-request dir rec)
+                               (lambda (_)
+                                 (set-box! dispatches (add1 (unbox dispatches)))
+                                 (make-loop-result '() 'completed (hasheq))))))
 
 (define admission-suite
   (test-suite "GSD-F1-N1/N2: authoritative durable budget admission"
@@ -144,12 +139,13 @@
          (define dispatches (box 0))
          (define result
            (parameterize ([current-gsd-freshness-check (lambda (_) fresh-f)])
-             (execute-campaign-request!
-              request
-              (lambda (_)
-                (set-box! dispatches (add1 (unbox dispatches)))
-                (make-loop-result '() 'completed (hasheq))))))
-         (check-equal? (unbox dispatches) 0 "stale unpaused request was admitted past a durable pause")
+             (execute-campaign-request! request
+                                        (lambda (_)
+                                          (set-box! dispatches (add1 (unbox dispatches)))
+                                          (make-loop-result '() 'completed (hasheq))))))
+         (check-equal? (unbox dispatches)
+                       0
+                       "stale unpaused request was admitted past a durable pause")
          (check-equal? (durable-bytes dir) before "lease-owner effects ran after a durable refusal")
          (check-eq? (campaign-result-status result) 'error)
          (check-equal? (campaign-result-message result) pause-msg)
@@ -180,50 +176,51 @@
 
     (test-case "control: fresh unpaused campaign under both ceilings admits"
       (define dir (make-tmp-campaign-dir 1))
-      (dynamic-wind
-       void
-       (lambda ()
-         (define rec (seed-campaign! dir #:tokens 50 #:cost 1.0))
-         (write-ceilings! dir 4.0 1000)
-         (define dispatches (box 0))
-         (define result (admit! dir rec dispatches))
-         (check-true (> (unbox dispatches) 0) "under-budget campaign must dispatch")
-         (check-not-eq? (campaign-result-status result) 'error
-                        "fresh unpaused campaign must not be refused"))
-       (lambda () (delete-directory/files dir #:must-exist? #f))))
+      (dynamic-wind void
+                    (lambda ()
+                      (define rec (seed-campaign! dir #:tokens 50 #:cost 1.0))
+                      (write-ceilings! dir 4.0 1000)
+                      (define dispatches (box 0))
+                      (define result (admit! dir rec dispatches))
+                      (check-true (> (unbox dispatches) 0) "under-budget campaign must dispatch")
+                      (check-not-eq? (campaign-result-status result)
+                                     'error
+                                     "fresh unpaused campaign must not be refused"))
+                    (lambda () (delete-directory/files dir #:must-exist? #f))))
 
     (test-case "control: successful resume after genuine clearance of both ceilings"
       (define dir (make-tmp-campaign-dir 1))
-      (dynamic-wind
-       void
-       (lambda ()
-         (define-values (rec _cost-msg) (seed-paused-campaign! dir #:tokens 150 #:cost 5.0))
-         (write-ceilings! dir 50.0 1000) ; both ceilings now clear
-         (define dispatches (box 0))
-         (define result (admit! dir rec dispatches))
-         (check-true (> (unbox dispatches) 0) "genuine clearance must dispatch")
-         (check-not-eq? (campaign-result-status result) 'error
-                        "genuine clearance must not answer a budget refusal")
-         (define reloaded (load-campaign-record dir (campaign-plan-id rec)))
-         (check-false (and reloaded (campaign-record-budget-pause reloaded))
-                      "genuine clearance must clear the pause durably"))
-       (lambda () (delete-directory/files dir #:must-exist? #f))))
+      (dynamic-wind void
+                    (lambda ()
+                      (define-values (rec _cost-msg)
+                        (seed-paused-campaign! dir #:tokens 150 #:cost 5.0))
+                      (write-ceilings! dir 50.0 1000) ; both ceilings now clear
+                      (define dispatches (box 0))
+                      (define result (admit! dir rec dispatches))
+                      (check-true (> (unbox dispatches) 0) "genuine clearance must dispatch")
+                      (check-not-eq? (campaign-result-status result)
+                                     'error
+                                     "genuine clearance must not answer a budget refusal")
+                      (define reloaded (load-campaign-record dir (campaign-plan-id rec)))
+                      (check-false (and reloaded (campaign-record-budget-pause reloaded))
+                                   "genuine clearance must clear the pause durably"))
+                    (lambda () (delete-directory/files dir #:must-exist? #f))))
 
     (test-case "control: unchanged ceiling keeps the pause terminal"
       (define dir (make-tmp-campaign-dir 1))
-      (dynamic-wind
-       void
-       (lambda ()
-         (define-values (rec pause-msg) (seed-paused-campaign! dir #:tokens 150 #:cost 5.0))
-         (write-ceilings! dir 4.0 1000)
-         (define before (durable-bytes dir))
-         (define dispatches (box 0))
-         (define result (admit! dir rec dispatches))
-         (check-eq? (campaign-result-status result) 'error)
-         (check-equal? (campaign-result-message result) pause-msg)
-         (check-equal? (unbox dispatches) 0)
-         (check-equal? (durable-bytes dir) before))
-       (lambda () (delete-directory/files dir #:must-exist? #f))))))
+      (dynamic-wind void
+                    (lambda ()
+                      (define-values (rec pause-msg)
+                        (seed-paused-campaign! dir #:tokens 150 #:cost 5.0))
+                      (write-ceilings! dir 4.0 1000)
+                      (define before (durable-bytes dir))
+                      (define dispatches (box 0))
+                      (define result (admit! dir rec dispatches))
+                      (check-eq? (campaign-result-status result) 'error)
+                      (check-equal? (campaign-result-message result) pause-msg)
+                      (check-equal? (unbox dispatches) 0)
+                      (check-equal? (durable-bytes dir) before))
+                    (lambda () (delete-directory/files dir #:must-exist? #f))))))
 
 (module+ test
   (void (run-tests admission-suite)))

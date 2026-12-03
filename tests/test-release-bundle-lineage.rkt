@@ -3,7 +3,7 @@
 ;; @suite release-smoke
 ;; @speed fast
 ;; @boundary integration
-;; #10111 (v1.01.02 B7/W6, TEST-F02-N1): release-bundle run-lineage provenance.
+;; #10111 (B7/W6, TEST-F02-N1): release-bundle run-lineage provenance.
 ;; A real bundle whose workflow run id/url is altered must fail verification when
 ;; the caller supplies explicit trusted-producer evidence; locally generated
 ;; (recovery) bundles must instead carry an explicit local sentinel.

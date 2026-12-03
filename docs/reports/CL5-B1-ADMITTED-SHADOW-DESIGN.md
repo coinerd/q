@@ -44,7 +44,7 @@ The question is deliberately narrow:
   `scripts/cl5/contract-escalation.rkt` SHA-256
   `f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23` and
   `tests/.quick-admission.rktd` SHA-256
-  `a5679a07dc0d99bf43d3dd275f60eed4c1103113db7023741ed1348118bf3794`, exactly the values recorded
+  `d70124b87b0c577c9f2213c2c1487b7729dd4eaa7a56af8042d92b9e3417be83`, exactly the values recorded
   as *applied* in `CL5-B1-ADMISSION-PROPOSAL.md`.
 - The workflow recomputes the selection from the pinned worktree and compares the selection digest
   with the frozen value before any test invocation, then again inside every selected arm.

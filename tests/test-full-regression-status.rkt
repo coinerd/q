@@ -147,8 +147,7 @@
 
     (test-case "one failed Linux shard is fail"
       (define shards (passing-records "shard" 5))
-      (define failed-shard
-        (record "shard-failed" #:verdict "fail" #:fail 1 #:shard-index 5))
+      (define failed-shard (record "shard-failed" #:verdict "fail" #:fail 1 #:shard-index 5))
       (define result (summary #:shards (append shards (list failed-shard)) #:test-result "failure"))
       (check-equal? (status result) "fail")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail"))
@@ -227,8 +226,7 @@
     (test-case "duplicate per-file paths are malformed, never pass"
       (define shards
         (append (passing-records "shard" 5)
-                (list (record "shard-dupfile"
-                              #:files 2 #:per-file-duplicate #t #:shard-index 5))))
+                (list (record "shard-dupfile" #:files 2 #:per-file-duplicate #t #:shard-index 5))))
       (define result (summary #:shards shards))
       (check-equal? (status result) "timeout")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "timeout")
@@ -258,8 +256,7 @@
     (test-case "duplicate shard identity across records is fail"
       (define shards
         (append (passing-records "shard" 4)
-                (list (record "shard-dup" #:shard-index 0)
-                      (record "shard-last" #:shard-index 4))))
+                (list (record "shard-dup" #:shard-index 0) (record "shard-last" #:shard-index 4))))
       (define result (summary #:shards shards))
       (check-equal? (status result) "fail")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail"))
@@ -282,9 +279,7 @@
                   "the invalid partition must be recorded as an explicit reason"))
 
     (test-case "shard index outside 0..5 leaves a partition gap"
-      (define shards
-        (append (passing-records "shard" 5)
-                (list (record "shard-gap" #:shard-index 6))))
+      (define shards (append (passing-records "shard" 5) (list (record "shard-gap" #:shard-index 6))))
       (define result (summary #:shards shards))
       (check-not-equal? (status result) "pass")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail")
@@ -294,8 +289,7 @@
 
     (test-case "repeated shard index leaves a partition gap"
       (define shards
-        (append (passing-records "shard" 5)
-                (list (record "shard-repeat" #:shard-index 4))))
+        (append (passing-records "shard" 5) (list (record "shard-repeat" #:shard-index 4))))
       (define result (summary #:shards shards))
       (check-not-equal? (status result) "pass")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail"))
@@ -305,14 +299,11 @@
       ;; remain internally unique on their own.
       (define shards
         (append (passing-records "shard" 5)
-                (list (record "shard-cross-dup"
-                              #:shard-index 5
-                              #:path-prefix "shard-0"))))
+                (list (record "shard-cross-dup" #:shard-index 5 #:path-prefix "shard-0"))))
       (define result (summary #:shards shards))
       (check-not-equal? (status result) "pass")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail")
-      (check-true (pair? (filter (lambda (reason)
-                                   (string-contains? reason "cross-shard duplicate"))
+      (check-true (pair? (filter (lambda (reason) (string-contains? reason "cross-shard duplicate"))
                                  (json-ref (lane result 'linux_shards) 'reasons)))
                   "the cross-shard duplicate path must be recorded as an explicit reason"))
 
@@ -327,9 +318,9 @@
       ;; verdict pass, counts reconcile (5+1=6), all per-file entries
       ;; passing: the only contradiction is the verdict vs the summary fail.
       (define shards
-        (append (passing-records "shard" 5)
-                (list (record "shard-r1a"
-                              #:files 6 #:fail 1 #:pass 5 #:failing-file #f #:shard-index 5))))
+        (append
+         (passing-records "shard" 5)
+         (list (record "shard-r1a" #:files 6 #:fail 1 #:pass 5 #:failing-file #f #:shard-index 5))))
       (define result (summary #:shards shards))
       (check-not-equal? (status result) "pass")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail")
@@ -341,9 +332,10 @@
       ;; verdict pass, summary all-pass (fail=0), but per-file entry 0
       ;; records exit_code=1 / failed=1 / assertion_failure.
       (define shards
-        (append (passing-records "shard" 5)
-                (list (record "shard-r1b"
-                              #:files 6 #:failing-file #t #:failing-exit-code 1 #:shard-index 5))))
+        (append
+         (passing-records "shard" 5)
+         (list
+          (record "shard-r1b" #:files 6 #:failing-file #t #:failing-exit-code 1 #:shard-index 5))))
       (define result (summary #:shards shards))
       (check-not-equal? (status result) "pass")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail"))
