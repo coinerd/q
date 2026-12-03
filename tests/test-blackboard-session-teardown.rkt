@@ -27,11 +27,12 @@
          (only-in "helpers/session-fixture.rkt" make-test-session))
 
 (define (emit-wave! bus label)
-  (void (publish! bus (make-event 'gsd.wave.started
-                                  (current-inexact-milliseconds)
-                                  "blackboard-teardown-test"
-                                  #f
-                                  (hasheq 'wave label)))))
+  (void (publish! bus
+                  (make-event 'gsd.wave.started
+                              (current-inexact-milliseconds)
+                              "blackboard-teardown-test"
+                              #f
+                              (hasheq 'wave label)))))
 
 (define (wave-visible? bb label)
   (define state (read-blackboard bb))
@@ -46,34 +47,34 @@
 
 (test-case "RPC secondary close on a shared bus preserves the primary subscription"
   (define tmpdir (make-temporary-file "q-bb-rpc-~a" 'directory))
-  (dynamic-wind
-   void
-   (lambda ()
-     (define bus (make-event-bus))
-     (define bb-primary (make-blackboard))
-     (define bb-secondary (make-blackboard))
-     (define primary (make-test-session #:event-bus bus #:dir (path->string tmpdir)))
-     (define secondary (make-test-session #:event-bus bus #:dir (path->string tmpdir)))
-     (define runtime-events (box 0))
-     (subscribe! bus (lambda (_evt) (set-box! runtime-events (add1 (unbox runtime-events)))))
-     (start-blackboard-subscriber! bus bb-primary)
-     (start-blackboard-subscriber! bus bb-secondary)
-     (emit-wave! bus "rpc-before")
-     (check-true (wave-visible? bb-primary "rpc-before"))
-     (check-true (wave-visible? bb-secondary "rpc-before"))
-     ;; Real session close: only the secondary session's registration may go.
-     (close-in-blackboard-context! secondary bb-secondary)
-     (emit-wave! bus "rpc-after")
-     (check-false (wave-visible? bb-secondary "rpc-after")
-                  "secondary subscription must be detached by its own close")
-     (check-true (wave-visible? bb-primary "rpc-after")
-                 "primary subscription must survive a secondary session close")
-     (check-true (> (unbox runtime-events) 0)
-                 "unrelated runtime-owned subscriber must survive blackboard teardown")
-     (check-equal? (owned-entry-count) 1 "exactly one blackboard registration remains")
-     (close-in-blackboard-context! primary bb-primary)
-     (stop-blackboard-subscriber!))
-   (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
+  (dynamic-wind void
+                (lambda ()
+                  (define bus (make-event-bus))
+                  (define bb-primary (make-blackboard))
+                  (define bb-secondary (make-blackboard))
+                  (define primary (make-test-session #:event-bus bus #:dir (path->string tmpdir)))
+                  (define secondary (make-test-session #:event-bus bus #:dir (path->string tmpdir)))
+                  (define runtime-events (box 0))
+                  (subscribe! bus
+                              (lambda (_evt) (set-box! runtime-events (add1 (unbox runtime-events)))))
+                  (start-blackboard-subscriber! bus bb-primary)
+                  (start-blackboard-subscriber! bus bb-secondary)
+                  (emit-wave! bus "rpc-before")
+                  (check-true (wave-visible? bb-primary "rpc-before"))
+                  (check-true (wave-visible? bb-secondary "rpc-before"))
+                  ;; Real session close: only the secondary session's registration may go.
+                  (close-in-blackboard-context! secondary bb-secondary)
+                  (emit-wave! bus "rpc-after")
+                  (check-false (wave-visible? bb-secondary "rpc-after")
+                               "secondary subscription must be detached by its own close")
+                  (check-true (wave-visible? bb-primary "rpc-after")
+                              "primary subscription must survive a secondary session close")
+                  (check-true (> (unbox runtime-events) 0)
+                              "unrelated runtime-owned subscriber must survive blackboard teardown")
+                  (check-equal? (owned-entry-count) 1 "exactly one blackboard registration remains")
+                  (close-in-blackboard-context! primary bb-primary)
+                  (stop-blackboard-subscriber!))
+                (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
 
 ;; Fork/shared-bus order driver: `first` closes before `second`, and the
 ;; surviving subscription is checked after each close.
@@ -106,32 +107,29 @@
   (define tmpdir (make-temporary-file "q-bb-fork-a-~a" 'directory))
   (dynamic-wind
    void
-   (lambda ()
-     (run-shared-bus-teardown-order! (make-blackboard) (make-blackboard) "fork-a" tmpdir))
+   (lambda () (run-shared-bus-teardown-order! (make-blackboard) (make-blackboard) "fork-a" tmpdir))
    (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
 
 (test-case "fork/shared-bus teardown: fork closes before parent"
   (define tmpdir (make-temporary-file "q-bb-fork-b-~a" 'directory))
   (dynamic-wind
    void
-   (lambda ()
-     (run-shared-bus-teardown-order! (make-blackboard) (make-blackboard) "fork-b" tmpdir))
+   (lambda () (run-shared-bus-teardown-order! (make-blackboard) (make-blackboard) "fork-b" tmpdir))
    (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
 
 (test-case "control: ordinary single-session close still detaches its subscription"
   (define tmpdir (make-temporary-file "q-bb-single-~a" 'directory))
-  (dynamic-wind
-   void
-   (lambda ()
-     (define bus (make-event-bus))
-     (define bb (make-blackboard))
-     (define sess (make-test-session #:event-bus bus #:dir (path->string tmpdir)))
-     (start-blackboard-subscriber! bus bb)
-     (close-in-blackboard-context! sess bb)
-     (emit-wave! bus "single-after")
-     (check-false (wave-visible? bb "single-after"))
-     (check-equal? (owned-entry-count) 0))
-   (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
+  (dynamic-wind void
+                (lambda ()
+                  (define bus (make-event-bus))
+                  (define bb (make-blackboard))
+                  (define sess (make-test-session #:event-bus bus #:dir (path->string tmpdir)))
+                  (start-blackboard-subscriber! bus bb)
+                  (close-in-blackboard-context! sess bb)
+                  (emit-wave! bus "single-after")
+                  (check-false (wave-visible? bb "single-after"))
+                  (check-equal? (owned-entry-count) 0))
+                (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
 
 ;; R2 (#10097) consumer inventory (grep at base e9f664f53): `current-subscription`
 ;; is imported by tests/test-blackboard-{integration,lifecycle,deployment-gate,

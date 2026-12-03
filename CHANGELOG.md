@@ -1,3 +1,75 @@
+## v1.01.02 — 2026-12-03
+
+Released 2026-12-03.
+
+> v1.01.02: Differential Audit-Fixture follow-up (milestone #903) to v1.01.01.
+> Resolves the remaining original audit obligations and 17 adjacent
+source-backed findings from the 2026-12-03 differential audit at commit
+> `96562a889dd114ed97b28a5126def9828bfe77ac`. Every follow-up shipped with a
+> deterministic red-first fixture, a minimal owner-local correction, green
+> discriminating controls and an independent exact-head review.
+
+### User-Visible Changes
+
+- Verification evidence is stronger: L4 now derives pass verdicts from the
+  outcomes they attest (#10095), enforces exact six-shard partition coverage
+  and global path uniqueness (#10104), binds release bundles to trusted run
+  lineage with explicit local provenance (#10111), aligns the metadata CLI
+  selected-root and repeated-enum semantics (#10105), and rejects duplicate
+  lint selectors before running checks (#10112).
+- Session ownership is exact across shared buses: late compaction can no
+  longer write after closure (#10096), blackboard and event-handler teardown
+  detach only the closing session's subscriptions (#10097, #10098), and dedup
+  progress advances only after acknowledged persistence (#10107).
+- GSD authority and accounting are durable: persisted cancellation is
+  normalized before worker effects (#10099), budget admission rechecks fresh
+  state before and after lease acquisition with both ceilings enforced
+  (#10100), and legacy timeout retries accumulate usage correctly (#10101).
+- Provider and tool lifecycle hardening: abnormal pooled responses are
+  discarded by reacquisition and ambiguous Content-Length framing is rejected
+  (#10102), revoked dispatch workers retire in bounded time with no late
+  effects and every input ID is answered (#10103), Azure model policy is
+  consistent between eager and streaming paths (#10108), and configured
+  Browser screenshot cap and vision settings reach their consumers (#10106).
+- Architecture and telemetry scope is documented explicitly: live gate
+  predicates, partial FSM observation and ARC-F01 breadth are characterized
+  with reproducible fixtures (#10109, #10110); no policy or dispatch authority
+  was widened and closed milestone #902 remains untouched.
+
+### Breaking / Behavior Changes
+
+- L4 aggregation now derives a pass verdict from the record's own outcomes;
+  sum-consistent failure counts or failing per-file evidence can no longer be
+  reported as a passing lane. Profile skips and timeout precedence are
+  unchanged.
+- Release bundle verification now requires explicit trusted-producer run
+  lineage; locally generated and dry-run bundles must declare their explicit
+  `local` / `dry-run` provenance sentinel.
+- Duplicate `--only` lint selectors are rejected before any checker runs.
+
+### Migration Notes
+
+- No configuration, CLI flag, schema or public API migration is required.
+  Operators publishing bundles should pass `Q_RELEASE_WORKFLOW_RUN_ID` and
+  `Q_RELEASE_WORKFLOW_RUN_URL` from the release workflow; local recovery
+  bundles keep the existing sentinel behavior.
+
+### Testing
+
+- Every follow-up carried a deterministic red-first fixture on the real
+  production path, green discriminating controls and affected component
+  suites; mandatory CI was green on the final head (18/18 checks, including
+  three full-test shards and the platform lane).
+- Full regression evidence remains a CI-owned gate; local runs used focused
+  tests plus `./qt quick --changed` as impact feedback only.
+
+### Operational / Release
+
+- Publish only after annotated tag `v1.01.02`, CI-strict `release_preflight`
+  (including recorded gate evidence), the protected release workflow and its
+  approvals. Verify tag/source identity, artifacts and manifest before closing
+  the plan and milestone.
+
 ## v1.01.01 — 2026-12-02
 
 Released 2026-12-02.

@@ -28,17 +28,23 @@
 
 (define configured-settings
   (load-browser-settings
-   (q-settings-merged
-    (make-minimal-settings
-     #:overrides
-     (hasheq 'browser (hasheq 'enabled? #t
-                              'screenshot-max-bytes 128
-                              'vision-enabled? #t
-                              'vision-detail "high"
-                              'max-sessions 1
-                              'max-actions-per-session 1
-                              'allowed-localhost-ports '(3000)
-                              'blocked-paths '("/admin")))))))
+   (q-settings-merged (make-minimal-settings #:overrides (hasheq 'browser
+                                                                 (hasheq 'enabled?
+                                                                         #t
+                                                                         'screenshot-max-bytes
+                                                                         128
+                                                                         'vision-enabled?
+                                                                         #t
+                                                                         'vision-detail
+                                                                         "high"
+                                                                         'max-sessions
+                                                                         1
+                                                                         'max-actions-per-session
+                                                                         1
+                                                                         'allowed-localhost-ports
+                                                                         '(3000)
+                                                                         'blocked-paths
+                                                                         '("/admin")))))))
 
 (define unconfigured-settings (load-browser-settings (hash)))
 
@@ -57,8 +63,7 @@
    #:observe (lambda (sid selector) (blank-observation))
    #:act (lambda (sid action) (blank-observation))
    #:screenshot (lambda (sid selector full-page?)
-                  (browser-observation "" "" "" "" #f #f "image/png" bytes
-                                       '() '() (hasheq) '() #f))))
+                  (browser-observation "" "" "" "" #f #f "image/png" bytes '() '() (hasheq) '() #f))))
 
 (define (make-service settings [bytes (make-bytes 256 65)])
   (make-secure-browser-service (make-fake-adapter bytes) #:settings settings))

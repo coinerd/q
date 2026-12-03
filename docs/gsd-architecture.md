@@ -310,7 +310,7 @@ consumer deletes what it cannot prove.
 
 Every module under `extensions/gsd/` is classified (domain, effects,
 parameters, dependencies) and the declared effects must match the source. At
-v1.01.01 that is 113 modules (W4 added the read-only ownership predicate); the
+v1.01.02 that is 113 modules (W4 added the read-only ownership predicate); the
 number is asserted against the directory listing by the inventory test, so it
 cannot drift silently. The rules that keep the contract single-owner:
 

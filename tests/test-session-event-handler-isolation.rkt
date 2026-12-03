@@ -20,8 +20,8 @@
                   agent-session-task-fsm-state
                   agent-session-task-conclusions)
          (only-in "../runtime/session/session-events.rkt"
-           session-event-handler-ids
-           wire-session-event-handlers!)
+                  session-event-handler-ids
+                  wire-session-event-handlers!)
          (only-in "../runtime/context-assembly/task-conclusion.rkt" task-conclusion-id)
          "helpers/session-fixture.rkt")
 
@@ -119,14 +119,14 @@
 ;; full set and close detaches all of it.
 (test-case "re-wiring detaches prior subscriptions"
   (with-ab-sessions (lambda (bus a sid-a b sid-b)
-    (define first-ids (session-event-handler-ids a))
-    (check-true (pair? first-ids))
-    (wire-session-event-handlers! a (lambda (_) (void)))
-    (define second-ids (session-event-handler-ids a))
-    (check-true (pair? second-ids))
-    (close-session! a)
-    (check-equal? (session-event-handler-ids a) '())
-    ;; A's terminal event must not be observable by B; B remains live.
-    (set-state! bus sid-b 'implementation)
-    (check-equal? (agent-session-task-fsm-state b) 'implementation)
-    (check-true (pair? first-ids) "fixture used a real first wiring"))))
+                      (define first-ids (session-event-handler-ids a))
+                      (check-true (pair? first-ids))
+                      (wire-session-event-handlers! a (lambda (_) (void)))
+                      (define second-ids (session-event-handler-ids a))
+                      (check-true (pair? second-ids))
+                      (close-session! a)
+                      (check-equal? (session-event-handler-ids a) '())
+                      ;; A's terminal event must not be observable by B; B remains live.
+                      (set-state! bus sid-b 'implementation)
+                      (check-equal? (agent-session-task-fsm-state b) 'implementation)
+                      (check-true (pair? first-ids) "fixture used a real first wiring"))))

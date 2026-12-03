@@ -218,11 +218,9 @@
              '())
 
 (define covers-file
-  (write-sample "covers.rkt"
-                (with-header "@suite unit"
-                             "@speed fast"
-                             "@covers agent/types.rkt"
-                             "@covers util/jsonl.rkt")))
+  (write-sample
+   "covers.rkt"
+   (with-header "@suite unit" "@speed fast" "@covers agent/types.rkt" "@covers util/jsonl.rkt")))
 
 (test-equal? "multiple @covers lines still accumulate in order"
              (hash-ref (meta:get-file-metadata covers-file) 'covers)

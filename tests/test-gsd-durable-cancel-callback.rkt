@@ -37,13 +37,9 @@
                   campaign-record-waves
                   campaign-wave-status
                   set-campaign-record-execution-policy!)
-         (only-in "../extensions/gsd/campaign-repository.rkt"
-                  persist-campaign!
-                  load-campaign-record)
+         (only-in "../extensions/gsd/campaign-repository.rkt" persist-campaign! load-campaign-record)
          (only-in "../extensions/gsd/campaign-request.rkt" make-campaign-request)
-         (only-in "../extensions/gsd/freshness.rkt"
-                  campaign-freshness
-                  current-gsd-freshness-check)
+         (only-in "../extensions/gsd/freshness.rkt" campaign-freshness current-gsd-freshness-check)
          (only-in "../extensions/gsd/campaign-result.rkt" campaign-result-status)
          (only-in "../extensions/gsd/policy.rkt"
                   current-gsd-wave-timeout-seconds
@@ -85,8 +81,7 @@
   (parameterize ([current-gsd-freshness-check (lambda (_) fresh-f)]
                  [current-gsd-wave-timeout-seconds 5]
                  [current-gsd-wave-timeout-retries 0]
-                 [current-gsd-timeout-wait
-                  (lambda (evt secs) (sync/timeout (min 0.01 secs) evt))]
+                 [current-gsd-timeout-wait (lambda (evt secs) (sync/timeout (min 0.01 secs) evt))]
                  [current-gsd-wave-cancel! cancel!])
     (execute-campaign-request! request prompt-fn)))
 
@@ -137,9 +132,8 @@
              ;; Cancellation lands only AFTER run-wave-with-timeout spawned
              ;; this worker; the callback's next poll reloads it from disk.
              (set-box! persisted-box
-                       (campaign-cancellation?
-                        (campaign-record-cancellation
-                         (persist-real-cancellation! dir rec))))
+                       (campaign-cancellation? (campaign-record-cancellation
+                                                (persist-real-cancellation! dir rec))))
              (semaphore-post started)
              (sync release)
              (make-loop-result '() 'completed (hasheq))))
@@ -157,9 +151,7 @@
          (check-true (wait-for-retirement! (unbox worker-box))
                      "cancelled worker must be retired in bounded time")
          (define reloaded (load-campaign-record dir (campaign-plan-id rec)))
-         (check-true (and reloaded
-                          (campaign-cancellation?
-                           (campaign-record-cancellation reloaded))))
+         (check-true (and reloaded (campaign-cancellation? (campaign-record-cancellation reloaded))))
          (define wave (and reloaded (car (campaign-record-waves reloaded))))
          (check-not-false wave)
          (when wave
