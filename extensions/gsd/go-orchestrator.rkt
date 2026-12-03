@@ -248,20 +248,12 @@
   ;; the override is recorded in the campaign record. Offline mode warns
   ;; but never blocks.
   (define allow-stale? (or allow-stale-arg (campaign-request-allow-stale? request)))
-  ;; v1.00.22 W5 (BUG-0039): durable budget-pause resume gate at /go
-  ;; entry. A campaign paused by a crossed ceiling stays refused with
-  ;; the named reason while the CURRENT ceilings still cross; a raised
-  ;; (or removed) ceiling clears the pause durably and execution
-  ;; continues with the refreshed record — nothing dropped, nothing
-  ;; re-counted (totals live in the durable record).
+  ;; Durable budget-pause gate (BUG-0039): crossed ceilings refuse;
+  ;; genuine clearance clears the pause and continues with fresh totals.
   (define-values (budget-proceed? budget-refreshed-record budget-refusal)
     (resume-after-budget-pause! base-dir plan-id record))
-  ;; Audit-Fixture GSD-F1 (#10063): the budget refusal must be TERMINAL.
-  ;; This cond used to sit in statement position — the denial result was
-  ;; constructed and discarded, and sequencing fell through to the
-  ;; freshness check, the durable build-identity stamp, and full campaign
-  ;; execution, so a paused campaign kept dispatching model turns. All
-  ;; downstream work is now nested inside the proceed branch.
+  ;; GSD-F1 (#10063): budget refusal is TERMINAL — all downstream work
+  ;; (freshness, build stamp, execution) stays inside the proceed branch.
   (cond
     [(not budget-proceed?) (campaign-result 'error '() budget-refusal)]
     [else
@@ -304,13 +296,10 @@
   ;; Pending-tool cancellation surface: the executor port's cancel-requested?
   ;; reflects the durable campaign cancellation flag so a long-running tool
   ;; loop can abort mid-wave instead of completing after /cancel.
+  ;; #10099: normalize the cancellation STRUCT to boolean here; port stays strict.
   (define (durable-cancellation-requested?)
     (define observed (load-campaign-record base-dir plan-id))
-    ;; #10099: the port promises boolean?, but a durable cancellation is a
-    ;; campaign-cancellation STRUCT. Normalize to #t/#f at THIS boundary so
-    ;; the timeout adapter can retire the worker before model effects; the
-    ;; (-> boolean?) port contract stays strict.
-    (if (and observed (campaign-record-cancellation observed)) #t #f))
+    (and observed (campaign-record-cancellation observed) #t))
   ;; D8 (#9357): campaign-aware provider retry. A single transient SSE read
   ;; timeout (120 s) must not burn an implementation wave that may have made
   ;; 30+ tool-call minutes of progress. Scale the interactive retry knobs to
@@ -461,19 +450,14 @@
                            ;; fixtures can never count as production proof.
                            #:predecessor-merge-sha [predecessor-merge-sha wave-merge-sha])
 
-  ;; BUG-0028 S1 (v1.00.19 W2): composition-root settings wiring — the
-  ;; gsd.worktree-isolation key drives isolation from here on.
-  ;; isolate-arg is the explicit caller choice; 'auto defers to settings.
+  ;; Isolation (BUG-0028): explicit isolate-arg wins; 'auto defers to
+  ;; the gsd.worktree-isolation settings key.
   (define isolate?
     (apply-worktree-isolation-setting! (load-project-settings-silently base-dir)
                                        #:isolate? isolate-arg))
-  ;; v1.00.21 W1 (BUG-0044): stall-threshold composition root. The
-  ;; settings layer is the source when a gsd.stall.* key is present;
-  ;; keyword overrides win; absent both → the 8/15/30/300 defaults.
-  ;; v1.00.22 W7 (BUG-0042): the composition math lives in stall-policy
-  ;; (resolve-effective-stall-thresholds); each accessor there already
-  ;; warns-and-defaults on invalid values, so a typo'd settings file
-  ;; can never crash a campaign mid-wave.
+  ;; Stall thresholds (BUG-0044/0042): settings keys win over keyword
+  ;; overrides; absent both the 8/15/30/300 defaults apply. Composition
+  ;; math and warn-and-default live in stall-policy, not here.
   (define-values (effective-stall-soft-limit
                   effective-stall-hard-limit
                   effective-stall-window
@@ -1358,21 +1342,14 @@
        void
        (lambda ()
          (let/ec bail
-           ;; A request may have waited behind another process. Reload only after
-           ;; owning the lease, then carry durable state between waves.
+           ;; #10100: recheck budget admission under the lease, before effects.
            (define authoritative (or (load-campaign-record base-dir plan-id) rec))
-           ;; GSD-F1-N1 (#10100 review): the pre-lease admission can be
-           ;; invalidated while this request waits for the lease. Recheck
-           ;; authoritative durable state AFTER acquiring ownership and before
-           ;; tracker/reconcile/worktree effects; a pause persisted by another
-           ;; owner in the window refuses terminally. Lease release remains
-           ;; owned by this dynamic-wind on every exit path.
-           (define-values (lease-admit? lease-refreshed lease-refusal)
-             (resume-after-budget-pause! base-dir plan-id authoritative))
-           (unless lease-admit?
-             (bail (campaign-result 'error '() lease-refusal)))
-           (when lease-refreshed
-             (set! authoritative lease-refreshed))
+           (define-values (ok refreshed refusal)
+             (recheck-budget-admission-after-lease! base-dir plan-id authoritative))
+           (unless ok
+             (bail (campaign-result 'error '() refusal)))
+           (when refreshed
+             (set! authoritative refreshed))
            ;; Tracker effects use owned, fresh state; lease contenders never reach this call.
            (tracker-resume-sweep base-dir authoritative #:delivery-reader delivery-reader)
            ;; v0.99.89 W2: repair stale projections left by a crash between the

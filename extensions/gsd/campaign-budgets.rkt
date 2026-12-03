@@ -30,6 +30,7 @@
          resolve-campaign-budget
          pause-campaign-if-over-budget!
          resume-after-budget-pause!
+         recheck-budget-admission-after-lease!
          load-project-settings-silently)
 
 ;; ============================================================
@@ -205,8 +206,7 @@
     (cond
       [(not authoritative) (values #f #f "campaign record disappeared")]
       [else
-       (define violation
-         (budget-pause-violation? authoritative (car budget) (cdr budget)))
+       (define violation (budget-pause-violation? authoritative (car budget) (cdr budget)))
        (define pause (campaign-record-budget-pause authoritative))
        (cond
          [violation (values #f #f (campaign-budget-pause-message violation))]
@@ -220,6 +220,11 @@
          ;; record to the caller. The authoritative record still decided this
          ;; admission; downstream keeps its original snapshot otherwise.
          [else (values #t #f #f)])])))
+
+;; GSD-F1-N1 (#10100): authoritative budget recheck AFTER acquiring the
+;; campaign lease (a pause may be persisted while a request waits).
+(define (recheck-budget-admission-after-lease! base-dir plan-id authoritative)
+  (resume-after-budget-pause! base-dir plan-id authoritative))
 
 ;; BUG-0028 S1 (v1.00.19 W2): best-effort project-settings load for the
 ;; gsd.worktree-isolation wiring at the composition root. NEVER raises —
