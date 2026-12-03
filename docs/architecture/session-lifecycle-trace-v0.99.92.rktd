@@ -1165,7 +1165,7 @@
                             (effect . mark-inactive))
                     #hasheq((anchor
                              .
-                             "runtime/agent-session.rkt:stop-blackboard-subscriber!")
+                             "runtime/agent-session.rkt:stop-blackboard-subscription!")
                             (effect . stop-blackboard))
                     #hasheq((anchor
                              .

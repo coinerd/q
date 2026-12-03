@@ -30,6 +30,7 @@
          resolve-campaign-budget
          pause-campaign-if-over-budget!
          resume-after-budget-pause!
+         recheck-budget-admission-after-lease!
          load-project-settings-silently)
 
 ;; ============================================================
@@ -185,32 +186,45 @@
                          (and (pair? observed) (number? (car observed)) (car observed))))
               (campaign-budget-pause-message pause)))])))
 
-;; Durable resume gate for run-campaign!'s loop: a paused campaign stays
-;; paused while the CURRENT ceiling is still crossed; a raised (or
-;; removed) ceiling clears the pause and returns the cleared record so
-;; the loop continues cleanly (nothing dropped, nothing re-counted).
-;; Returns (values proceed? refreshed-record-or-#f reason-or-#f).
+;; Durable admission gate at the /go entry. A request carries a campaign
+;; record snapshot, which may predate a pause persisted by another attempt.
+;; Load the authoritative record on EVERY admission and check BOTH ceilings
+;; against its cumulative usage before the lease, build stamp or any other
+;; effect. A still-crossed ceiling refuses with the named reason; a genuine
+;; clearance (both ceilings) clears the durable pause and proceeds with the
+;; refreshed record (nothing dropped, nothing re-counted).
+;; Returns (values proceed? authoritative-record-or-#f reason-or-#f).
+;; `rec` is a compatibility fallback for fixtures that have not persisted a
+;; seed yet; whenever a durable record exists it is the sole authority.
 (define (resume-after-budget-pause! base-dir plan-id rec)
-  (define pause (and rec (campaign-record-budget-pause rec)))
-  (cond
-    [(not pause) (values #t #f #f)]
-    [(budget-pause-still-violated? pause
-                                   (car (resolve-campaign-budget base-dir))
-                                   (cdr (resolve-campaign-budget base-dir)))
-     (values #f #f (campaign-budget-pause-message pause))]
-    [else
-     (with-handlers ([exn:fail? (lambda (e)
-                                  (log-warning "budget-pause clear failed: ~a" (exn-message e))
-                                  (values #f #f (campaign-budget-pause-message pause)))])
-       (define fresh (load-campaign-record base-dir plan-id))
+  (define budget (resolve-campaign-budget base-dir))
+  (with-handlers ([exn:fail? (lambda (e)
+                               (log-warning "budget admission check failed: ~a" (exn-message e))
+                               (values #f #f "campaign budget admission could not be verified"))])
+    (define fresh (load-campaign-record base-dir plan-id))
+    (define authoritative (or fresh rec))
+    (cond
+      [(not authoritative) (values #f #f "campaign record disappeared")]
+      [else
+       (define violation (budget-pause-violation? authoritative (car budget) (cdr budget)))
+       (define pause (campaign-record-budget-pause authoritative))
        (cond
-         [(not fresh) (values #f #f "campaign record disappeared")]
-         [(not (campaign-record-budget-pause fresh)) (values #t fresh #f)]
-         [else
+         [violation (values #f #f (campaign-budget-pause-message violation))]
+         [(and pause (not fresh)) (values #f #f "campaign record disappeared")]
+         [pause
           (clear-budget-pause! fresh)
           (persist-campaign! base-dir fresh)
           (log-info "campaign ~a budget pause cleared (ceiling raised); resuming" plan-id)
-          (values #t fresh #f)]))]))
+          (values #t fresh #f)]
+         ;; Keep the legacy refresh shape: only a cleared pause hands a new
+         ;; record to the caller. The authoritative record still decided this
+         ;; admission; downstream keeps its original snapshot otherwise.
+         [else (values #t #f #f)])])))
+
+;; GSD-F1-N1 (#10100): authoritative budget recheck AFTER acquiring the
+;; campaign lease (a pause may be persisted while a request waits).
+(define (recheck-budget-admission-after-lease! base-dir plan-id authoritative)
+  (resume-after-budget-pause! base-dir plan-id authoritative))
 
 ;; BUG-0028 S1 (v1.00.19 W2): best-effort project-settings load for the
 ;; gsd.worktree-isolation wiring at the composition root. NEVER raises —

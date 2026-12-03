@@ -123,7 +123,7 @@
 ((file . "extensions/gsd/go-orchestrator.rkt")
  (recorded-at
   .
-  "GSD execution robustness: lease-owned tracker sweep; 1692 lines / 11 defines; below 1700. Audit-Fixture #10063 re-record: budget refusal gate made terminal (downstream work nested in the proceed branch); 1699 lines / 11 defines, below unchanged 1700.")
- (line-count . 1699)
+  "v1.01.02 #10099/#10100: cancel-callback boolean normalization and post-lease budget recheck; recheck extracted into campaign-budgets.rkt (recheck-budget-admission-after-lease!) and repeated comments consolidated; 1698 lines / 11 defines, below 1700.")
+ (line-count . 1698)
  (top-level-define-count . 11)
  (w7-target-max-lines . 1700))

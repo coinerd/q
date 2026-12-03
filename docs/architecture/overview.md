@@ -1,7 +1,10 @@
 <!-- verified-against: 1.01.01 -->
 # Architecture Overview
 
-> **Navigation**: [Layer Diagram](#layer-diagram) · [Module Ownership](#module-ownership-map) · [Key Data Flows](#key-data-flows) · [Key Design Decisions](#key-design-decisions) · [Event System](#event-system) · [Dependency Policy](#dependency-policy) · [TUI Stack](#native-tui-stack) · [Typed Racket](#typed-racket-modules) · [Contract Metrics](#contract-metrics)
+> **Navigation**: [Layer Diagram](#layer-diagram) · [Module Ownership](#module-ownership-map) ·
+> [Key Data Flows](#key-data-flows) · [Key Design Decisions](#key-design-decisions) ·
+> [Event System](#event-system) · [Dependency Policy](#dependency-policy) · [TUI Stack](#native-tui-stack) ·
+> [Typed Racket](#typed-racket-modules) · [Contract Metrics](#contract-metrics) · [Gate Scope](./gate-scope.md)
 
 ---
 
@@ -61,7 +64,7 @@ inline comment that defines their role:
 | `runtime/context/context-assembly.rkt` | Runtime | "Unified context assembly pipeline - thin facade re-exporting from budgeting, selection, serialization." |
 | `runtime/context-assembly/turn-context.rkt` | Runtime | "Turn-level context assembly helpers - extracted from turn-orchestrator.rkt." |
 | `runtime/worker-tool-advertisement.rkt` | Runtime | "Provider-facing worker schemas: capture authority before callbacks, then project the completed schema list without changing the shared registry." |
-| `agent/loop.rkt` | Agent | "COMPOSITION ROOT - effectful agent turn orchestrator. Should not be imported by other production modules." |
+| `agent/loop.rkt` | Agent | "Turn orchestrator — stable public interface for agent turn lifecycle." |
 | `agent/loop-messages.rkt` | Agent | "Message helpers (build-raw-messages, emit! etc.)" |
 | `agent/loop-stream.rkt` | Agent | "Streaming, cancellation, result building." |
 | `agent/state.rkt` | Agent | "Ephemeral loop state for a single run. Mutable accumulators for messages and events. Must NOT persist state directly." |
@@ -80,10 +83,11 @@ inline comment that defines their role:
 | `util/error/errors.rkt` | Foundation | "Error hierarchy - q-error to session-error, extension-error, policy-error." |
 | `util/hook-types.rkt` | Foundation | "47 hook points where extensions can intercept. Typed Racket." |
 
-> **Note**: Files annotated as COMPOSITION ROOT (agent/loop.rkt, runtime/agent-session.rkt,
-> runtime/session/session-lifecycle.rkt, agent/iteration/main-loop.rkt) wire together
-> dependencies from lower layers. They should not be imported by other production modules
-> - they sit at the top of the dependency chain within their layer.
+> **Note**: The source-annotated COMPOSITION ROOT modules are runtime/agent-session.rkt,
+> runtime/session/session-lifecycle.rkt, agent/iteration/main-loop.rkt and
+> tui/tui-render-loop.rkt. They wire lower-layer
+> dependencies and are consumed by facades/wiring; no gate enforces a zero-importer rule.
+> agent/loop.rkt is a stable public turn API, not a composition root.
 
 ## Key Data Flows
 
@@ -130,7 +134,7 @@ Iteration loop repeats until max-iterations or model signals completion.
 - runtime/session/session-lifecycle.rkt - run-prompt! (outer loop)
 - agent/loop.rkt - run-agent-turn (single turn orchestration)
 - agent/iteration/main-loop.rkt - run-iteration-loop (multi-turn iteration)
-- agent/iteration/step-interpreter.rkt - interpret-step (decide recurse vs stop)
+- runtime/iteration/step-executor.rkt - interpret-step (decide recurse vs stop)
 - agent/loop-stream.rkt - streaming accumulation
 - agent/loop-dispatch.rkt - run-streaming-phase
 
@@ -361,21 +365,24 @@ Key optimizations:
 
 ---
 
-## Module Counts (428 source modules, ~65,000 LOC)
+## Module Layout (coarse map)
 
-| Layer | Modules | Key Files |
-|-------|---------|-----------|
-| Foundation (util/) | ~25 | protocol-types.rkt, event.rkt, errors.rkt, version.rkt |
-| LLM (llm/) | ~10 | provider.rkt, openai-compatible.rkt, anthropic.rkt |
-| Agent Core (agent/) | ~15 | loop.rkt, event-bus.rkt, event-structs/ |
-| Tools (tools/) | ~15 | tool.rkt, registry-defaults.rkt, builtins/ |
-| Browser (browser/) | ~11 | types.rkt, adapter.rkt, policy.rkt, service.rkt, workflow.rkt |
-| Runtime (runtime/) | ~45 | iteration.rkt, agent-session.rkt, session-lifecycle.rkt |
-| Extensions (extensions/) | ~30 | gsd/, github/, racket-tooling/ |
-| Interfaces (interfaces/, cli/, tui/) | ~45 | sdk-core.rkt, args.rkt, renderer.rkt, tui/keybindings/ |
-| Wiring (wiring/) | ~3 | run-modes.rkt, mode-helpers.rkt |
-| Sandbox (sandbox/) | ~3 | subprocess.rkt |
-| Scripts (scripts/) | ~25 | lint-all.rkt, sync-version.rkt, run-tests.rkt |
+Live source-module and line totals are metric-synced into README.md; this table identifies
+representative areas only and does not assert counts.
+
+| Layer | Area | Key Files |
+|-------|------|-----------|
+| Foundation | util/ | protocol-types.rkt, event.rkt, errors.rkt, version.rkt |
+| LLM | llm/ | provider.rkt, openai-compatible.rkt, anthropic.rkt |
+| Agent Core | agent/ | loop.rkt, event-bus.rkt, event-structs/ |
+| Tools | tools/ | tool.rkt, registry-defaults.rkt, builtins/ |
+| Browser | browser/ | types.rkt, adapter.rkt, policy.rkt, service.rkt, workflow.rkt |
+| Runtime | runtime/ | iteration.rkt, agent-session.rkt, session/session-lifecycle.rkt |
+| Extensions | extensions/ | gsd/, github/, racket-tooling/ |
+| Interfaces | interfaces/, cli/, tui/ | sdk-core.rkt, args.rkt, renderer.rkt, tui/keybindings/ |
+| Wiring | wiring/ | run-modes.rkt, mode-helpers.rkt |
+| Sandbox | sandbox/ | subprocess.rkt |
+| Scripts | scripts/ | lint-all.rkt, sync-version.rkt, run-tests.rkt |
 
 ## Key Contracts
 
@@ -433,6 +440,7 @@ Per ADR 0014, stable struct-heavy modules are migrated to Typed Racket:
 - [GSD Process Governance](../gsd-process-governance.md) - milestone/wave governance rules
 - [Event Taxonomy](../event-taxonomy.md) - complete event type reference
 - [Dependency Policy](./dependency-policy.rktd) - machine-readable layering rules
+- [Gate Scope](./gate-scope.md) - characterized live predicates and their limits
 - docs/reports/ - 50+ audit reports covering architecture, abstraction, contracts, TUI, testing
 - docs/reports/f2-contract-precision-trend.md - contract precision trend analysis
 

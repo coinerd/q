@@ -102,23 +102,36 @@
   ;; (usage header) and "--only=a,b". Audit-Fixture #10075 (TEST-F04):
   ;; the selection fails CLOSED on empty or unknown tokens — a selection
   ;; that names nothing must not silently succeed as a zero-check run.
+  ;; Every --only occurrence contributes tokens; an earlier flag must not
+  ;; hide a later one (audit TEST-F04-N01 / #10112).
   (define only-names
-    (let loop ([rest argv])
+    (let loop ([rest argv]
+               [acc #f])
       (cond
-        [(null? rest) #f]
+        [(null? rest) acc]
         [(string-prefix? (car rest) "--only=")
-         (string-split (substring (car rest) (string-length "--only=")) ",")]
-        [(and (string=? (car rest) "--only") (pair? (cdr rest))) (string-split (cadr rest) ",")]
+         (loop (cdr rest)
+               (append (or acc '())
+                       (string-split (substring (car rest) (string-length "--only=")) ",")))]
         [(string=? (car rest) "--only")
-         ;; Audit-Fixture #10075 (TEST-F04 review): a trailing bare --only
-         ;; must not silently run ALL checks — that is the same defect class
-         ;; as an ignored selection.
-         (eprintf "lint-all: --only requires a comma-separated check list~n")
-         (eprintf "  known checks: ~a~n" (string-join (map car checks) ", "))
-         (exit 1)]
-        [else (loop (cdr rest))])))
+         (unless (pair? (cdr rest))
+           ;; Audit-Fixture #10075 (TEST-F04 review): a trailing bare --only
+           ;; must not silently run ALL checks — that is the same defect class
+           ;; as an ignored selection.
+           (eprintf "lint-all: --only requires a comma-separated check list~n")
+           (eprintf "  known checks: ~a~n" (string-join (map car checks) ", "))
+           (exit 1))
+         (loop (cddr rest) (append (or acc '()) (string-split (cadr rest) ",")))]
+        [else (loop (cdr rest) acc)])))
   (when (list? only-names)
     (define known-names (map car checks))
+    ;; Duplicate tokens must be rejected before dispatch: de-duplication by
+    ;; the check filter used to hide repeated selections (TEST-F04-N01).
+    (define duplicate (check-duplicates only-names string=?))
+    (when duplicate
+      (eprintf "lint-all: duplicate --only selection: ~s~n" duplicate)
+      (eprintf "  known checks: ~a~n" (string-join known-names ", "))
+      (exit 1))
     ;; fail closed: empty tokens or unknown names (an empty string argument
     ;; splits to the empty list, so the flag presence is tested by list?, not
     ;; by truthiness — Audit-Fixture #10075 TEST-F04)

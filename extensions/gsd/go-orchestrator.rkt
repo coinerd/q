@@ -248,20 +248,12 @@
   ;; the override is recorded in the campaign record. Offline mode warns
   ;; but never blocks.
   (define allow-stale? (or allow-stale-arg (campaign-request-allow-stale? request)))
-  ;; v1.00.22 W5 (BUG-0039): durable budget-pause resume gate at /go
-  ;; entry. A campaign paused by a crossed ceiling stays refused with
-  ;; the named reason while the CURRENT ceilings still cross; a raised
-  ;; (or removed) ceiling clears the pause durably and execution
-  ;; continues with the refreshed record — nothing dropped, nothing
-  ;; re-counted (totals live in the durable record).
+  ;; Durable budget-pause gate (BUG-0039): crossed ceilings refuse;
+  ;; genuine clearance clears the pause and continues with fresh totals.
   (define-values (budget-proceed? budget-refreshed-record budget-refusal)
     (resume-after-budget-pause! base-dir plan-id record))
-  ;; Audit-Fixture GSD-F1 (#10063): the budget refusal must be TERMINAL.
-  ;; This cond used to sit in statement position — the denial result was
-  ;; constructed and discarded, and sequencing fell through to the
-  ;; freshness check, the durable build-identity stamp, and full campaign
-  ;; execution, so a paused campaign kept dispatching model turns. All
-  ;; downstream work is now nested inside the proceed branch.
+  ;; GSD-F1 (#10063): budget refusal is TERMINAL — all downstream work
+  ;; (freshness, build stamp, execution) stays inside the proceed branch.
   (cond
     [(not budget-proceed?) (campaign-result 'error '() budget-refusal)]
     [else
@@ -304,9 +296,10 @@
   ;; Pending-tool cancellation surface: the executor port's cancel-requested?
   ;; reflects the durable campaign cancellation flag so a long-running tool
   ;; loop can abort mid-wave instead of completing after /cancel.
+  ;; #10099: normalize the cancellation STRUCT to boolean here; port stays strict.
   (define (durable-cancellation-requested?)
     (define observed (load-campaign-record base-dir plan-id))
-    (and observed (campaign-record-cancellation observed)))
+    (and observed (campaign-record-cancellation observed) #t))
   ;; D8 (#9357): campaign-aware provider retry. A single transient SSE read
   ;; timeout (120 s) must not burn an implementation wave that may have made
   ;; 30+ tool-call minutes of progress. Scale the interactive retry knobs to
@@ -457,19 +450,14 @@
                            ;; fixtures can never count as production proof.
                            #:predecessor-merge-sha [predecessor-merge-sha wave-merge-sha])
 
-  ;; BUG-0028 S1 (v1.00.19 W2): composition-root settings wiring — the
-  ;; gsd.worktree-isolation key drives isolation from here on.
-  ;; isolate-arg is the explicit caller choice; 'auto defers to settings.
+  ;; Isolation (BUG-0028): explicit isolate-arg wins; 'auto defers to
+  ;; the gsd.worktree-isolation settings key.
   (define isolate?
     (apply-worktree-isolation-setting! (load-project-settings-silently base-dir)
                                        #:isolate? isolate-arg))
-  ;; v1.00.21 W1 (BUG-0044): stall-threshold composition root. The
-  ;; settings layer is the source when a gsd.stall.* key is present;
-  ;; keyword overrides win; absent both → the 8/15/30/300 defaults.
-  ;; v1.00.22 W7 (BUG-0042): the composition math lives in stall-policy
-  ;; (resolve-effective-stall-thresholds); each accessor there already
-  ;; warns-and-defaults on invalid values, so a typo'd settings file
-  ;; can never crash a campaign mid-wave.
+  ;; Stall thresholds (BUG-0044/0042): settings keys win over keyword
+  ;; overrides; absent both the 8/15/30/300 defaults apply. Composition
+  ;; math and warn-and-default live in stall-policy, not here.
   (define-values (effective-stall-soft-limit
                   effective-stall-hard-limit
                   effective-stall-window
@@ -1353,231 +1341,242 @@
       (dynamic-wind
        void
        (lambda ()
-         ;; A request may have waited behind another process. Reload only after
-         ;; owning the lease, then carry durable state between waves.
-         (define authoritative (or (load-campaign-record base-dir plan-id) rec))
-         ;; Tracker effects use owned, fresh state; lease contenders never reach this call.
-         (tracker-resume-sweep base-dir authoritative #:delivery-reader delivery-reader)
-         ;; v0.99.89 W2: repair stale projections left by a crash between the
-         ;; durable commit and the projection apply (golden-trace oracle
-         ;; finding #2). The durable record is the source of truth; reconcile
-         ;; re-derives PLAN.md / wave docs / STATE.md from it. Never blocks
-         ;; the campaign — a reconcile failure only logs.
-         (with-handlers ([exn:fail? (lambda (e)
-                                      (log-warning "projection reconcile failed: ~a"
-                                                   (exn-message e)))])
-           (reconcile-projections-from-waves! base-dir
-                                              (for/list ([w (campaign-record-waves authoritative)])
-                                                (cons (campaign-wave-index w)
-                                                      (campaign-wave-status w)))
-                                              (plan-slug-map base-dir)))
-         ;; v0.99.90 W2 (#9233): the completion outbox is a DERIVED ledger —
-         ;; a crash between the durable commit and the outbox append would
-         ;; otherwise lose the event. Rebuild missing events from the durable
-         ;; 'done waves (dedup-safe; never invents events for non-done waves).
-         (with-handlers ([exn:fail? (lambda (e)
-                                      (log-warning "completion outbox reconcile failed: ~a"
-                                                   (exn-message e)))])
-           (reconcile-completion-outbox! base-dir authoritative))
-         ;; v1.00.17 W6 (#9512a): campaign start reclaims orphaned wave
-         ;; worktrees left behind by crashed attempts (best-effort, logged;
-         ;; unrelated worktrees and other campaigns' worktrees untouched).
-         (when isolate?
-           (define wt-repo (find-repo-root base-dir))
-           (when wt-repo
-             (define spares (durable-spare-branches base-dir authoritative))
-             (reclaim-orphaned-worktrees! wt-repo #:campaign-id plan-id #:spare-branches spares)))
-         ;; v1.00.30 (delivery runtime): verified-delivered proofs are
-         ;; memoized only until execution can mutate the checkout. Every new
-         ;; loop iteration revalidates publication AND synchronized bytes;
-         ;; ledger reconciliation is idempotent.
-         (define verified-delivered (make-hash))
-         ;; W3: this loop is the ONE interpreter of the pure campaign decision.
-         ;; Every iteration reloads durable state, gathers the explicit views
-         ;; (authenticated delivery facts + lane facts + runtime capability)
-         ;; through the adapters, obtains exactly ONE decided action, performs
-         ;; that action's effect through the existing guarded adapters, and
-         ;; continues only when the decision says to continue.
-         (define (decided-result result decision)
-           ;; Additive structured diagnostics: the stable machine code and the
-           ;; decided route. Status, message and completed waves are exactly
-           ;; what the effect produced (no routing consumer reads the text);
-           ;; the decision's own text rides `detail` only when the effect added
-           ;; a more specific reason, so the operator sees both.
-           (define message (campaign-result-message result))
-           (define decided-message (campaign-decision-message decision))
-           (campaign-result-with-diagnostics
-            result
-            (campaign-diagnostics (campaign-decision-code decision)
-                                  #:summary message
-                                  #:detail (and (string? message)
-                                                (string? decided-message)
-                                                (not (equal? message decided-message))
-                                                decided-message)
-                                  #:next-action (campaign-decision-next-action decision)
-                                  #:extra (hasheq 'route
-                                                  (campaign-decision-route decision)
-                                                  'wave
-                                                  (campaign-decision-wave-index decision)))))
-         (define (blocked-result outcome decision completed)
-           (define typed (campaign-outcome-typed outcome))
-           (decided-result
-            (if typed
-                (campaign-result-with-completed typed (reverse completed))
-                (campaign-result 'wave-blocked (reverse completed) (campaign-outcome-reason outcome)))
-            decision))
-         (define final-result
-           (let loop ([current authoritative]
-                      [completed '()])
-             ;; Implementation DONE is durable and never rerun to repair delivery;
-             ;; the decision runs BEFORE the next launch / final completion
-             ;; against the authenticated delivery-reader.
-             (define views
-               (gather-campaign-views base-dir
-                                      plan-id
-                                      current
-                                      completed
-                                      delivery-reader
-                                      verified-delivered
-                                      delivery-coordinator))
-             (define decision (decide-campaign-action views))
-             (define live (campaign-views-record views))
-             (case (campaign-decision-kind decision)
-               [(complete)
-                (notify-terminal-transition*! (campaign-plan-id live)
-                                              #f
-                                              'campaign-complete
-                                              #:reason "all waves done or deferred")
-                (campaign-result 'campaign-complete
-                                 (reverse completed)
-                                 (campaign-decision-message decision))]
-               [(cancel)
-                (when (campaign-record-cancellation live)
+         (let/ec bail
+           ;; #10100: recheck budget admission under the lease, before effects.
+           (define authoritative (or (load-campaign-record base-dir plan-id) rec))
+           (define-values (ok refreshed refusal)
+             (recheck-budget-admission-after-lease! base-dir plan-id authoritative))
+           (unless ok
+             (bail (campaign-result 'error '() refusal)))
+           (when refreshed
+             (set! authoritative refreshed))
+           ;; Tracker effects use owned, fresh state; lease contenders never reach this call.
+           (tracker-resume-sweep base-dir authoritative #:delivery-reader delivery-reader)
+           ;; v0.99.89 W2: repair stale projections left by a crash between the
+           ;; durable commit and the projection apply (golden-trace oracle
+           ;; finding #2). The durable record is the source of truth; reconcile
+           ;; re-derives PLAN.md / wave docs / STATE.md from it. Never blocks
+           ;; the campaign — a reconcile failure only logs.
+           (with-handlers ([exn:fail? (lambda (e)
+                                        (log-warning "projection reconcile failed: ~a"
+                                                     (exn-message e)))])
+             (reconcile-projections-from-waves! base-dir
+                                                (for/list ([w (campaign-record-waves authoritative)])
+                                                  (cons (campaign-wave-index w)
+                                                        (campaign-wave-status w)))
+                                                (plan-slug-map base-dir)))
+           ;; v0.99.90 W2 (#9233): the completion outbox is a DERIVED ledger —
+           ;; a crash between the durable commit and the outbox append would
+           ;; otherwise lose the event. Rebuild missing events from the durable
+           ;; 'done waves (dedup-safe; never invents events for non-done waves).
+           (with-handlers ([exn:fail? (lambda (e)
+                                        (log-warning "completion outbox reconcile failed: ~a"
+                                                     (exn-message e)))])
+             (reconcile-completion-outbox! base-dir authoritative))
+           ;; v1.00.17 W6 (#9512a): campaign start reclaims orphaned wave
+           ;; worktrees left behind by crashed attempts (best-effort, logged;
+           ;; unrelated worktrees and other campaigns' worktrees untouched).
+           (when isolate?
+             (define wt-repo (find-repo-root base-dir))
+             (when wt-repo
+               (define spares (durable-spare-branches base-dir authoritative))
+               (reclaim-orphaned-worktrees! wt-repo #:campaign-id plan-id #:spare-branches spares)))
+           ;; v1.00.30 (delivery runtime): verified-delivered proofs are
+           ;; memoized only until execution can mutate the checkout. Every new
+           ;; loop iteration revalidates publication AND synchronized bytes;
+           ;; ledger reconciliation is idempotent.
+           (define verified-delivered (make-hash))
+           ;; W3: this loop is the ONE interpreter of the pure campaign decision.
+           ;; Every iteration reloads durable state, gathers the explicit views
+           ;; (authenticated delivery facts + lane facts + runtime capability)
+           ;; through the adapters, obtains exactly ONE decided action, performs
+           ;; that action's effect through the existing guarded adapters, and
+           ;; continues only when the decision says to continue.
+           (define (decided-result result decision)
+             ;; Additive structured diagnostics: the stable machine code and the
+             ;; decided route. Status, message and completed waves are exactly
+             ;; what the effect produced (no routing consumer reads the text);
+             ;; the decision's own text rides `detail` only when the effect added
+             ;; a more specific reason, so the operator sees both.
+             (define message (campaign-result-message result))
+             (define decided-message (campaign-decision-message decision))
+             (campaign-result-with-diagnostics
+              result
+              (campaign-diagnostics (campaign-decision-code decision)
+                                    #:summary message
+                                    #:detail (and (string? message)
+                                                  (string? decided-message)
+                                                  (not (equal? message decided-message))
+                                                  decided-message)
+                                    #:next-action (campaign-decision-next-action decision)
+                                    #:extra (hasheq 'route
+                                                    (campaign-decision-route decision)
+                                                    'wave
+                                                    (campaign-decision-wave-index decision)))))
+           (define (blocked-result outcome decision completed)
+             (define typed (campaign-outcome-typed outcome))
+             (decided-result (if typed
+                                 (campaign-result-with-completed typed (reverse completed))
+                                 (campaign-result 'wave-blocked
+                                                  (reverse completed)
+                                                  (campaign-outcome-reason outcome)))
+                             decision))
+           (define final-result
+             (let loop ([current authoritative]
+                        [completed '()])
+               ;; Implementation DONE is durable and never rerun to repair delivery;
+               ;; the decision runs BEFORE the next launch / final completion
+               ;; against the authenticated delivery-reader.
+               (define views
+                 (gather-campaign-views base-dir
+                                        plan-id
+                                        current
+                                        completed
+                                        delivery-reader
+                                        verified-delivered
+                                        delivery-coordinator))
+               (define decision (decide-campaign-action views))
+               (define live (campaign-views-record views))
+               (case (campaign-decision-kind decision)
+                 [(complete)
                   (notify-terminal-transition*! (campaign-plan-id live)
                                                 #f
-                                                'campaign-cancelled
-                                                #:reason "campaign cancellation requested"))
-                (decided-result (campaign-result 'wave-cancelled
-                                                 (reverse completed)
-                                                 (campaign-decision-message decision))
-                                decision)]
-               [(block)
-                ;; A block may carry ONE secondary/idempotent sealing effect
-                ;; (retained supplemental ownership) that must run BEFORE the
-                ;; typed denial. It never dispatches ordinary work, and a
-                ;; secondary failure never erases the primary cause.
-                (blocked-result (run-campaign-block! base-dir plan-id decision) decision completed)]
-               [(resume)
-                ;; The lane effect advances, cancels, or returns the typed
-                ;; denial for this decided route. Ownership contract: the loop
-                ;; is single-threaded and resumes strictly BETWEEN wave passes;
-                ;; the owned registry reaps its jobs on termination, so a
-                ;; "running" author marker here is a proven lost session.
-                (define outcome
-                  (run-campaign-resume! base-dir
-                                        plan-id
-                                        decision
-                                        (campaign-decision-message decision)
-                                        delivery-coordinator
-                                        #:author-session-live? (lambda () #f)))
-                (case (campaign-outcome-kind outcome)
-                  [(advance)
-                   (define refreshed (load-campaign-record base-dir plan-id))
-                   (if refreshed
-                       (loop refreshed completed)
-                       (campaign-result 'error (reverse completed) "campaign record disappeared"))]
-                  [(cancelled)
-                   (decided-result (campaign-result 'wave-cancelled
-                                                    (reverse completed)
-                                                    (campaign-outcome-reason outcome))
-                                   decision)]
-                  [else (blocked-result outcome decision completed)])]
-               [(finalize)
-                ;; Authenticated delivered proof commits DONE (BUG-0077).
-                (run-delivery-finalization
-                 base-dir
-                 plan-id
-                 live
-                 (campaign-decision-wave-index decision)
-                 (campaign-decision-merge-sha decision)
-                 completed
-                 #:release-check
-                 (and (current-gsd-release-check)
-                      (lambda ()
-                        ((current-gsd-release-check) (campaign-decision-wave-index decision))))
-                 #:on-delivered
-                 (lambda ()
-                   ;; W3 review fix: a reload can observe no durable record (the
-                   ;; campaign was moved/removed between the DONE commit and this
-                   ;; checkpoint). Mirror the launch/resume reload guard so the
-                   ;; loop never re-enters on #f and the stop stays typed.
-                   (define refreshed (load-campaign-record base-dir plan-id))
-                   (mirror-durable-statuses! rec refreshed)
-                   (notify-terminal-transition*! plan-id
-                                                 (campaign-decision-wave-index decision)
-                                                 'wave-done
-                                                 #:reason "wave delivered")
-                   (if refreshed
-                       (loop refreshed (cons (campaign-decision-wave-index decision) completed))
-                       (campaign-result 'error (reverse completed) "campaign record disappeared"))))]
-               [(launch)
-                (define next-idx (campaign-decision-wave-index decision))
-                (define result
-                  ;; v1.00.22 W6 (BUG-0040): wave-level terminal sites
-                  ;; (done/failed/stall/budget-pause) inside
-                  ;; run-campaign-wave emit through these sinks.
-                  (parameterize ([current-gsd-notify-sinks notify-sinks])
-                    (run-campaign-wave base-dir
-                                       live
-                                       next-idx
-                                       #:runner runner
-                                       #:verifier verifier
-                                       #:meta-fix-predicate meta-fix-predicate
-                                       #:fence-token (add1 (campaign-fence-token live))
-                                       #:timeout-sec timeout-sec
-                                       #:timeout-retries (current-gsd-wave-timeout-retries)
-                                       #:isolate? isolate?
-                                       ;; v1.00.30: the wave-advance gate uses the same
-                                       ;; authenticated proof source as the decision —
-                                       ;; a resolver derived from delivery-reader (memoized
-                                       ;; + ledger-reconciled), never a local regex fixture.
-                                       #:predecessor-merge-sha
-                                       (delivered-predecessor-resolver base-dir
-                                                                       plan-id
-                                                                       verified-delivered
-                                                                       delivery-reader))))
-                (define observed (load-campaign-record base-dir plan-id))
-                (mirror-durable-statuses! rec observed)
-                (case (campaign-result-status result)
-                  [(wave-done)
-                   (define refreshed (load-campaign-record base-dir plan-id))
-                   (if refreshed
-                       (loop refreshed (cons next-idx completed))
-                       (campaign-result 'error (reverse completed) "campaign record disappeared"))]
-                  [(wave-awaiting-delivery)
-                   (define refreshed (load-campaign-record base-dir plan-id))
-                   (if refreshed
-                       (loop refreshed completed)
-                       (campaign-result 'error (reverse completed) "campaign record disappeared"))]
-                  [(meta-fix)
-                   ;; Meta-fix: retry the same wave, attempt not consumed
-                   (define refreshed (load-campaign-record base-dir plan-id))
-                   (if refreshed
-                       (loop refreshed completed)
-                       (campaign-result 'error (reverse completed) "campaign record disappeared"))]
-                  [(wave-failed wave-cancelled)
-                   (campaign-result-with-completed result (reverse completed))]
-                  [(wave-blocked) (campaign-result-with-completed result (reverse completed))]
-                  [else
-                   (campaign-result-with-completed result
+                                                'campaign-complete
+                                                #:reason "all waves done or deferred")
+                  (campaign-result 'campaign-complete
+                                   (reverse completed)
+                                   (campaign-decision-message decision))]
+                 [(cancel)
+                  (when (campaign-record-cancellation live)
+                    (notify-terminal-transition*! (campaign-plan-id live)
+                                                  #f
+                                                  'campaign-cancelled
+                                                  #:reason "campaign cancellation requested"))
+                  (decided-result (campaign-result 'wave-cancelled
                                                    (reverse completed)
-                                                   #:status 'error
-                                                   #:message "unexpected coordinator state")])])))
-         ;; v1.00.21 W5 (BUG-0029 action 3): the campaign ended (success OR
-         ;; terminal failure) — report non-delivery leftover artifacts and
-         ;; offer operator-approved reclaim. NEVER auto-deletes.
-         (report-campaign-artifact-leftovers! base-dir plan-id #:repo-root (find-repo-root base-dir))
-         final-result)
+                                                   (campaign-decision-message decision))
+                                  decision)]
+                 [(block)
+                  ;; A block may carry ONE secondary/idempotent sealing effect
+                  ;; (retained supplemental ownership) that must run BEFORE the
+                  ;; typed denial. It never dispatches ordinary work, and a
+                  ;; secondary failure never erases the primary cause.
+                  (blocked-result (run-campaign-block! base-dir plan-id decision) decision completed)]
+                 [(resume)
+                  ;; The lane effect advances, cancels, or returns the typed
+                  ;; denial for this decided route. Ownership contract: the loop
+                  ;; is single-threaded and resumes strictly BETWEEN wave passes;
+                  ;; the owned registry reaps its jobs on termination, so a
+                  ;; "running" author marker here is a proven lost session.
+                  (define outcome
+                    (run-campaign-resume! base-dir
+                                          plan-id
+                                          decision
+                                          (campaign-decision-message decision)
+                                          delivery-coordinator
+                                          #:author-session-live? (lambda () #f)))
+                  (case (campaign-outcome-kind outcome)
+                    [(advance)
+                     (define refreshed (load-campaign-record base-dir plan-id))
+                     (if refreshed
+                         (loop refreshed completed)
+                         (campaign-result 'error (reverse completed) "campaign record disappeared"))]
+                    [(cancelled)
+                     (decided-result (campaign-result 'wave-cancelled
+                                                      (reverse completed)
+                                                      (campaign-outcome-reason outcome))
+                                     decision)]
+                    [else (blocked-result outcome decision completed)])]
+                 [(finalize)
+                  ;; Authenticated delivered proof commits DONE (BUG-0077).
+                  (run-delivery-finalization
+                   base-dir
+                   plan-id
+                   live
+                   (campaign-decision-wave-index decision)
+                   (campaign-decision-merge-sha decision)
+                   completed
+                   #:release-check
+                   (and (current-gsd-release-check)
+                        (lambda ()
+                          ((current-gsd-release-check) (campaign-decision-wave-index decision))))
+                   #:on-delivered
+                   (lambda ()
+                     ;; W3 review fix: a reload can observe no durable record (the
+                     ;; campaign was moved/removed between the DONE commit and this
+                     ;; checkpoint). Mirror the launch/resume reload guard so the
+                     ;; loop never re-enters on #f and the stop stays typed.
+                     (define refreshed (load-campaign-record base-dir plan-id))
+                     (mirror-durable-statuses! rec refreshed)
+                     (notify-terminal-transition*! plan-id
+                                                   (campaign-decision-wave-index decision)
+                                                   'wave-done
+                                                   #:reason "wave delivered")
+                     (if refreshed
+                         (loop refreshed (cons (campaign-decision-wave-index decision) completed))
+                         (campaign-result 'error
+                                          (reverse completed)
+                                          "campaign record disappeared"))))]
+                 [(launch)
+                  (define next-idx (campaign-decision-wave-index decision))
+                  (define result
+                    ;; v1.00.22 W6 (BUG-0040): wave-level terminal sites
+                    ;; (done/failed/stall/budget-pause) inside
+                    ;; run-campaign-wave emit through these sinks.
+                    (parameterize ([current-gsd-notify-sinks notify-sinks])
+                      (run-campaign-wave base-dir
+                                         live
+                                         next-idx
+                                         #:runner runner
+                                         #:verifier verifier
+                                         #:meta-fix-predicate meta-fix-predicate
+                                         #:fence-token (add1 (campaign-fence-token live))
+                                         #:timeout-sec timeout-sec
+                                         #:timeout-retries (current-gsd-wave-timeout-retries)
+                                         #:isolate? isolate?
+                                         ;; v1.00.30: the wave-advance gate uses the same
+                                         ;; authenticated proof source as the decision —
+                                         ;; a resolver derived from delivery-reader (memoized
+                                         ;; + ledger-reconciled), never a local regex fixture.
+                                         #:predecessor-merge-sha
+                                         (delivered-predecessor-resolver base-dir
+                                                                         plan-id
+                                                                         verified-delivered
+                                                                         delivery-reader))))
+                  (define observed (load-campaign-record base-dir plan-id))
+                  (mirror-durable-statuses! rec observed)
+                  (case (campaign-result-status result)
+                    [(wave-done)
+                     (define refreshed (load-campaign-record base-dir plan-id))
+                     (if refreshed
+                         (loop refreshed (cons next-idx completed))
+                         (campaign-result 'error (reverse completed) "campaign record disappeared"))]
+                    [(wave-awaiting-delivery)
+                     (define refreshed (load-campaign-record base-dir plan-id))
+                     (if refreshed
+                         (loop refreshed completed)
+                         (campaign-result 'error (reverse completed) "campaign record disappeared"))]
+                    [(meta-fix)
+                     ;; Meta-fix: retry the same wave, attempt not consumed
+                     (define refreshed (load-campaign-record base-dir plan-id))
+                     (if refreshed
+                         (loop refreshed completed)
+                         (campaign-result 'error (reverse completed) "campaign record disappeared"))]
+                    [(wave-failed wave-cancelled)
+                     (campaign-result-with-completed result (reverse completed))]
+                    [(wave-blocked) (campaign-result-with-completed result (reverse completed))]
+                    [else
+                     (campaign-result-with-completed result
+                                                     (reverse completed)
+                                                     #:status 'error
+                                                     #:message "unexpected coordinator state")])])))
+           ;; v1.00.21 W5 (BUG-0029 action 3): the campaign ended (success OR
+           ;; terminal failure) — report non-delivery leftover artifacts and
+           ;; offer operator-approved reclaim. NEVER auto-deletes.
+           (report-campaign-artifact-leftovers! base-dir
+                                                plan-id
+                                                #:repo-root (find-repo-root base-dir))
+           final-result))
        (lambda () (release-lease! lease)))))
 ;; ============================================================
 ;; /go N assertion (D8)

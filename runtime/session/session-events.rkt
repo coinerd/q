@@ -37,6 +37,7 @@
 
 (require racket/contract
          "../../util/event/event-bus.rkt"
+         (only-in "../../util/event/event-bus.rkt" unsubscribe!)
          "session-store.rkt"
          "session-persistence.rkt"
          "../compaction/compactor.rkt"
@@ -71,6 +72,8 @@
 
 (provide (contract-out
           [wire-session-event-handlers! (-> agent-session? procedure? void?)]
+          [teardown-session-event-handlers! (-> agent-session? void?)]
+          [session-event-handler-ids (-> agent-session? (listof exact-nonnegative-integer?))]
           [compact-session-durably!
            (->* (agent-session?)
                 (#:request-id string? #:load-history procedure? #:compact-and-persist procedure?)
@@ -83,6 +86,67 @@
 ;; ============================================================
 ;; Event bus wiring
 ;; ============================================================
+
+;; RKT-F1-N2 (#10098): subscriptions are owned by the session that installed
+;; them. A name-only subscriber on a shared bus acts on sibling sessions, and
+;; nothing detached a session's wiring on close. Weak keys keep closed
+;; sessions collectible; the box holds the subscription ids this module made.
+(define session-handler-lock (make-semaphore 1))
+(define session-handler-ownership (make-weak-hasheq))
+
+(define (handlers-live? sess [evt #f])
+  ;; RKT-F1-N2 (#10098 review): close marks closed? before publishing
+  ;; "session.closed", so the terminal conclusion-bridge handler stays live
+  ;; for that event while ownership exists; all others stay fenced.
+  (and (or (not (agent-session-closed? sess)) (and evt (equal? (event-ev evt) "session.closed")))
+       (call-with-semaphore session-handler-lock
+                            (lambda ()
+                              (define owned (hash-ref session-handler-ownership sess #f))
+                              (and owned (pair? (unbox owned)))))))
+
+(define (session-event-handler-ids sess)
+  (call-with-semaphore session-handler-lock
+                       (lambda ()
+                         (define owned (hash-ref session-handler-ownership sess #f))
+                         (if owned
+                             (reverse (unbox owned))
+                             '()))))
+
+;; Detach exactly this session's wiring. The ownership entry is removed first,
+;; so repeated close (including deferred close at ownership release) and a
+;; stale session.closed event cannot detach a sibling or tear down twice.
+(define (teardown-session-event-handlers! sess)
+  (define bus (agent-session-event-bus sess))
+  (define ids
+    (call-with-semaphore session-handler-lock
+                         (lambda ()
+                           (define owned (hash-ref session-handler-ownership sess #f))
+                           (cond
+                             [owned
+                              (define ids (unbox owned))
+                              (hash-remove! session-handler-ownership sess)
+                              (set-box! owned '())
+                              ids]
+                             [else '()]))))
+  (for ([id (in-list ids)])
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log-warning "session event teardown failed for ~a: ~a"
+                                              (agent-session-session-id sess)
+                                              (exn-message e)))])
+      (unsubscribe! bus id))))
+
+;; Exact-session address check, not just an event name. Payload
+;; target-session-id wins for targeted control events (interrupt/compact),
+;; matching the existing interrupt and compact handler behavior; other events
+;; use the event envelope's session id. An identity-less event is not ours.
+(define (session-event-for? sess evt #:target-from-payload? [target-from-payload? #f])
+  (define payload (event-payload evt))
+  (define envelope-sid (event-session-id evt))
+  (define addressed-to
+    (if (and target-from-payload? (hash? payload))
+        (hash-ref payload 'target-session-id envelope-sid)
+        envelope-sid))
+  (and (string? addressed-to) (equal? addressed-to (agent-session-session-id sess))))
 
 ;; v0.97.5 GAP-F: Mid-session bridge on major forward transitions
 (define current-mid-session-bridge-enabled (make-parameter #f))
@@ -140,12 +204,17 @@
              (filter (lambda (c) (not (set-member? already-persisted (task-conclusion-id c))))
                      all-conclusions))
            (when (pair? new-conclusions)
-             (persist-high-value-conclusions! new-conclusions
-                                              #:backend backend
-                                              #:session-id (agent-session-session-id sess))
+             (define attempted
+               (persist-high-value-conclusions! new-conclusions
+                                                #:backend backend
+                                                #:session-id (agent-session-session-id sess)))
+             ;; RKT-F1-N1 (#10107): advance dedup only for acknowledged
+             ;; stores. A nonthrowing failure leaves its ids retryable.
              (set-box! already-box
-                       (for/fold ([s already-persisted]) ([c (in-list new-conclusions)])
-                         (set-add s (task-conclusion-id c)))))))))))
+                       (for/fold ([s already-persisted])
+                                 ([result (in-list attempted)]
+                                  #:when (cdr result))
+                         (set-add s (car result)))))))))))
 
 ;; Durable manual compaction lifecycle. Shared claim/release primitives prevent
 ;; manual and automatic compaction from owning the session guard concurrently.
@@ -290,31 +359,60 @@
 (define (wire-session-event-handlers! sess fork-handler)
   (define bus (agent-session-event-bus sess))
   (when bus
+    ;; RKT-F1-N2 (#10098 review): re-wiring must detach prior subscriptions
+    ;; first; otherwise their ids are orphaned when the box is replaced.
+    (teardown-session-event-handlers! sess)
+    (define owned (box '()))
+    (call-with-semaphore session-handler-lock
+                         (lambda ()
+                           ;; A closed session must never (re-)arm subscribers.
+                           (unless (agent-session-closed? sess)
+                             (hash-set! session-handler-ownership sess owned))))
+    ;; Own every registration so close can detach exactly this session's
+    ;; handlers. If teardown raced installation, drop the new subscription.
+    (define (subscribe-owned! handler #:filter filter)
+      (define id
+        (subscribe! bus
+                    (lambda (evt)
+                      (when (handlers-live? sess evt)
+                        (handler evt)))
+                    #:filter (lambda (evt) (and (handlers-live? sess evt) (filter evt)))))
+      (define orphan?
+        (call-with-semaphore session-handler-lock
+                             (lambda ()
+                               (if (eq? (hash-ref session-handler-ownership sess #f) owned)
+                                   (begin
+                                     (set-box! owned (cons id (unbox owned)))
+                                     #f)
+                                   #t))))
+      (when orphan?
+        (unsubscribe! bus id))
+      id)
+
     ;; Subscribe to fork.requested — delegate to fork-handler from agent-session
-    (subscribe! bus
-                (lambda (evt)
-                  (define payload (event-payload evt))
-                  (define entry-id (and (hash? payload) (hash-ref payload 'entry-id #f)))
-                  (with-handlers ([exn:fail? (lambda (e)
-                                               (emit-session-event! bus
-                                                                    (agent-session-session-id sess)
-                                                                    "session.fork.failed"
-                                                                    (hasheq 'error
-                                                                            (exn-message e))))])
-                    (define new-sess (fork-handler sess entry-id))
-                    (emit-session-event! bus
-                                         (agent-session-session-id sess)
-                                         "session.fork.completed"
-                                         (hasheq 'newSessionId
-                                                 (agent-session-session-id new-sess)
-                                                 'forkPoint
-                                                 (or entry-id "latest")))))
-                #:filter (lambda (evt) (equal? (event-ev evt) "fork.requested")))
+    (subscribe-owned!
+     (lambda (evt)
+       (define payload (event-payload evt))
+       (define entry-id (and (hash? payload) (hash-ref payload 'entry-id #f)))
+       (with-handlers ([exn:fail? (lambda (e)
+                                    (emit-session-event! bus
+                                                         (agent-session-session-id sess)
+                                                         "session.fork.failed"
+                                                         (hasheq 'error (exn-message e))))])
+         (define new-sess (fork-handler sess entry-id))
+         (emit-session-event! bus
+                              (agent-session-session-id sess)
+                              "session.fork.completed"
+                              (hasheq 'newSessionId
+                                      (agent-session-session-id new-sess)
+                                      'forkPoint
+                                      (or entry-id "latest")))))
+     #:filter (lambda (evt)
+                (and (session-event-for? sess evt) (equal? (event-ev evt) "fork.requested"))))
 
     ;; Bind interruption to this session's exact active prompt turn. Unrelated
     ;; session requests are ignored so a shared bus cannot cross-cancel.
-    (subscribe!
-     bus
+    (subscribe-owned!
      (lambda (evt)
        ;; Defer handling until the original request reaches every observer so
        ;; structured traces preserve request-before-accepted ordering.
@@ -351,7 +449,9 @@
                                                     (log-warning "interrupt callback failed: ~a"
                                                                  (exn-message error)))])
                          (signal-session-interrupt! sess request-id))))))))
-     #:filter (lambda (evt) (equal? (event-ev evt) "interrupt.requested")))
+     #:filter (lambda (evt)
+                (and (session-event-for? sess evt #:target-from-payload? #t)
+                     (equal? (event-ev evt) "interrupt.requested"))))
 
     ;; Run durable I/O off the synchronous event-bus/render path;
     ;; compact-session-durably! owns all correlated terminal events.
@@ -359,8 +459,7 @@
     ;; one session's /compact into unrelated sessions.  The payload
     ;; target-session-id is authoritative; the event session-id is the
     ;; fallback for legacy publishers that omit the payload field.
-    (subscribe!
-     bus
+    (subscribe-owned!
      (lambda (evt)
        (define payload (event-payload evt))
        (define request-id
@@ -373,13 +472,14 @@
              (event-session-id evt)))
        (when (and target-session-id (equal? target-session-id (agent-session-session-id sess)))
          (thread (lambda ()
-                   (parameterize ([current-prompt-operation-session #f])
-                     (compact-session-durably! sess #:request-id request-id))))))
+                   (when (handlers-live? sess)
+                     (parameterize ([current-prompt-operation-session #f])
+                       (compact-session-durably! sess #:request-id request-id)))))))
      #:filter (lambda (evt)
-                (member (event-ev evt) '("session.compact.requested" "compact.requested"))))
+                (and (session-event-for? sess evt #:target-from-payload? #t)
+                     (member (event-ev evt) '("session.compact.requested" "compact.requested")))))
     ;; Subscribe to tool.execution.completed — infer task state
-    (subscribe!
-     bus
+    (subscribe-owned!
      (lambda (evt)
        (define payload (event-payload evt))
        (define tool-name (and (hash? payload) (hash-ref payload 'tool-name #f)))
@@ -414,117 +514,123 @@
                                         confidence
                                         'tool
                                         tool-name)))))
-     #:filter (lambda (evt) (equal? (event-ev evt) "tool.execution.completed")))
+     #:filter (lambda (evt)
+                (and (session-event-for? sess evt)
+                     (equal? (event-ev evt) "tool.execution.completed"))))
     ;; Subscribe to tool.record_conclusion.completed — persist conclusion
-    (subscribe! bus
-                (lambda (evt)
-                  (define payload (event-payload evt))
-                  (define text (and (hash? payload) (hash-ref payload 'text #f)))
-                  (when text
-                    (define current-state (or (agent-session-task-fsm-state sess) 'idle))
-                    (define id (and (hash? payload) (hash-ref payload 'conclusion-id #f)))
-                    (define category-raw (and (hash? payload) (hash-ref payload 'category "fact")))
-                    (define tags (and (hash? payload) (hash-ref payload 'tags '())))
-                    (define deps-raw (and (hash? payload) (hash-ref payload 'dependencies '())))
-                    (define category-sym
-                      (if (symbol? category-raw)
-                          category-raw
-                          (if (string? category-raw)
-                              (string->symbol category-raw)
-                              category-raw)))
-                    (define tag-syms
-                      (for/list ([t (in-list (if (list? tags)
-                                                 tags
-                                                 '()))])
-                        (if (string? t)
-                            (string->symbol t)
-                            t)))
-                    (define deps
-                      (for/list ([d (in-list (if (list? deps-raw)
-                                                 deps-raw
-                                                 '()))])
-                        (if (string? d)
-                            d
-                            (format "~a" d))))
-                    ;; v0.76.7 C2: Extract origin-message-id from event payload
-                    (define origin-id (and (hash? payload) (hash-ref payload 'origin-message-id #f)))
-                    (define origin-ids
-                      (if (and origin-id (string? origin-id) (not (string=? origin-id "")))
-                          (list origin-id)
-                          '()))
-                    (define c
-                      (task-conclusion (or id (format "c~a" (current-inexact-milliseconds)))
-                                       text
-                                       category-sym
-                                       current-state
-                                       origin-ids ; was: '() — now wired from tool event
-                                       (current-seconds)
-                                       tag-syms
-                                       deps))
-                    ;; Add to session
-                    (define current-conclusions (agent-session-task-conclusions sess))
-                    (guarded-set-task-conclusions! sess (append current-conclusions (list c)))
-                    ;; Persist to log
-                    (define log-path (session-log-path-for sess))
-                    (when (file-exists? log-path)
-                      (append-session-entry! sess (make-task-conclusion-message c)))
-                    ;; Emit confirmation
-                    (emit-session-event! bus
-                                         (agent-session-session-id sess)
-                                         "task.conclusion.recorded"
-                                         (hasheq 'conclusion-id
-                                                 (task-conclusion-id c)
-                                                 'category
-                                                 category-sym
-                                                 'state
-                                                 current-state))))
-                #:filter (lambda (evt) (equal? (event-ev evt) "tool.record_conclusion.completed")))
+    (subscribe-owned!
+     (lambda (evt)
+       (define payload (event-payload evt))
+       (define text (and (hash? payload) (hash-ref payload 'text #f)))
+       (when text
+         (define current-state (or (agent-session-task-fsm-state sess) 'idle))
+         (define id (and (hash? payload) (hash-ref payload 'conclusion-id #f)))
+         (define category-raw (and (hash? payload) (hash-ref payload 'category "fact")))
+         (define tags (and (hash? payload) (hash-ref payload 'tags '())))
+         (define deps-raw (and (hash? payload) (hash-ref payload 'dependencies '())))
+         (define category-sym
+           (if (symbol? category-raw)
+               category-raw
+               (if (string? category-raw)
+                   (string->symbol category-raw)
+                   category-raw)))
+         (define tag-syms
+           (for/list ([t (in-list (if (list? tags)
+                                      tags
+                                      '()))])
+             (if (string? t)
+                 (string->symbol t)
+                 t)))
+         (define deps
+           (for/list ([d (in-list (if (list? deps-raw)
+                                      deps-raw
+                                      '()))])
+             (if (string? d)
+                 d
+                 (format "~a" d))))
+         ;; v0.76.7 C2: Extract origin-message-id from event payload
+         (define origin-id (and (hash? payload) (hash-ref payload 'origin-message-id #f)))
+         (define origin-ids
+           (if (and origin-id (string? origin-id) (not (string=? origin-id "")))
+               (list origin-id)
+               '()))
+         (define c
+           (task-conclusion (or id (format "c~a" (current-inexact-milliseconds)))
+                            text
+                            category-sym
+                            current-state
+                            origin-ids ; was: '() — now wired from tool event
+                            (current-seconds)
+                            tag-syms
+                            deps))
+         ;; Add to session
+         (define current-conclusions (agent-session-task-conclusions sess))
+         (guarded-set-task-conclusions! sess (append current-conclusions (list c)))
+         ;; Persist to log
+         (define log-path (session-log-path-for sess))
+         (when (file-exists? log-path)
+           (append-session-entry! sess (make-task-conclusion-message c)))
+         ;; Emit confirmation
+         (emit-session-event! bus
+                              (agent-session-session-id sess)
+                              "task.conclusion.recorded"
+                              (hasheq 'conclusion-id
+                                      (task-conclusion-id c)
+                                      'category
+                                      category-sym
+                                      'state
+                                      current-state))))
+     #:filter (lambda (evt)
+                (and (session-event-for? sess evt)
+                     (equal? (event-ev evt) "tool.record_conclusion.completed"))))
 
     ;; v0.76.7 C3: Subscribe to tool.set-task-state.completed — explicit state transition
-    (subscribe! bus
-                (lambda (evt)
-                  (define payload (event-payload evt))
-                  (define target (and (hash? payload) (hash-ref payload 'target-state #f)))
-                  (define force-reset-val (and (hash? payload) (hash-ref payload 'force-reset #f)))
-                  ;; R0: Set pending force-reset flag on session lifecycle state.
-                  ;; v0.99.88: Session-owned via lifecycle-state instead of global parameter.
-                  (when force-reset-val
-                    (set-lifecycle-state-pending-force-reset?! (agent-session-lifecycle sess) #t))
-                  (when (and target (or (string? target) (symbol? target)))
-                    (define target-sym
-                      (if (string? target)
-                          (string->symbol target)
-                          target))
-                    (define old-state (agent-session-task-fsm-state sess))
-                    (guarded-set-task-fsm-state! sess target-sym)
-                    ;; v0.97.5 GAP-F: Mid-session bridge on major forward transitions
-                    (maybe-persist-mid-session! sess old-state target-sym)
-                    ;; Persist task state change
-                    (define log-path (session-log-path-for sess))
-                    (when (file-exists? log-path)
-                      (append-session-entry! sess (make-task-state-message target-sym)))
-                    (emit-session-event! bus
-                                         (agent-session-session-id sess)
-                                         "task.state.transitioned"
-                                         (hasheq 'state
-                                                 target-sym
-                                                 'old-state
-                                                 old-state
-                                                 'source
-                                                 "explicit"
-                                                 'force-reset
-                                                 (if force-reset-val #t #f)))))
-                #:filter (lambda (evt) (equal? (event-ev evt) "tool.set-task-state.completed")))
+    (subscribe-owned!
+     (lambda (evt)
+       (define payload (event-payload evt))
+       (define target (and (hash? payload) (hash-ref payload 'target-state #f)))
+       (define force-reset-val (and (hash? payload) (hash-ref payload 'force-reset #f)))
+       ;; R0: Set pending force-reset flag on session lifecycle state.
+       ;; v0.99.88: Session-owned via lifecycle-state instead of global parameter.
+       (when force-reset-val
+         (set-lifecycle-state-pending-force-reset?! (agent-session-lifecycle sess) #t))
+       (when (and target (or (string? target) (symbol? target)))
+         (define target-sym
+           (if (string? target)
+               (string->symbol target)
+               target))
+         (define old-state (agent-session-task-fsm-state sess))
+         (guarded-set-task-fsm-state! sess target-sym)
+         ;; v0.97.5 GAP-F: Mid-session bridge on major forward transitions
+         (maybe-persist-mid-session! sess old-state target-sym)
+         ;; Persist task state change
+         (define log-path (session-log-path-for sess))
+         (when (file-exists? log-path)
+           (append-session-entry! sess (make-task-state-message target-sym)))
+         (emit-session-event! bus
+                              (agent-session-session-id sess)
+                              "task.state.transitioned"
+                              (hasheq 'state
+                                      target-sym
+                                      'old-state
+                                      old-state
+                                      'source
+                                      "explicit"
+                                      'force-reset
+                                      (if force-reset-val #t #f)))))
+     #:filter (lambda (evt)
+                (and (session-event-for? sess evt)
+                     (equal? (event-ev evt) "tool.set-task-state.completed"))))
 
     ;; v0.99.89: Subscribe to reflection-suggested — store on lifecycle state.
     ;; Last-write-wins: if multiple events fire before context assembly,
     ;; the latest payload wins (generic reminder text makes this safe).
-    (subscribe! bus
-                (lambda (evt)
-                  (define payload (event-payload evt))
-                  (set-lifecycle-state-pending-reflection-event! (agent-session-lifecycle sess)
-                                                                 payload))
-                #:filter (lambda (evt) (equal? (event-ev evt) "reflection-suggested")))
+    (subscribe-owned!
+     (lambda (evt)
+       (define payload (event-payload evt))
+       (set-lifecycle-state-pending-reflection-event! (agent-session-lifecycle sess) payload))
+     #:filter (lambda (evt)
+                (and (session-event-for? sess evt) (equal? (event-ev evt) "reflection-suggested"))))
 
     ;; v0.77.1 W1.3: WS evolution flag exported for turn-orchestrator wiring
     ;; (subscriber deferred — working-set lives in turn scope, not session)
@@ -539,8 +645,7 @@
     ;; Belt-and-suspenders with close-session! in agent-session.rkt which also
     ;; calls persist-high-value-conclusions!. This handler catches cases where
     ;; close-session! is bypassed or the session ends via event bus.
-    (subscribe!
-     bus
+    (subscribe-owned!
      (lambda (evt)
        (when (and (current-mid-session-bridge-enabled) (current-conclusion-to-memory-bridge-enabled))
          (define backend (current-memory-backend))
@@ -551,7 +656,8 @@
              (persist-high-value-conclusions! (agent-session-task-conclusions sess)
                                               #:backend backend
                                               #:session-id (agent-session-session-id sess))))))
-     #:filter (lambda (evt) (equal? (event-ev evt) "session.closed")))
+     #:filter (lambda (evt)
+                (and (session-event-for? sess evt) (equal? (event-ev evt) "session.closed"))))
 
     (void))
 

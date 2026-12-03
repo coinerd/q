@@ -29,6 +29,17 @@
 (define full-sha-rx #px"^[0-9a-f]{40}$")
 (define semver-rx #px"^[0-9]+\\.[0-9]+\\.[0-9]+$")
 
+;; #10111: run lineage is trusted only when the caller explicitly supplies both
+;; Q_RELEASE_WORKFLOW_RUN_ID and Q_RELEASE_WORKFLOW_RUN_URL. Ambient GITHUB_RUN_*
+;; values are deliberately not evidence: they can describe a different job.
+;; Without that explicit producer, a bundle is local/recovery provenance and
+;; must name an explicit sentinel instead of an empty or unverified run value.
+(define local-run-sentinels '("local" "dry-run"))
+
+(define (explicit-env name)
+  (define value (getenv name))
+  (and value (non-empty-string? value) value))
+
 (define (compute-file-sha256 path)
   (call-with-input-file path (lambda (in) (bytes->hex-string (sha256-bytes in))) #:mode 'binary))
 
@@ -276,7 +287,23 @@
       (when (and trusted-tooling
                  (regexp-match? full-sha-rx trusted-tooling)
                  (not (equal? (hash-ref provenance 'generator_tooling_sha #f) trusted-tooling)))
-        (add! "provenance.generator_tooling_sha does not match trusted tooling"))))
+        (add! "provenance.generator_tooling_sha does not match trusted tooling"))
+      (define trusted-run-id (explicit-env "Q_RELEASE_WORKFLOW_RUN_ID"))
+      (define trusted-run-url (explicit-env "Q_RELEASE_WORKFLOW_RUN_URL"))
+      (cond
+        [(and trusted-run-id trusted-run-url)
+         (unless (equal? (hash-ref provenance 'workflow_run_id #f) trusted-run-id)
+           (add! "provenance.workflow_run_id does not match trusted producer run ID"))
+         (unless (equal? (hash-ref provenance 'workflow_run_url #f) trusted-run-url)
+           (add! "provenance.workflow_run_url does not match trusted producer run URL"))]
+        [(or trusted-run-id trusted-run-url)
+         (add! (string-append "trusted producer run lineage requires both "
+                              "Q_RELEASE_WORKFLOW_RUN_ID and Q_RELEASE_WORKFLOW_RUN_URL"))]
+        [else
+         (for ([key (in-list '(workflow_run_id workflow_run_url))])
+           (unless (member (hash-ref provenance key #f) local-run-sentinels)
+             (add! (format "provenance.~a requires trusted producer evidence or a local sentinel"
+                           key))))])))
   (define m (and manifest-json (manifest:parse-manifest-json manifest-json)))
   (cond
     [(not m)

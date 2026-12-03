@@ -57,7 +57,8 @@
          "../util/ids.rkt"
          (only-in "runtime-helpers.rkt" emit-session-event! maybe-dispatch-hooks)
          (only-in "../agent/event-emitter.rkt" emit-typed-event!)
-         (only-in "../agent/blackboard-subscriber.rkt" stop-blackboard-subscriber!)
+         (only-in "../agent/blackboard.rkt" current-blackboard)
+         (only-in "../agent/blackboard-subscriber.rkt" stop-blackboard-subscription!)
          (only-in "../agent/event-structs/session-events.rkt"
                   session-start-event
                   session-resumed-event
@@ -68,7 +69,10 @@
                   repository-backend-supported?
                   close-session-repository!)
          (only-in "session/lifecycle-state.rkt" make-lifecycle-state lifecycle-state? lifecycle-state)
-         (only-in "session/session-events.rkt" wire-session-event-handlers! seed-mid-session-dedup!)
+         (only-in "session/session-events.rkt"
+                  wire-session-event-handlers!
+                  teardown-session-event-handlers!
+                  seed-mid-session-dedup!)
          (only-in "../llm/token-budget.rkt" estimate-context-tokens)
          (only-in "session/session-controls.rkt"
                   set-model!
@@ -704,13 +708,23 @@
                         (exn-message e)))])
       (guarded-set-active! sess #f)))
 
-  ;; Step 3: Stop blackboard subscriber (idempotent)
+  ;; Step 2e (RKT-F1-N2 #10098): detach only this session's shared-bus
+  ;; subscriptions under the close claim; repeated/deferred close is a no-op.
+  (with-handlers ([exn:fail?
+                   (lambda (e)
+                     (log-warning
+                      "session-lifecycle: cleanup step 2e (event handlers) failed for ~a: ~a"
+                      sid
+                      (exn-message e)))])
+    (teardown-session-event-handlers! sess))
+
+  ;; Step 3: Stop this session's blackboard subscription (idempotent, R1 #10097)
   (with-handlers ([exn:fail? (lambda (e)
                                (log-warning
                                 "session-lifecycle: cleanup step 3 (blackboard) failed for ~a: ~a"
                                 sid
                                 (exn-message e)))])
-    (stop-blackboard-subscriber!))
+    (stop-blackboard-subscription! (current-blackboard)))
 
   ;; Step 4: Clear hot-swap state (idempotent)
   (with-handlers ([exn:fail? (lambda (e)

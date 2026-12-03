@@ -78,6 +78,18 @@
               #:when (string-contains? line "q CI Lint ("))
     line))
 
+;; Sentinel stub: writes a marker file when the checker actually executes.
+(define (write-sentinel-stub! root name marker)
+  (make-directory* (build-path root "scripts"))
+  (define p (build-path root "scripts" name))
+  (display-to-file
+   (format
+    "#lang racket/base\n(require racket/file)\n(display-to-file \"ran\" ~s #:exists 'replace)\n(exit 0)\n"
+    (path->string marker))
+   p
+   #:exists 'replace)
+  p)
+
 ;; ------------------------------------------------------------
 ;; Selection contract (fail closed)
 ;; ------------------------------------------------------------
@@ -158,6 +170,83 @@
                               "the usage error must name the required form")
                   (check-false (string-contains? stdout "[PASS]")
                                "no check may run on a bare --only"))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (delete-directory/files root)))))
+
+;; ------------------------------------------------------------
+;; Duplicate selectors (audit TEST-F04-N01 / #10112)
+;; ------------------------------------------------------------
+
+(test-case "duplicate selector in --only= list fails closed and runs no checker"
+  (define root (make-root!))
+  (dynamic-wind void
+                (lambda ()
+                  (define marker (build-path root "format-ran"))
+                  (write-sentinel-stub! root "lint-format.rkt" marker)
+                  (define-values (code stdout stderr) (run-lint-all root '("--only=format,format")))
+                  (check-equal? code 1 "a duplicate selector must not succeed")
+                  (check-true (string-contains? stderr "duplicate") "the duplicate must be reported")
+                  (check-false (file-exists? marker) "no checker may run on a duplicate selection"))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (delete-directory/files root)))))
+
+(test-case "duplicate selector in bare --only list fails closed and runs no checker"
+  (define root (make-root!))
+  (dynamic-wind void
+                (lambda ()
+                  (define marker (build-path root "format-ran"))
+                  (write-sentinel-stub! root "lint-format.rkt" marker)
+                  (define-values (code stdout stderr) (run-lint-all root '("--only" "format,format")))
+                  (check-equal? code 1 "a duplicate selector in the space spelling must not succeed")
+                  (check-true (string-contains? stderr "duplicate") "the duplicate must be reported")
+                  (check-false (file-exists? marker) "no checker may run on a duplicate selection"))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (delete-directory/files root)))))
+
+(test-case "duplicate invalid selectors fail closed and run no checker"
+  (define root (make-root!))
+  (dynamic-wind void
+                (lambda ()
+                  (define marker (build-path root "format-ran"))
+                  (write-sentinel-stub! root "lint-format.rkt" marker)
+                  (define-values (code stdout stderr)
+                    (run-lint-all root '("--only=nonexistent-check,nonexistent-check")))
+                  (check-equal? code 1 "duplicate unknown selectors must not succeed")
+                  (check-true (string-contains? stderr "duplicate") "the duplicate must be reported")
+                  (check-false (file-exists? marker) "no checker may run on a duplicate selection"))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (delete-directory/files root)))))
+
+(test-case "repeated bare --only flags fail closed and run no checker"
+  (define root (make-root!))
+  (dynamic-wind void
+                (lambda ()
+                  (define marker (build-path root "format-ran"))
+                  (write-sentinel-stub! root "lint-format.rkt" marker)
+                  (define-values (code stdout stderr)
+                    (run-lint-all root '("--only" "format" "--only" "format")))
+                  (check-equal? code 1 "repeated --only flags must not succeed")
+                  (check-true (string-contains? stderr "duplicate") "the duplicate must be reported")
+                  (check-false (file-exists? marker) "no checker may run on a duplicate selection"))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (delete-directory/files root)))))
+
+(test-case "repeated --only= flags fail closed and run no checker"
+  (define root (make-root!))
+  (dynamic-wind void
+                (lambda ()
+                  (define marker (build-path root "format-ran"))
+                  (write-sentinel-stub! root "lint-format.rkt" marker)
+                  (define-values (code stdout stderr)
+                    (run-lint-all root '("--only=format" "--only=format")))
+                  (check-equal? code 1 "repeated --only= flags must not succeed")
+                  (check-true (string-contains? stderr "duplicate") "the duplicate must be reported")
+                  (check-false (file-exists? marker) "no checker may run on a duplicate selection"))
                 (lambda ()
                   (with-handlers ([exn:fail? void])
                     (delete-directory/files root)))))
