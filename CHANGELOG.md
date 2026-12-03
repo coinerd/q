@@ -69,6 +69,10 @@ source-backed findings from the 2026-12-03 differential audit at commit
   (including recorded gate evidence), the protected release workflow and its
   approvals. Verify tag/source identity, artifacts and manifest before closing
   the plan and milestone.
+- Activation states in this release: comprehensive verification remains
+  activated as the authoritative policy; production selective verification,
+  reduced verification, D5 adoption and all CL5 research workflows remain
+  **not activated**. No scheduler state was activated by the audit follow-ups.
 
 ## v1.01.01 — 2026-12-02
 
