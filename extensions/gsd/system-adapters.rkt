@@ -13,7 +13,8 @@
          racket/system
          "effect-ports.rkt"
          "wave-runner-port.rkt"
-         "git-root-layout.rkt")
+         "git-root-layout.rkt"
+         (only-in "campaign-budgets.rkt" current-campaign-usage-observation))
 
 (provide make-system-filesystem-port
          make-system-git-port
@@ -171,10 +172,46 @@
        (raise-argument-error 'current-gsd-timeout-wait "(-> evt? (or/c real? #f) any/c)" f))
      f)))
 
+;; v1.01.02 (#10101, GSD-F2-N1): legacy timeout retries reuse ONE durable
+;; attempt with FRESH sessions. The parent drains the in-process usage
+;; observation at every attempt boundary, so a drained timeout spend would
+;; otherwise be REPLACED by the rerun's usage and the ceiling would never see
+;; the sum. Carry the drained cumulative observation from a timed-out
+;; invocation into the next invocation on the same observation box/wave.
+;; Keyed by the box (weak: campaign-local, dies with the campaign invocation)
+;; and wave; consumed exactly once. Owned phases peek their cumulative
+;; observation between phases and never rerun an ambiguous timeout, so they
+;; never take this path. No stamp/pause semantics change here: the parent
+;; still stamps the cumulative datum and applies the same replacement rule.
+(define legacy-timeout-usage-carries (make-weak-hasheq))
+
 (define (run-wave-with-timeout port timeout-sec wave-idx)
   (define now-ms (current-gsd-timeout-now-ms))
   (define wait! (current-gsd-timeout-wait))
   (define result-box (box #f))
+  (define observation-box (current-campaign-usage-observation))
+
+  ;; Seed a legacy rerun with the prior invocation's drained usage BEFORE the
+  ;; runner lambda records its own spend, so record-usage-observation! sums
+  ;; them into the cumulative datum the parent will stamp. A stale carry (a
+  ;; different wave, or an observation the worker already repopulated) is
+  ;; dropped rather than mixed in.
+  (define carried
+    (and (box? observation-box) (hash-ref legacy-timeout-usage-carries observation-box #f)))
+  (when carried
+    (hash-remove! legacy-timeout-usage-carries observation-box)
+    (when (and (equal? (car carried) wave-idx) (not (unbox observation-box)))
+      (set-box! observation-box (cdr carried))))
+
+  ;; Capture only after stop-runner! has cancelled/killed the worker: the
+  ;; observation is then stable and includes anything the worker recorded
+  ;; just before the deadline. Peeking (not draining) leaves the parent's
+  ;; boundary stamp unchanged.
+  (define (carry-timeout-usage!)
+    (when (box? observation-box)
+      (define observed (unbox observation-box))
+      (when (and observed (pair? observed) (equal? (car observed) wave-idx))
+        (hash-set! legacy-timeout-usage-carries observation-box (cons wave-idx observed)))))
   ;; Mandatory-deadline follow-up (v1.00.24): the worker must post `done`
   ;; even when the runner raises. Without this a raising runner left the
   ;; waiter below spinning until the deadline; the exception is captured
@@ -202,7 +239,10 @@
        (define remaining (/ (- deadline (now-ms)) 1000.0))
        (cond
          [(<= remaining 0)
-          (stop-runner! 'timed-out (format "runner exceeded ~a second(s)" timeout-sec))]
+          (define outcome
+            (stop-runner! 'timed-out (format "runner exceeded ~a second(s)" timeout-sec)))
+          (carry-timeout-usage!)
+          outcome]
          [(wait! done (min 0.1 remaining))
           (define raised (unbox exn-box))
           (if raised
