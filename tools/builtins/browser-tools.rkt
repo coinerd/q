@@ -223,7 +223,7 @@
              (or raw-bytes "")))
        (define mime (or (browser-observation-screenshot-mime obs) "image/png"))
        ;; W2: dual-path — return image-part when vision enabled
-       (define settings (or (current-browser-settings) (default-browser-settings)))
+       (define settings (secure-browser-service-settings svc))
        (if (browser-settings-vision-enabled? settings)
            (make-success-result (make-image-part mime b64 (browser-settings-vision-detail settings)))
            ;; Legacy path: hash with base64 data
