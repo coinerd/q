@@ -84,7 +84,8 @@ inline comment that defines their role:
 | `util/hook-types.rkt` | Foundation | "47 hook points where extensions can intercept. Typed Racket." |
 
 > **Note**: The source-annotated COMPOSITION ROOT modules are runtime/agent-session.rkt,
-> runtime/session/session-lifecycle.rkt and agent/iteration/main-loop.rkt. They wire lower-layer
+> runtime/session/session-lifecycle.rkt, agent/iteration/main-loop.rkt and
+> tui/tui-render-loop.rkt. They wire lower-layer
 > dependencies and are consumed by facades/wiring; no gate enforces a zero-importer rule.
 > agent/loop.rkt is a stable public turn API, not a composition root.
 
