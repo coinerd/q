@@ -122,6 +122,18 @@
       ],
       "suite": "other"
     },
+    "tests/test-agent-session-close.rkt": {
+      "occurrences": [
+        {
+          "class": "B",
+          "disposition": "retained-canary",
+          "line": 78,
+          "reason": "bounded polling wait for deferred close completion at ownership release; no completion event exposed to the test seam; deadline-bounded at 5s",
+          "text": "(sleep 0.01)"
+        }
+      ],
+      "suite": "default"
+    },
     "tests/test-agent-session-context.rkt": {
       "occurrences": [
         {
