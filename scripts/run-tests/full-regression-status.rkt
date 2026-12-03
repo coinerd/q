@@ -135,7 +135,9 @@
     [(member "fail" statuses) "fail"]
     [else "pass"]))
 
-(define (lane-summary name expected records upstream-result #:expected-sha [expected-sha #f])
+(define (lane-summary name expected records upstream-result
+                      #:expected-sha [expected-sha #f]
+                      #:partition-count [partition-count #f])
   (define collected (length records))
   (define record-statuses (map record-status records))
   (define reasons '())
@@ -175,6 +177,51 @@
   (when (check-duplicates shard-identities)
     (set! duplicate-shard? #t)
     (add-reason! "duplicate evidence record for at least one shard identity"))
+  ;; Audit-Fixture #10104 (TEST-F02-R2): locally valid Linux records can still
+  ;; describe an incomplete partition. Every shard must declare total=expected
+  ;; and the records must cover indexes 0..expected-1 exactly — no gaps, no
+  ;; out-of-range indexes. This is an evidence-identity (fail) violation; the
+  ;; timeout class above keeps precedence for missing or malformed evidence.
+  (define partition-violated? #f)
+  (when (exact-positive-integer? partition-count)
+    (define shards
+      (map (lambda (record)
+             (json-ref (json-ref (lane-record-payload record) 'run_summary (hasheq))
+                       'shard
+                       #f))
+           records))
+    (define indexes
+      (for/list ([shard (in-list shards)])
+        (and (hash? shard) (json-ref shard 'index #f))))
+    (define totals-valid?
+      (andmap (lambda (shard)
+                (and (hash? shard)
+                     (equal? (json-ref shard 'total #f) partition-count)))
+              shards))
+    (define indexes-valid?
+      (and (= (length indexes) partition-count)
+           (andmap exact-nonnegative-integer? indexes)
+           (equal? (sort indexes <) (build-list partition-count values))))
+    (unless (and totals-valid? indexes-valid?)
+      (set! partition-violated? #t)
+      (add-reason! (format "linux shard partition indexes ~a do not cover 0..~a with total ~a"
+                           indexes
+                           (sub1 partition-count)
+                           partition-count))))
+  ;; Audit-Fixture #10104 (TEST-F02-R2): per-record path uniqueness is not
+  ;; enough — the same file must not be re-presented by two different shards.
+  (define cross-shard-duplicate? #f)
+  (when partition-count
+    (define seen-paths (make-hash))
+    (for ([record (in-list records)])
+      (define files (json-ref (lane-record-payload record) 'files '()))
+      (when (list? files)
+        (for ([path (in-list (filter string? (map (lambda (f) (json-ref f 'path #f)) files)))])
+          (define prior (hash-ref seen-paths path #f))
+          (when (and prior (not (eq? prior record)))
+            (set! cross-shard-duplicate? #t)
+            (add-reason! (format "cross-shard duplicate file path: ~a" path)))
+          (hash-set! seen-paths path record)))))
   (for ([record (in-list records)]
         [status (in-list record-statuses)])
     (when (and (equal? (record-verdict record) "pass") (not (equal? status "pass")))
@@ -197,7 +244,9 @@
       [(or (not (equal? upstream-result "success"))
            (member "fail" record-statuses)
            identity-violated?
-           duplicate-shard?)
+           duplicate-shard?
+           partition-violated?
+           cross-shard-duplicate?)
        "fail"]
       [else "pass"]))
   (when (and (equal? evidence-status "fail") (not (equal? upstream-result "success")))
@@ -302,7 +351,8 @@
                   expected-shards
                   shard-records
                   test-result
-                  #:expected-sha expected-sha))
+                  #:expected-sha expected-sha
+                  #:partition-count expected-shards))
   (define workflows-lane
     (lane-summary "workflows" 1 workflows-records workflows-result #:expected-sha expected-sha))
   (define platform-lane
