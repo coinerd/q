@@ -28,6 +28,9 @@
          racket/string
          (only-in json read-json)
          (only-in "../runtime/settings.rkt" q-settings)
+         (only-in "../llm/provider.rkt" provider-stream)
+         (only-in "../llm/model.rkt" make-model-request stream-chunk-delta-text)
+         (only-in "../llm/openai-compatible.rkt" make-openai-compatible-provider)
          (only-in "../llm/conn-pool.rkt"
                   current-conn-pool
                   make-conn-pool
@@ -829,3 +832,209 @@
                   (pool-release! pool e2)
                   (pool-shutdown! pool))
                 (lambda () (stop-test-server! alive? cust close!))))
+
+;; ---- Audit-Fixture #10102 (PROV-F01 R1/N1) ---------------------------------
+;;
+;; R1: an ABNORMAL adapter outcome after the response body was fully drained
+;; off the wire must NOT check the connection back in — the next acquire is
+;; a REACQUISITION (fresh dial, miss), never a reuse (hit). The pool already
+;; exposes the seam (pool-release! #:outcome 'fault), but the adapter's
+;; cleanup released EVERY outcome as 'ok, so a fully drained HTTP-error
+;; response was handed out again.
+;;
+;; N1: Content-Length must be UNAMBIGUOUS framing. Numeric-prefix garbage
+;; ("12abc" — the old prefix regexp silently matched "12") and CONFLICTING
+;; duplicate Content-Length headers are rejected as ambiguous framing:
+;; pool-send-request! raises, the entry is faulted, and the fresh peer after
+;; the discard runs its OWN script step. Identical duplicates dedupe
+;; (RFC 7230 §3.3.3); CL: 0 and chunked controls stay healthy.
+
+;; Per-connection scripted server for #10102. conn->responder maps the
+;; 0-based connection ordinal to an (output-port -> void) response writer;
+;; every request on one connection gets that connection's response
+;; (keep-alive serve loop). A discarded-then-redialed FRESH peer therefore
+;; starts at its own script step instead of inheriting the dead connection's
+;; script position (the #10064 raw-server scripts are per-connection
+;; sequential and cannot express this).
+(define (make-scripted-server conn->responder)
+  (define conn-count (box -1))
+  (make-raw-server
+   (lambda (cin cout)
+     ;; Handler invocations are serialized by make-raw-server's accept loop,
+     ;; so the box update needs no synchronization.
+     (set-box! conn-count (add1 (unbox conn-count)))
+     (define respond! (conn->responder (unbox conn-count)))
+     (let loop ()
+       (define req-line (read-line cin 'return-linefeed))
+       (unless (eof-object? req-line)
+         (define req-cl
+           (let hdr-loop ([len 0])
+             (define hdr (read-line cin 'return-linefeed))
+             (cond
+               [(or (eof-object? hdr) (equal? hdr "")) len]
+               [else
+                (define m (regexp-match #rx"(?i:^content-length:[ \t]*([0-9]+)[ \t]*$)" hdr))
+                (hdr-loop (if m (string->number (cadr m)) len))])))
+         ;; Drain the request body off the wire so a follow-up request on the
+         ;; same keep-alive connection starts at a clean boundary.
+         (when (and (real? req-cl) (positive? req-cl))
+           (read-bytes req-cl cin))
+         (respond! cout)
+         (flush-output cout)
+         (loop))))))
+
+(define r1-error-body "{\"error\":{\"message\":\"boom\"}}")
+
+(define r1-sse-body
+  "data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n")
+
+(test-case "#10102 R1: abnormal outcome after complete drainage is reacquired, not reused"
+  (define-values (pno alive? cust close!)
+    (make-scripted-server
+     (lambda (_n)
+       (lambda (cout)
+         ;; HTTP 500 with a COMPLETE Content-Length error body: the adapter
+         ;; drains it fully (wire clean) and then fails the exchange on the
+         ;; status check — the abnormal outcome after complete drainage.
+         (fprintf cout
+                  "HTTP/1.1 500 Internal Server Error\r\nContent-Length: ~a\r\n\r\n~a"
+                  (string-length r1-error-body)
+                  r1-error-body)))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+     (define provider
+       (make-openai-compatible-provider (hash 'api-key
+                                              "test-key"
+                                              'base-url
+                                              (format "http://127.0.0.1:~a/v1" pno)
+                                              'model
+                                              "test-model")))
+     (define msg (box #f))
+     (parameterize ([current-conn-pool pool])
+       (with-handlers ([exn:fail? (lambda (e) (set-box! msg (exn-message e)))])
+         (void (provider-stream provider (make-model-request '() '() (hash))))))
+     (check-pred string? (unbox msg) "the HTTP 500 exchange must surface an error")
+     (check-true (and (string? (unbox msg)) (string-contains? (unbox msg) "500")))
+     ;; The error body was drained completely (wire clean), but the adapter
+     ;; outcome was ABNORMAL: the pool must have DISCARDED the entry. The
+     ;; next acquire is a REACQUISITION (miss), never a reuse (hit).
+     (define e (pool-acquire! pool "127.0.0.1" pno #f))
+     (define stats (pool-stats-for pool))
+     (check-equal? (pool-stats-hits stats) 0 "abnormal drained outcome must not be reused")
+     (check-equal? (pool-stats-misses stats)
+                   2
+                   "the replacement connection is a fresh reacquisition")
+     (pool-release! pool e #:outcome 'fault)
+     (pool-shutdown! pool))
+   (lambda () (stop-test-server! alive? cust close!))))
+
+(test-case "#10102 R1 control: healthy wire-drained SSE stream is still reused"
+  (define-values (pno alive? cust close!)
+    (make-scripted-server
+     (lambda (_n)
+       (lambda (cout)
+         ;; The SSE body ends exactly at the [DONE] line's newline, so the
+         ;; declared Content-Length is fully off the wire the moment the
+         ;; stream terminates normally.
+         (fprintf cout
+                  "HTTP/1.1 200 OK\r\nContent-Length: ~a\r\n\r\n~a"
+                  (string-length r1-sse-body)
+                  r1-sse-body)))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+     (define provider
+       (make-openai-compatible-provider (hash 'api-key
+                                              "test-key"
+                                              'base-url
+                                              (format "http://127.0.0.1:~a/v1" pno)
+                                              'model
+                                              "test-model")))
+     (parameterize ([current-conn-pool pool])
+       (define gen (provider-stream provider (make-model-request '() '() (hash))))
+       (check-equal? (stream-chunk-delta-text (gen)) "Hi")
+       (check-false (gen) "[DONE] terminates the stream; cleanup releases the entry"))
+     ;; Normal outcome + fully drained wire ⇒ the connection checks in and
+     ;; the next acquire is a HIT (healthy reuse preserved).
+     (define e (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-equal? (pool-stats-hits (pool-stats-for pool))
+                   1
+                   "healthy drained stream stays reusable")
+     (pool-release! pool e)
+     (pool-shutdown! pool))
+   (lambda () (stop-test-server! alive? cust close!))))
+
+;; Shared reject-fixture flow for the N1 ambiguous-framing cases: connection
+;; 0 answers with the given raw response (head + body bytes), every fresh
+;; peer after the discard answers a clean Content-Length: 2 exchange.
+(define (check-ambiguous-cl-rejected! case-name conn0-response)
+  (define-values (pno alive? cust close!)
+    (make-scripted-server
+     (lambda (n)
+       (lambda (cout)
+         (if (zero? n)
+             (display conn0-response cout)
+             (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" cout))))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+     (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
+     (define msg (box #f))
+     (with-handlers ([exn:fail:network? (lambda (e) (set-box! msg (exn-message e)))])
+       (pool-send-request! e1 "/"))
+     (check-pred string?
+                 (unbox msg)
+                 (format "~a must be rejected as ambiguous framing" case-name))
+     (check-true (and (string? (unbox msg)) (string-contains? (unbox msg) "ambiguous framing")))
+     (pool-release! pool e1 #:outcome 'fault)
+     ;; Correct incompatible fresh-peer script handling: the redialed peer
+     ;; starts at its OWN script step and exchanges cleanly.
+     (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-equal? (pool-stats-hits (pool-stats-for pool))
+                   0
+                   "rejected ambiguous framing never checks the connection in")
+     (check-equal? (get-via e2) '("HTTP/1.1 200 OK" "ok"))
+     (pool-release! pool e2)
+     (pool-shutdown! pool))
+   (lambda () (stop-test-server! alive? cust close!))))
+
+(test-case "#10102 N1: numeric-prefix garbage Content-Length is rejected as ambiguous framing"
+  ;; "12abc" matched the old prefix regexp as 12 — a guessed boundary.
+  (check-ambiguous-cl-rejected! "numeric-prefix garbage Content-Length: 12abc"
+                                "HTTP/1.1 200 OK\r\nContent-Length: 12abc\r\n\r\nHelloWorld12"))
+
+(test-case "#10102 N1: conflicting duplicate Content-Length headers are rejected"
+  (check-ambiguous-cl-rejected! "conflicting Content-Length: 5 / 7"
+                                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 7\r\n\r\nabcdefg"))
+
+(test-case "#10102 N1: non-numeric garbage Content-Length is rejected"
+  ;; Previously this silently degraded to EOF-delimited single-use instead
+  ;; of being rejected outright; ambiguous framing must raise.
+  (check-ambiguous-cl-rejected! "non-numeric Content-Length: abc"
+                                "HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\nabc"))
+
+(test-case "#10102 N1 control: identical duplicate Content-Length dedupes and stays reusable"
+  (define-values (pno alive? cust close!)
+    (make-scripted-server
+     (lambda (_n)
+       (lambda (cout)
+         (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok" cout)))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+     (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-equal? (get-via e1) '("HTTP/1.1 200 OK" "ok"))
+     (pool-release! pool e1)
+     (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-equal? (pool-stats-hits (pool-stats-for pool))
+                   1
+                   "identical duplicates keep deterministic framing and stay reusable")
+     (check-equal? (get-via e2) '("HTTP/1.1 200 OK" "ok"))
+     (pool-release! pool e2)
+     (pool-shutdown! pool))
+   (lambda () (stop-test-server! alive? cust close!))))
