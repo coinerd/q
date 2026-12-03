@@ -306,7 +306,11 @@
   ;; loop can abort mid-wave instead of completing after /cancel.
   (define (durable-cancellation-requested?)
     (define observed (load-campaign-record base-dir plan-id))
-    (and observed (campaign-record-cancellation observed)))
+    ;; #10099: the port promises boolean?, but a durable cancellation is a
+    ;; campaign-cancellation STRUCT. Normalize to #t/#f at THIS boundary so
+    ;; the timeout adapter can retire the worker before model effects; the
+    ;; (-> boolean?) port contract stays strict.
+    (if (and observed (campaign-record-cancellation observed)) #t #f))
   ;; D8 (#9357): campaign-aware provider retry. A single transient SSE read
   ;; timeout (120 s) must not burn an implementation wave that may have made
   ;; 30+ tool-call minutes of progress. Scale the interactive retry knobs to
