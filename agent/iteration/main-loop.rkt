@@ -114,6 +114,26 @@
   ;; exceptional, recursive and cancelled exits restore the caller's ambient
   ;; value instead of leaking the final/mid-flight observation. The
   ;; parameter is never consulted for execution decisions.
+  ;;
+  ;; FLOW-F2 residual (#10110): the observation is deliberately COARSE, not a
+  ;; complete trace of recursive orchestration. Characterized contract:
+  ;;   - Provider call: the first turn observes idle -> provider-turn before
+  ;;     the injected run-provider-turn-fn and provider-turn -> decision after
+  ;;     its response.
+  ;;   - Recursive provider call after directive-recurse: no new start-loop
+  ;;     observation is emitted; the next injected turn runs while this scope
+  ;;     still reads decision from the preceding model-response observation.
+  ;;   - Tool dispatch: tools run inside the injected provider/step closures.
+  ;;     This parameter never enters tool-exec and emits no tool-result
+  ;;     observation; tool activity is event-bus telemetry instead.
+  ;;   - Retry: directive-recurse re-enters the local loop without an
+  ;;     error/retry-requested observation; no retrying state is published.
+  ;;   - Cancel: check-cancellation returns its loop result without an
+  ;;     event-cancel transition; hook-block is the only aborted observation
+  ;;     emitted here.
+  ;; Nested run-iteration-loop/v2 invocations receive their own scope, so
+  ;; inner observations never overwrite the caller's value. Evidence:
+  ;; tests/test-iteration-fsm-lifetime.rkt.
   (parameterize ([current-iteration-fsm-state state-idle])
     (run-scoped-iteration-loop cfg)))
 

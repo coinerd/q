@@ -1,4 +1,4 @@
-#lang racket
+#lang racket/base
 
 ;; @speed fast  ;; @suite runtime
 ;; @boundary unit
@@ -13,6 +13,9 @@
 ;; RED on 49ae004d5c: the loop SETs the ambient parameter without scoping, so
 ;; every exit path leaks the final/mid-flight observation to the calling
 ;; thread and to any later invocation.
+;;
+;; FLOW-F2 residual (#10110): the characterization tests below pin the accepted
+;; coarse telemetry contract for provider/tool/retry/cancel recursive paths.
 
 (require rackunit
          racket/list
@@ -27,7 +30,8 @@
                   make-loop-result)
          (only-in "../util/message/message.rkt" make-message)
          (only-in "../util/content/content-parts.rkt" make-text-part)
-         (only-in "../runtime/iteration/directive.rkt" directive-stop)
+         (only-in "../runtime/iteration/directive.rkt" directive-stop directive-recurse)
+         (only-in "../util/iteration/decision.rkt" step-result-new-counters)
          (only-in "../util/cancellation.rkt" make-cancellation-token cancel-token!))
 
 ;; ------------------------------------------------------------
@@ -49,7 +53,8 @@
                                                   (hasheq)))]
          #:interpret-step
          [interpret-step (lambda (step-res result new-msgs infra snapshot) (directive-stop result))]
-         #:cancellation-token [token #f])
+         #:cancellation-token [token #f]
+         #:force-shutdown-check [force-shutdown-check #f])
   (define bus (make-event-bus))
   (make-loop-config '()
                     #f
@@ -60,11 +65,23 @@
                     "test-fsm-lifetime-session"
                     10
                     #:cancellation-token token
+                    #:force-shutdown-check force-shutdown-check
                     #:build-context-fn
                     (lambda (ctx ws ext-reg bus-arg sid iter #:session [session #f]) ctx)
                     #:run-provider-turn-fn run-provider-turn
                     #:interpret-step-fn interpret-step
                     #:ensure-working-set-fn (lambda (ws) ws)))
+
+(define (fake-result label)
+  (make-loop-result (list (make-message label
+                                        #f
+                                        'assistant
+                                        'message
+                                        (list (make-text-part label))
+                                        (current-seconds)
+                                        (hasheq)))
+                    'completed
+                    (hasheq)))
 
 ;; ------------------------------------------------------------
 ;; 1. Normal exit must not leak observation state
@@ -170,3 +187,102 @@
   (check-eq? (state->symbol (unbox observed-during-turn))
              'provider-turn
              "telemetry must still be observable inside the invocation"))
+
+;; ------------------------------------------------------------
+;; FLOW-F2 residual (#10110): recursive path characterization
+;; ------------------------------------------------------------
+
+(test-case "characterization: recursive provider and tool paths publish coarse observations"
+  (define observations '())
+  (define turns 0)
+  (define (record! label)
+    (set! observations
+          (cons (list label turns (state->symbol (ml:current-iteration-fsm-state))) observations)))
+  (define cfg
+    (make-fake-loop #:run-provider-turn (lambda (ctx prov bus reg ext-reg sid tid tok)
+                                          (set! turns (add1 turns))
+                                          (record! 'provider-entry)
+                                          (fake-result (format "turn-~a" turns)))
+                    #:interpret-step
+                    (lambda (step-res result new-msgs infra snapshot)
+                      ;; Tool dispatch happens inside this injected closure; no FSM
+                      ;; observation is published for tool-exec or tool-result.
+                      (record! 'step-dispatch)
+                      (if (< turns 2)
+                          (directive-recurse '() (step-result-new-counters step-res) #f)
+                          (directive-stop result)))))
+  (define result (ml:run-iteration-loop/v2 cfg))
+  (check-eq? (loop-result-termination-reason result) 'completed)
+  ;; start-loop is emitted once per invocation, not per recursive turn; the
+  ;; retrying state is never published by directive-recurse.
+  (check-equal? (reverse observations)
+                '((provider-entry 1 provider-turn) (step-dispatch 1 decision)
+                                                   (provider-entry 2 decision)
+                                                   (step-dispatch 2 decision)))
+  (check-eq? (state->symbol (ml:current-iteration-fsm-state)) 'idle))
+
+(test-case "characterization: cancellation has no aborted observation"
+  (define observed (box #f))
+  (define token (make-cancellation-token))
+  (cancel-token! token)
+  (define cfg
+    (make-fake-loop #:cancellation-token token
+                    #:force-shutdown-check
+                    (lambda ()
+                      ;; Real check-cancellation probe; the cancelled token still decides the
+                      ;; loop result, so this callback only records the in-scope observation.
+                      (set-box! observed (state->symbol (ml:current-iteration-fsm-state)))
+                      #f)))
+  (define result (ml:run-iteration-loop/v2 cfg))
+  (check-eq? (loop-result-termination-reason result) 'cancelled)
+  (check-eq? (unbox observed) 'provider-turn)
+  (check-eq? (state->symbol (ml:current-iteration-fsm-state)) 'idle))
+
+(test-case "characterization: nested tool/retry invocation preserves outer observation"
+  (define before (box '()))
+  (define after (box '()))
+  (define inner-reasons (box '()))
+  (define turns 0)
+  (define cfg
+    (make-fake-loop
+     #:run-provider-turn (lambda (ctx prov bus reg ext-reg sid tid tok)
+                           (set! turns (add1 turns))
+                           (fake-result (format "turn-~a" turns)))
+     #:interpret-step
+     (lambda (step-res result new-msgs infra snapshot)
+       (set-box! before (cons (state->symbol (ml:current-iteration-fsm-state)) (unbox before)))
+       (set-box! inner-reasons
+                 (cons (loop-result-termination-reason (ml:run-iteration-loop/v2 (make-fake-loop)))
+                       (unbox inner-reasons)))
+       (set-box! after (cons (state->symbol (ml:current-iteration-fsm-state)) (unbox after)))
+       (if (< turns 2)
+           (directive-recurse '() (step-result-new-counters step-res) #f)
+           (directive-stop result)))))
+  (void (ml:run-iteration-loop/v2 cfg))
+  (check-equal? (reverse (unbox before)) '(decision decision))
+  (check-equal? (reverse (unbox after)) '(decision decision))
+  (check-equal? (reverse (unbox inner-reasons)) '(completed completed))
+  (check-eq? (state->symbol (ml:current-iteration-fsm-state)) 'idle))
+
+(test-case "characterization: nested cancellation invocation preserves outer observation"
+  (define before (box #f))
+  (define after (box #f))
+  (define inner-reason (box #f))
+  (define token (make-cancellation-token))
+  (cancel-token! token)
+  (define cfg
+    (make-fake-loop
+     #:cancellation-token token
+     #:force-shutdown-check
+     (lambda ()
+       (set-box! before (state->symbol (ml:current-iteration-fsm-state)))
+       (set-box! inner-reason
+                 (loop-result-termination-reason (ml:run-iteration-loop/v2 (make-fake-loop))))
+       (set-box! after (state->symbol (ml:current-iteration-fsm-state)))
+       #f)))
+  (define result (ml:run-iteration-loop/v2 cfg))
+  (check-eq? (loop-result-termination-reason result) 'cancelled)
+  (check-eq? (unbox inner-reason) 'completed)
+  (check-eq? (unbox before) 'provider-turn)
+  (check-eq? (unbox after) 'provider-turn)
+  (check-eq? (state->symbol (ml:current-iteration-fsm-state)) 'idle))
