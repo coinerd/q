@@ -25,14 +25,20 @@
                 #:verdict [verdict "pass"]
                 #:files [files 1]
                 #:fail [fail 0]
+                #:pass [pass #f]
                 #:timeout [timeout 0]
+                #:skip [skip 0]
                 #:head-sha [head-sha "40aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
                 #:omit-sha [omit-sha #f]
                 #:with-per-file [with-per-file #t]
                 #:per-file-duplicate [per-file-duplicate #f]
+                #:failing-file [failing-file (or (> fail 0) (> timeout 0))]
+                #:failing-exit-code [failing-exit-code 0]
                 #:shard-index [shard-index name])
   (define per-file
     (for/list ([i (in-range files)])
+      (define failing-entry? (and (= i 0) failing-file))
+      (define skip-entry? (and (> skip 0) (= i (sub1 files))))
       (hasheq 'path
               (if (and per-file-duplicate (= i 1))
                   ;; repeat record 0's path: a genuine duplicate
@@ -40,17 +46,24 @@
                   (format "tests/generated-~a-~a.rkt" name i))
               'category
               (cond
-                [(and (= i 0) (> fail 0)) "assertion_failure"]
-                [(and (= i 0) (> timeout 0)) "timeout"]
+                [failing-entry? (if (> timeout 0) "timeout" "assertion_failure")]
+                [skip-entry? "skipped_by_profile"]
                 [else "pass"])
               'exit_code
-              0
+              (cond
+                ;; producer-faithful codes: TIMEOUT exits 2 and
+                ;; SKIPPED_BY_PROFILE exits 5 (reporting.rkt
+                ;; skipped-result-exit-code); failing exit via override.
+                [(and failing-entry? (> timeout 0)) 2]
+                [failing-entry? failing-exit-code]
+                [skip-entry? 5]
+                [else 0])
               'elapsed_ms
               1
               'passed
-              1
+              (if failing-entry? 0 1)
               'failed
-              0
+              (if failing-entry? 1 0)
               'total
               1
               'output
@@ -74,13 +87,15 @@
                     'file_count
                     files
                     'pass
-                    (if (equal? verdict "pass") files 0)
+                    (if (equal? verdict "pass")
+                        (or pass files)
+                        0)
                     'fail
                     fail
                     'timeout
                     timeout
                     'skip
-                    0
+                    skip
                     'wall_clock_seconds
                     1.0
                     ;; Audit-Fixture #10074: run_summary.run_sha is the same
@@ -241,6 +256,51 @@
       (define result (summary #:shards shards))
       (check-equal? (status result) "fail")
       (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail"))
+
+    ;; ── Audit-Fixture #10095 (TEST-F02-R1): verdict/outcome reconciliation ──
+    ;; A declared "pass" verdict must reconcile with the outcome the record's
+    ;; own evidence derives. Sum-consistent counts and well-formed per-file
+    ;; evidence are not sufficient when the summary or a file entry records a
+    ;; failure: neither mutant may pass. Timeout contradictions keep the
+    ;; stronger timeout class; legitimate profile skips stay passing.
+
+    (test-case "sum-consistent fail=1 with pass verdict never passes (R1 A)"
+      ;; verdict pass, counts reconcile (5+1=6), all per-file entries
+      ;; passing: the only contradiction is the verdict vs the summary fail.
+      (define shards
+        (append (passing-records "shard" 5)
+                (list (record "shard-r1a" #:files 6 #:fail 1 #:pass 5 #:failing-file #f))))
+      (define result (summary #:shards shards))
+      (check-not-equal? (status result) "pass")
+      (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail")
+      (check-true (pair? (filter (lambda (reason) (string-contains? reason "contradicted"))
+                                 (json-ref (lane result 'linux_shards) 'reasons)))
+                  "the reconciled outcome must be recorded as an explicit reason"))
+
+    (test-case "pass totals with failing per-file evidence never passes (R1 B)"
+      ;; verdict pass, summary all-pass (fail=0), but per-file entry 0
+      ;; records exit_code=1 / failed=1 / assertion_failure.
+      (define shards
+        (append (passing-records "shard" 5)
+                (list (record "shard-r1b" #:files 6 #:failing-file #t #:failing-exit-code 1))))
+      (define result (summary #:shards shards))
+      (check-not-equal? (status result) "pass")
+      (check-equal? (json-ref (lane result 'linux_shards) 'status) "fail"))
+
+    (test-case "pass verdict with summary timeout keeps timeout class (R1 control)"
+      (define shards
+        (append (passing-records "shard" 5)
+                (list (record "shard-r1t" #:files 6 #:timeout 1 #:pass 5))))
+      (define result (summary #:shards shards))
+      (check-equal? (status result) "timeout")
+      (check-equal? (json-ref (lane result 'linux_shards) 'status) "timeout"))
+
+    (test-case "profile skip evidence stays legitimate pass (R1 control)"
+      (define shards
+        (append (passing-records "shard" 5) (list (record "shard-r1s" #:files 6 #:skip 1 #:pass 5))))
+      (define result (summary #:shards shards))
+      (check-equal? (status result) "pass")
+      (check-equal? (json-ref (lane result 'linux_shards) 'status) "pass"))
 
     (test-case "matching identity with consistent evidence is pass (control)"
       (define shards (matching-records 6 "40bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))

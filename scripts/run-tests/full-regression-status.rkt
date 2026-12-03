@@ -84,10 +84,46 @@
     [(not (valid-run-record? (lane-record-payload record))) "malformed"]
     [else (json-ref (lane-record-payload record) 'verdict "malformed")]))
 
+;; Audit-Fixture #10095 (TEST-F02-R1): a declared verdict must reconcile
+;; with the outcome its own evidence derives. A "pass" claim is consistent
+;; only when the summary records zero fails and zero timeouts and no
+;; per-file entry contradicts a passing outcome (nonzero exit code,
+;; recorded failures, or a category that is neither pass nor a legitimate
+;; profile skip). Timeout contradictions keep the stronger timeout class;
+;; profile skips stay legitimate pass evidence; malformed/incomplete
+;; timeout precedence is unchanged.
+(define (file-entry-category entry)
+  (define category (json-ref entry 'category #f))
+  (and (string? category) (string-downcase category)))
+
+(define (file-entry-contradicts-pass? entry)
+  (define category (file-entry-category entry))
+  (define exit-code (json-ref entry 'exit_code 0))
+  (define failures (json-ref entry 'failed 0))
+  ;; Audit-Fixture #10095 review: the real producer emits exit_code 5 for
+  ;; SKIPPED_BY_PROFILE entries (reporting.rkt skipped-result-exit-code),
+  ;; so the skip exemption must cover the exit-code disjunct — a nonzero
+  ;; exit alone must not contradict a pass claim for legitimate skips.
+  (or (and (number? failures) (> failures 0))
+      (and category (not (member category '("pass" "skipped_by_profile"))))
+      (and (number? exit-code) (not (= exit-code 0)) (not (equal? category "skipped_by_profile")))))
+
+(define (pass-claim-outcome payload)
+  (define summary (json-ref payload 'run_summary (hasheq)))
+  (define files (json-ref payload 'files '()))
+  (cond
+    [(or (> (json-ref summary 'timeout 0) 0)
+         (ormap (lambda (entry) (equal? (file-entry-category entry) "timeout")) files))
+     "timeout"]
+    [(or (> (json-ref summary 'fail 0) 0) (ormap file-entry-contradicts-pass? files)) "fail"]
+    [else "pass"]))
+
 (define (record-status record)
   (define verdict (record-verdict record))
   (cond
-    [(equal? verdict "pass") "pass"]
+    ;; Audit-Fixture #10095 (TEST-F02-R1): a "pass" verdict is only
+    ;; accepted when the record's own evidence reconciles with it.
+    [(equal? verdict "pass") (pass-claim-outcome (lane-record-payload record))]
     ;; Malformed or unreadable evidence is operationally incomplete, not a
     ;; test failure: it must retain the stronger timeout classification.
     [(member verdict '("incomplete" "timeout" "malformed")) "timeout"]
@@ -141,6 +177,10 @@
     (add-reason! "duplicate evidence record for at least one shard identity"))
   (for ([record (in-list records)]
         [status (in-list record-statuses)])
+    (when (and (equal? (record-verdict record) "pass") (not (equal? status "pass")))
+      (add-reason! (format "pass verdict contradicted by derived outcome (~a): ~a"
+                           status
+                           (lane-record-source record))))
     (when (equal? status "timeout")
       (add-reason! (format "unreadable, malformed, or incomplete evidence: ~a"
                            (lane-record-source record))))
