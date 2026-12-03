@@ -266,11 +266,7 @@
 ;; Phase 1: Preparation + Hook dispatch (EFFECTFUL — calls extension hooks)
 (define (prepare-tool-execution-phase new-msgs ext-reg)
   (define tool-calls (extract-tool-calls-from-messages new-msgs))
-  (define assistant-msg-id
-    (let ([asst-msgs (filter (lambda (m) (eq? (message-role m) 'assistant)) new-msgs)])
-      (if (null? asst-msgs)
-          #f
-          (message-id (last asst-msgs)))))
+  (define assistant-msg-id (latest-assistant-message-id new-msgs))
   (define-values (amended hook-res) (maybe-dispatch-hooks ext-reg 'tool-call tool-calls))
   (define actions (compute-tool-call-actions tool-calls amended hook-res))
   (values tool-calls assistant-msg-id actions))
@@ -313,10 +309,13 @@
   ;; scheduler owns the batch and the watchdog cannot revoke it; a #f
   ;; return means the watchdog already revoked dispatch authority while
   ;; this thread was stalled in the publish, and the batch must not run.
-  (define dispatch-claimed?
-    (if (null? tool-calls-to-run)
-        #t
-        (claim-dispatch)))
+  ;; FLOW-F1-R1 (#10103 review round 2): even empty/malformed-only batches
+  ;; must claim authority. A literal #t here made the later persistence
+  ;; check unconditional for those batches, so a phase-1 stall past the
+  ;; deadline could still append late results beside watchdog synthetics.
+  ;; Permission-blocked batches never enter this phase (they claim via the
+  ;; blocked-claimed? path in run-phases instead).
+  (define dispatch-claimed? (claim-dispatch))
   (define sched-result
     (cond
       [(or (not dispatch-claimed?) (not reg)) (scheduler-result '() (hasheq))]
@@ -366,7 +365,10 @@
                           #:scratch-root (and session-id (allocated-session-scratch-root session-id)))
                          #:parallel? (config-parallel-tools config)))]))
   ;; Dispatch 'tool.execution.completed hook after tool batch
-  (when (and ext-reg (not (null? tool-calls-to-run)))
+  ;; FLOW-F1-R1 (#10103 review): a lost claim means the watchdog revoked
+  ;; dispatch while this thread was stalled — skip all post-execution
+  ;; extension effects; the watchdog owns this batch's answers.
+  (when (and dispatch-claimed? ext-reg (not (null? tool-calls-to-run)))
     (maybe-dispatch-hooks ext-reg
                           'tool.execution.completed
                           (hasheq 'tools
@@ -481,120 +483,127 @@
   (define (claim-dispatch!)
     (box-cas! dispatch-authority 'pending 'started))
   (define result-ch (make-channel))
+  ;; FLOW-F1-N2 (#10103): read and normalize the watchdog value BEFORE the
+  ;; worker spawns. #f or 0 disables the deadline (legacy behavior); any
+  ;; normalization failure must surface on this thread rather than orphan an
+  ;; unowned worker already running the batch.
+  (define timeout-ms (let ([v (current-tool-dispatch-timeout-ms)]) (and v (positive? v) v)))
+  ;; FLOW-F1-R1 (#10103): after a won revocation no consumer remains for
+  ;; result-ch, so a bare channel-put would park the worker on a channel
+  ;; nobody drains — retirement then depends on GC reaping, not on bounded
+  ;; completion. The worker rendezvouses with the consumer OR the retire
+  ;; notice (posted exactly when the watchdog abandons result-ch), so it
+  ;; always retires promptly.
+  (define retire-sem (make-semaphore))
   (define (run-phases)
-    ;; Phase 1: Preparation
-    (define-values (tool-calls assistant-msg-id actions)
-      (prepare-tool-execution-phase new-msgs ext-reg))
-    (define tool-calls-to-run (tool-call-actions-calls-to-run actions))
-    (define tool-call-blocked? (tool-call-actions-blocked? actions))
-    ;; A permission-blocked batch never dispatches execution; that is a
-    ;; normal outcome, not a watchdog timeout. Claim authority so the
-    ;; watchdog stands down — and if the watchdog already revoked while
-    ;; phase 1 hooks ran, the lost claim must propagate exactly like the
-    ;; stall path so blocked results are not persisted beside synthetics.
-    (define blocked-claimed?
-      (if tool-call-blocked?
-          (claim-dispatch!)
-          #f))
-    ;; Phase 2: Execution
-    (define batch-start-ms (current-inexact-milliseconds))
-    (define per-tool-start-ms (make-hash))
-    (define-values (sched-result dispatch-claimed?)
-      (if tool-call-blocked?
-          (values (scheduler-result '() (hasheq)) blocked-claimed?)
-          (execute-tool-batch-phase tool-calls-to-run
-                                    reg
-                                    ext-reg
-                                    bus
-                                    session-id
-                                    log-path
-                                    token
-                                    config
-                                    per-tool-start-ms
-                                    batch-start-ms
-                                    perm-cfg
-                                    #:claim-dispatch claim-dispatch!)))
-    ;; Phase 3: Assembly
-    (define malformed-calls (find-malformed-tool-calls new-msgs))
-    (define assembled-msgs
-      (assemble-tool-results-phase tool-calls
-                                   tool-calls-to-run
-                                   sched-result
-                                   assistant-msg-id
-                                   tool-call-blocked?
-                                   ext-reg))
-    ;; v0.99.78 Bug A: malformed tool-call arguments must not kill the turn.
-    ;; Append an error tool-result for each malformed call so the model sees
-    ;; the parse failure and can retry with corrected JSON. The malformed
-    ;; calls were excluded from extraction, so they never execute; the error
-    ;; result answers their tool_call_id, preventing orphaned tool_calls on
-    ;; the next request.
-    (define validated-msgs
-      (if (null? malformed-calls)
-          assembled-msgs
-          (append
-           assembled-msgs
-           (for/list ([m (in-list malformed-calls)])
-             (make-message
-              (generate-id)
-              assistant-msg-id
-              'tool
-              'tool-result
-              (list
-               (make-tool-result-part
-                (hash-ref m 'id)
-                (format
-                 "Tool call '~a' rejected: arguments are not valid JSON (~a). Fix the arguments and retry."
-                 (hash-ref m 'name)
-                 (hash-ref m 'raw))
-                #t))
-              (now-seconds)
-              (hasheq 'toolCallId (hash-ref m 'id) 'isError #t))))))
-    ;; P2: Emit outcome-capture trace for classified tool outcomes
-    (unless tool-call-blocked?
-      (for ([tc (in-list tool-calls-to-run)]
-            [tr (in-list (scheduler-result-results sched-result))])
-        (define tool-outcome (classify-tool-outcome tc tr))
-        (when tool-outcome
-          (emit-session-event! bus
-                               session-id
-                               "outcome.captured"
-                               (hasheq 'tool-name
-                                       (tool-call-name tc)
-                                       'outcome-kind
-                                       (typed-tool-outcome-kind tool-outcome)
-                                       'status
-                                       (typed-tool-outcome-status tool-outcome)
-                                       'has-payload
-                                       (positive? (hash-count (typed-tool-outcome-payload
-                                                               tool-outcome))))))))
-    ;; FLOW-F1 (#10062): a durable append must never race a won revocation.
-    ;; If execution claimed authority this is trivially true; otherwise
-    ;; (empty-batch paths where the phase never claims) resolve any pending
-    ;; race atomically here. When the watchdog already revoked, skip
-    ;; persistence AND surface a revoked marker instead of an outcome —
-    ;; the watchdog owns the durable record.
-    (define persist-committed? (or dispatch-claimed? (claim-dispatch!)))
-    (when persist-committed?
-      (append-entries! log-path validated-msgs))
-    (define effective-current-calls
-      (if tool-call-blocked?
-          (tool-call-actions-final-calls actions)
-          tool-calls-to-run))
-    (if persist-committed?
-        (tool-batch-outcome (append ctx-with-steering new-msgs validated-msgs)
-                            effective-current-calls
-                            validated-msgs)
-        'dispatch-revoked))
+    (let/ec bail
+      (define (bail-revoked!)
+        (bail 'dispatch-revoked))
+      ;; Phase 1: Preparation
+      (define-values (tool-calls assistant-msg-id actions)
+        (prepare-tool-execution-phase new-msgs ext-reg))
+      (define tool-calls-to-run (tool-call-actions-calls-to-run actions))
+      (define tool-call-blocked? (tool-call-actions-blocked? actions))
+      ;; A permission-blocked batch never dispatches execution; that is a
+      ;; normal outcome, not a watchdog timeout. Claim authority so the
+      ;; watchdog stands down — and if the watchdog already revoked while
+      ;; phase 1 hooks ran, the lost claim must propagate exactly like the
+      ;; stall path so blocked results are not persisted beside synthetics.
+      (define blocked-claimed?
+        (if tool-call-blocked?
+            (claim-dispatch!)
+            #f))
+      ;; Phase 2: Execution
+      (define batch-start-ms (current-inexact-milliseconds))
+      (define per-tool-start-ms (make-hash))
+      (define-values (sched-result dispatch-claimed?)
+        (if tool-call-blocked?
+            (values (scheduler-result '() (hasheq)) blocked-claimed?)
+            (execute-tool-batch-phase tool-calls-to-run
+                                      reg
+                                      ext-reg
+                                      bus
+                                      session-id
+                                      log-path
+                                      token
+                                      config
+                                      per-tool-start-ms
+                                      batch-start-ms
+                                      perm-cfg
+                                      #:claim-dispatch claim-dispatch!)))
+      ;; FLOW-F1-R1 (#10103 review): resolve persistence authority immediately
+      ;; after phase 2. When the watchdog has revoked dispatch (the stalled
+      ;; batch path), assembly and its side-effecting extension hooks
+      ;; (tool-result / tool.execution.completed) must NOT run at all — the
+      ;; watchdog owns answers and durable records for that batch.
+      (define persist-committed? (or dispatch-claimed? (claim-dispatch!)))
+      (unless persist-committed?
+        (bail-revoked!))
+      ;; Phase 3: Assembly
+      (define malformed-calls (find-malformed-tool-calls new-msgs))
+      (define assembled-msgs
+        (assemble-tool-results-phase tool-calls
+                                     tool-calls-to-run
+                                     sched-result
+                                     assistant-msg-id
+                                     tool-call-blocked?
+                                     ext-reg))
+      ;; v0.99.78 Bug A: malformed tool-call arguments must not kill the turn.
+      ;; Append an error tool-result for each malformed call so the model sees
+      ;; the parse failure and can retry with corrected JSON. The malformed
+      ;; calls were excluded from extraction, so they never execute; the error
+      ;; result answers their tool_call_id, preventing orphaned tool_calls on
+      ;; the next request.
+      (define validated-msgs
+        (if (null? malformed-calls)
+            assembled-msgs
+            (append assembled-msgs
+                    (malformed-call-result-messages malformed-calls assistant-msg-id))))
+      ;; P2: Emit outcome-capture trace for classified tool outcomes
+      (unless tool-call-blocked?
+        (for ([tc (in-list tool-calls-to-run)]
+              [tr (in-list (scheduler-result-results sched-result))])
+          (define tool-outcome (classify-tool-outcome tc tr))
+          (when tool-outcome
+            (emit-session-event! bus
+                                 session-id
+                                 "outcome.captured"
+                                 (hasheq 'tool-name
+                                         (tool-call-name tc)
+                                         'outcome-kind
+                                         (typed-tool-outcome-kind tool-outcome)
+                                         'status
+                                         (typed-tool-outcome-status tool-outcome)
+                                         'has-payload
+                                         (positive? (hash-count (typed-tool-outcome-payload
+                                                                 tool-outcome))))))))
+      ;; FLOW-F1 (#10062): a durable append must never race a won revocation.
+      ;; If execution claimed authority this is trivially true; otherwise
+      ;; (empty-batch paths where the phase never claims) resolve any pending
+      ;; race atomically here. When the watchdog already revoked, skip
+      ;; persistence AND surface a revoked marker instead of an outcome —
+      ;; the watchdog owns the durable record.
+      (when persist-committed?
+        (append-entries! log-path validated-msgs))
+      (define effective-current-calls
+        (if tool-call-blocked?
+            (tool-call-actions-final-calls actions)
+            tool-calls-to-run))
+      (if persist-committed?
+          (tool-batch-outcome (append ctx-with-steering new-msgs validated-msgs)
+                              effective-current-calls
+                              validated-msgs)
+          'dispatch-revoked)))
   (thread (lambda ()
-            (with-handlers ([exn:fail? (lambda (e) (channel-put result-ch (list 'exn e)))])
-              (channel-put result-ch (list 'ok (run-phases))))))
+            (define msg
+              (with-handlers ([exn:fail? (lambda (e) (list 'exn e))])
+                (list 'ok (run-phases))))
+            (sync (channel-put-evt result-ch msg) retire-sem)))
   (define (claim->revoke!)
     (box-cas! dispatch-authority 'pending 'revoked))
-  (define timeout-ms (current-tool-dispatch-timeout-ms))
   (define signal
     (cond
-      [(not (positive? timeout-ms)) (sync result-ch)]
+      [(not timeout-ms) (sync result-ch)]
       [else
        (define sig (sync result-ch (alarm-evt (+ (current-inexact-milliseconds) timeout-ms))))
        (cond
@@ -607,6 +616,10 @@
          [else (sync result-ch)])]))
   (cond
     [(eq? signal 'dispatch-timeout)
+     ;; FLOW-F1-R1 (#10103): this branch abandons result-ch; release the
+     ;; worker from its terminal rendezvous first so it retires in bounded
+     ;; time even if synthesis or persistence below raises.
+     (semaphore-post retire-sem)
      (define pending-calls (extract-tool-calls-from-messages new-msgs))
      (emit-session-event! bus
                           session-id
@@ -617,7 +630,13 @@
                                   (map (lambda (tc) (or (tool-call-id tc) "unknown")) pending-calls)
                                   'count
                                   (length pending-calls)))
-     (define synthetic-msgs (synthetic-dispatch-timeout-results pending-calls timeout-ms))
+     ;; FLOW-F1-N1 (#10103): malformed calls are excluded from extraction,
+     ;; so the synthetic pass must answer them too — exactly one answer per
+     ;; input id, parse-error semantics preserved from the assembly path.
+     (define synthetic-msgs
+       (append (synthetic-dispatch-timeout-results pending-calls timeout-ms)
+               (malformed-call-result-messages (find-malformed-tool-calls new-msgs)
+                                               (latest-assistant-message-id new-msgs))))
      ;; Persist the synthetic answers so the next model request never sees
      ;; orphaned tool_calls (which providers reject with 400s).
      (append-entries! log-path synthetic-msgs)
@@ -636,6 +655,36 @@
                 "dispatch revoked but consumed: watchdog did not synthesize results")
          outcome)]
     [else (error 'handle-tool-calls-pending/outcome "unreachable watchdog signal: ~s" signal)]))
+
+;; Id of the last assistant message in a batch, or #f when none exists.
+;; Shared by the worker assembly path and the watchdog timeout path so both
+;; parent their synthesized answers identically.
+(define (latest-assistant-message-id msgs)
+  (define asst-msgs (filter (lambda (m) (eq? (message-role m) 'assistant)) msgs))
+  (if (null? asst-msgs)
+      #f
+      (message-id (last asst-msgs))))
+
+;; FLOW-F1-N1 (#10103): parse-error answers for malformed tool-call
+;; arguments, shared by the normal assembly path and the watchdog timeout
+;; path so both emit identical text/metadata per malformed tool_call_id.
+(define (malformed-call-result-messages malformed-calls parent-msg-id)
+  (for/list ([m (in-list malformed-calls)])
+    (make-message
+     (generate-id)
+     parent-msg-id
+     'tool
+     'tool-result
+     (list
+      (make-tool-result-part
+       (hash-ref m 'id)
+       (format
+        "Tool call '~a' rejected: arguments are not valid JSON (~a). Fix the arguments and retry."
+        (hash-ref m 'name)
+        (hash-ref m 'raw))
+       #t))
+     (now-seconds)
+     (hasheq 'toolCallId (hash-ref m 'id) 'isError #t))))
 
 ;; D1 (#9351): synthetic error answers for a dispatch that never started.
 ;; Mirrors the malformed-call pattern above so providers never see orphaned
