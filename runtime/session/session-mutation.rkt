@@ -39,6 +39,12 @@
   (call-with-semaphore session-operation-lock
                        (lambda ()
                          (cond
+                           ;; FLOW-F3-N1 (#10096): a closing/closed session never
+                           ;; admits a new compaction — same fence
+                           ;; try-claim-prompt! already has. A late admission
+                           ;; would let a compaction writer own (and write) the
+                           ;; session after the closure request was recorded.
+                           [(agent-session-closed? sess) #f]
                            [(agent-session-compacting? sess) #f]
                            [(and (agent-session-prompt-running? sess)
                                  (not (and prompt-owned?
@@ -95,9 +101,25 @@
 (define (session-close-state-ref sess)
   (call-with-semaphore session-operation-lock (lambda () (hash-ref close-cleanup-state sess #f))))
 
-;; Set SESS's close-cleanup state symbol (caller coordinates the transition).
+;; Set SESS's close-cleanup state symbol. FLOW-F3-N2 (#10096): transitions
+;; are monotonic — #f → 'request → 'pending → 'done, same-state writes
+;; idempotent. A delayed closer replaying its reservation after another
+;; closer already advanced the state must never rewind 'pending/'done back
+;; to 'request: rewinding 'pending orphans the deferred cleanup (the
+;; ownership-release hook consumes only 'pending) and rewinding 'done
+;; re-arms the exactly-once cleanup claim (duplicate destructive cleanup).
 (define (session-close-state-set! sess state)
-  (call-with-semaphore session-operation-lock (lambda () (hash-set! close-cleanup-state sess state))))
+  (call-with-semaphore session-operation-lock
+                       (lambda ()
+                         (define (rank s)
+                           (cond
+                             [(not s) 0]
+                             [(eq? s 'request) 1]
+                             [(eq? s 'pending) 2]
+                             [else 3]))
+                         (define current (hash-ref close-cleanup-state sess #f))
+                         (when (>= (rank state) (rank current))
+                           (hash-set! close-cleanup-state sess state)))))
 
 ;; Installed by runtime/agent-session.rkt: procedure agent-session? -> void?
 ;; that runs the destructive close cleanup.
