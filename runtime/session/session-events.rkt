@@ -201,12 +201,17 @@
              (filter (lambda (c) (not (set-member? already-persisted (task-conclusion-id c))))
                      all-conclusions))
            (when (pair? new-conclusions)
-             (persist-high-value-conclusions! new-conclusions
-                                              #:backend backend
-                                              #:session-id (agent-session-session-id sess))
+             (define attempted
+               (persist-high-value-conclusions! new-conclusions
+                                                #:backend backend
+                                                #:session-id (agent-session-session-id sess)))
+             ;; RKT-F1-N1 (#10107): advance dedup only for acknowledged
+             ;; stores. A nonthrowing failure leaves its ids retryable.
              (set-box! already-box
-                       (for/fold ([s already-persisted]) ([c (in-list new-conclusions)])
-                         (set-add s (task-conclusion-id c)))))))))))
+                       (for/fold ([s already-persisted])
+                                 ([result (in-list attempted)]
+                                  #:when (cdr result))
+                         (set-add s (car result)))))))))))
 
 ;; Durable manual compaction lifecycle. Shared claim/release primitives prevent
 ;; manual and automatic compaction from owning the session guard concurrently.
