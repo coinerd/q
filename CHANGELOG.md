@@ -64,6 +64,15 @@ Released 2026-12-04.
 - Local focused and impact-selected lanes passed at the integration head;
   comprehensive regression verification remains CI-owned.
 
+### Operational / Release
+
+- Release preparation refreshes the version surfaces, canonical doc markers,
+  README metrics/status, ownership matrix, quick-admission record and CL5
+  dormant-shadow pins together; CL5 remains unactivated.
+- Publication uses the annotated `v1.01.03` tag and the hosted release workflow.
+  The generator and verifier require the hosted producer run id and URL from
+  top-level workflow env; local/dry-run bundles keep explicit sentinels.
+
 ## v1.01.02 — 2026-12-03
 
 Released 2026-12-03.
