@@ -141,7 +141,7 @@
      (length (regexp-match* (pregexp pattern) content))))
   (* lines hits))
 
-(test-case "hotspot block check is top-ten membership, not a score predicate"
+(test-case "hotspot block check is a score predicate over every scanned file"
   (define policy
     (call-with-input-file (build-path q-dir "docs" "architecture" "dependency-policy.rktd") read))
   (define hotspot (cdr (assoc 'hotspot-budget policy)))
