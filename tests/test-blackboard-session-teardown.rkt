@@ -22,7 +22,7 @@
          (only-in "../agent/blackboard-subscriber.rkt"
                   start-blackboard-subscriber!
                   stop-blackboard-subscriber!
-                  current-subscription)
+                  blackboard-subscription-entries)
          (only-in "../runtime/agent-session.rkt" close-session! session-id)
          (only-in "helpers/session-fixture.rkt" make-test-session))
 
@@ -39,7 +39,7 @@
   (and state (hash-has-key? (blackboard-state-wave-status state) label)))
 
 (define (owned-entry-count)
-  (length (or (unbox current-subscription) '())))
+  (length (or (blackboard-subscription-entries) '())))
 
 (test-case "RPC secondary close on a shared bus preserves the primary subscription"
   (define tmpdir (make-temporary-file "q-bb-rpc-~a" 'directory))
@@ -128,16 +128,16 @@
                 (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
 
 ; R2 (#10097/#10131) consumer inventory: raw box consumers are migrated to
-; owner-scoped APIs; the characterization below is retained until #10131.
-(test-case "R2 characterization: raw subscription box stays mutable and pair-shaped"
+; the read-only snapshot accessor and owner-scoped APIs.
+(test-case "R2 control: read-only snapshot keeps the pair-shaped entry contract"
   (stop-blackboard-subscriber!)
   (define bus (make-event-bus))
   (define bb (make-blackboard))
   (define sub-id (start-blackboard-subscriber! bus bb))
-  (define entries (unbox current-subscription))
+  (define entries (blackboard-subscription-entries))
   (check-equal? (length entries) 1)
   (check-equal? (caar entries) sub-id)
   (check-eq? (cdar entries) bus)
-  (set-box! current-subscription #f)
-  (check-false (unbox current-subscription))
+  (stop-blackboard-subscriber!)
+  (check-equal? (blackboard-subscription-entries) '())
   (stop-blackboard-subscriber!))

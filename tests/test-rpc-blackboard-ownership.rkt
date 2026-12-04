@@ -23,7 +23,9 @@
                   blackboard-state-wave-status)
          (only-in "../agent/blackboard-subscriber.rkt"
                   stop-blackboard-subscriber!
-                  current-subscription)
+                  stop-blackboard-session-subscription!
+                  blackboard-subscription-entries
+                  blackboard-subscription-owners)
          (only-in "../util/event/event-bus.rkt" publish!)
          (only-in "../util/event/event.rkt" make-event)
          (only-in "helpers/test-sandbox.rkt"
@@ -32,7 +34,7 @@
                   test-sandbox-session-dir))
 
 (define (owned-registration-count)
-  (length (or (unbox current-subscription) '())))
+  (length (or (blackboard-subscription-entries) '())))
 
 (define (rpc-request id method params)
   (jsexpr->string (hasheq 'jsonrpc "2.0" 'id id 'method (symbol->string method) 'params params)))
@@ -94,6 +96,9 @@
                      (thread-wait worker)
                      (close-input-port res-in)
                      (close-output-port res-out)
+                     ;; Test isolation uses only owner-scoped teardown.
+                     (for ([owner (in-list (blackboard-subscription-owners))])
+                       (stop-blackboard-session-subscription! owner))
                      (stop-blackboard-subscriber!))))
    #:isolate-home? #t))
 

@@ -39,8 +39,9 @@
                   (start-blackboard-subscriber! bus bb #:owner 'encap-snapshot #:reset? #f)
                   (define entries (entries-provider))
                   (check-true (list? entries))
-                  (check-true (immutable? entries))
-                  (check-equal? (length entries) 1))
+                  (check-equal? (length entries) 1)
+                  (check-false (eq? entries (entries-provider))
+                               "each read returns a separate snapshot"))
                 (lambda () (stop-blackboard-session-subscription! 'encap-snapshot))))
 
 (test-case "legacy teardown cannot detach a session-owned registration"

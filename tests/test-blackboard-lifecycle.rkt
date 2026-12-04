@@ -28,7 +28,7 @@
                   start-blackboard-subscriber!
                   stop-blackboard-subscriber!
                   rebuild-blackboard-from-log!
-                  current-subscription)
+                  blackboard-subscription-entries)
          (only-in "../runtime/context-assembly/state-aware-builder.rkt"
                   current-blackboard-injection-enabled)
          (only-in "../util/event/event-bus.rkt" make-event-bus publish! event-bus?)
@@ -77,15 +77,15 @@
       (parameterize ([current-blackboard bb])
         (define sub-id (start-blackboard-subscriber! bus bb))
         (check-true (exact-nonnegative-integer? sub-id))
-        (check-true (and (unbox current-subscription) #t))
+        (check-true (pair? (blackboard-subscription-entries)))
         ;; Clean up
         (stop-blackboard-subscriber! bus)
-        (check-false (unbox current-subscription))))
+        (check-equal? (blackboard-subscription-entries) '())))
 
     (test-case "subscriber does not start when not called (default state)"
       ;; Ensure current-subscription is cleared
       (stop-blackboard-subscriber!)
-      (check-false (unbox current-subscription)))
+      (check-equal? (blackboard-subscription-entries) '()))
 
     (test-case "publishing event updates blackboard via subscriber"
       (define bus (make-event-bus))
@@ -158,21 +158,21 @@
       (define bb (make-blackboard))
       (parameterize ([current-blackboard bb])
         (start-blackboard-subscriber! bus bb)
-        (check-true (pair? (unbox current-subscription)))
+        (check-true (pair? (blackboard-subscription-entries)))
         ;; Stop it — should clear the subscription box
         (stop-blackboard-subscriber!)
-        (check-false (unbox current-subscription))))
+        (check-equal? (blackboard-subscription-entries) '())))
 
     (test-case "calling stop-blackboard-subscriber! twice is safe (idempotent)"
-      (set-box! current-subscription #f)
+      (stop-blackboard-subscriber!)
       (check-not-exn (lambda () (stop-blackboard-subscriber!)))
       (check-not-exn (lambda () (stop-blackboard-subscriber!)))
-      (check-false (unbox current-subscription)))
+      (check-equal? (blackboard-subscription-entries) '()))
 
     (test-case "stop-blackboard-subscriber! with no active subscription is safe no-op"
       ;; Simulate session close when blackboard was never enabled
-      (set-box! current-subscription #f)
+      (stop-blackboard-subscriber!)
       (check-not-exn (lambda () (stop-blackboard-subscriber!)))
-      (check-false (unbox current-subscription)))))
+      (check-equal? (blackboard-subscription-entries) '()))))
 
 (run-tests suite)
