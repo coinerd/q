@@ -5,8 +5,8 @@
 ;; load this file instead of hardcoding exception lists.
 ;;
 ;; Schema: ((section . data) ...)
-;; Sections: layers, known-exceptions, agent-iteration-boundary, module-size,
-;;           complexity-budgets, deep-module-conventions
+;; Sections: layers, agent-llm-contracts, known-exceptions, agent-iteration-boundary,
+;;           module-size, complexity-budgets, risk-notes, deep-module-conventions
 
 ;; Layer definitions with max boundary exceptions
 ((layers
@@ -16,8 +16,10 @@
    (rationale
     . "Runtime may depend downward on LLM provider contracts, but must not import upward into tools/extensions except via documented exceptions (including layer-adapters)."))
   (agent (max-exceptions . 2)
-         (forbidden-from . (llm))
-         (rationale . "Agent layer types; minimal cross-boundary imports"))
+         (forbidden-from . (llm-concrete))
+         (allowed-from . (llm-contracts))
+         (rationale
+          . "Agent may import owner-approved LLM contract modules only; concrete provider implementations remain forbidden"))
   (tui (max-exceptions . 0)
        (forbidden-from . (llm tools))
        (allowed-from . (runtime agent extensions util)))
@@ -33,6 +35,29 @@
    (allowed-from . (agent util))
    (rationale
     . "Browser subsystem peer of tools — imports only agent/event and util. Never runtime/tui.")))
+ ;; ARC-F02-F03-R2 (#10128): owner-approved narrow Agent→LLM contract rule.
+ ;; Allowed modules are stable public contracts. llm/stream.rkt is a mixed
+ ;; module, so only the named pure helper is admitted and only through
+ ;; only-in; importing the module as a whole or importing any concrete
+ ;; provider implementation remains a gate violation.
+ (agent-llm-contracts
+  (approval
+   . "Owner-approved for milestone #904 / issue #10128: narrow stable contract imports; no concrete coupling and no interface relocation")
+  (allowed-modules
+   . ("llm/model.rkt"
+      "llm/provider.rkt"
+      "llm/provider-errors.rkt"
+      "llm/token-budget.rkt"))
+  (allowed-only-in
+   . (("llm/stream.rkt" "accumulate-tool-call-deltas")))
+  (forbidden-modules
+   . ("llm/openai-compatible.rkt"
+      "llm/gemini.rkt"
+      "llm/azure-openai.rkt"
+      "llm/conn-pool.rkt"
+      "llm/http-helpers.rkt"
+      "llm/request-policy.rkt"
+      "llm/provider-telemetry.rkt")))
  ;; Known boundary exceptions (files that violate layer rules for documented reasons)
  ;; HISTORICAL (v0.99.88 W4: no live dated entries remain — all extension
  ;; exceptions are permanent pair waivers; see Dated format below only as
@@ -279,6 +304,46 @@
    . (("runtime/agent-session.rkt"
        (risk . "Central session orchestration; high fan-in, hard to decompose further")
        (owner . "runtime"))
+      ;; ARC-METRIC-R2 (#10129): the blocking threshold applies to every
+      ;; scanned file, not only the top-ten heuristic window. These existing
+      ;; high-score files are explicitly acknowledged rather than refactored
+      ;; for a metric.
+      ("runtime/working-set.rkt"
+       (risk . "Working-set construction and convergence policy; dense coordination surface")
+       (owner . "runtime"))
+      ("agent/blackboard-reducer.rkt"
+       (risk . "Blackboard wave reducer; dense state transition and ownership logic")
+       (owner . "agent"))
+      ("llm/token-budget.rkt"
+       (risk . "Provider token accounting across streaming and retry paths")
+       (owner . "llm"))
+      ("tools/scheduler-execution.rkt"
+       (risk . "Tool execution scheduler; timeout, cancellation and result ordering boundary")
+       (owner . "tools"))
+      ("tools/scratch.rkt"
+       (risk . "Scratch-space tool with embedded policy and rendering logic")
+       (owner . "tools"))
+      ("tui/cell-buffer.rkt"
+       (risk . "Terminal cell buffer; rendering state and diff bookkeeping")
+       (owner . "tui"))
+      ("tui/char-width.rkt"
+       (risk . "Unicode width tables and grapheme handling")
+       (owner . "tui"))
+      ("tui/keymap.rkt"
+       (risk . "Key sequence resolution and binding precedence tables")
+       (owner . "tui"))
+      ("tui/tree-view.rkt"
+       (risk . "Tree view layout and interactive traversal state")
+       (owner . "tui"))
+      ("interfaces/rpc-mode.rkt"
+       (risk . "JSON-RPC session lifecycle and method dispatch surface")
+       (owner . "interfaces"))
+      ("interfaces/sdk-core.rkt"
+       (risk . "SDK session facade with compatibility and lifecycle adapters")
+       (owner . "interfaces"))
+      ("extensions/quarantine.rkt"
+       (risk . "Extension quarantine verification and trust-boundary checks")
+       (owner . "extensions"))
       ("runtime/settings.rkt"
        (risk
         . "Central settings with 221 provides — provider schemas, credential helpers, model defaults; high surface by design")

@@ -58,7 +58,12 @@
          (only-in "runtime-helpers.rkt" emit-session-event! maybe-dispatch-hooks)
          (only-in "../agent/event-emitter.rkt" emit-typed-event!)
          (only-in "../agent/blackboard.rkt" current-blackboard)
-         (only-in "../agent/blackboard-subscriber.rkt" stop-blackboard-subscription!)
+         (only-in "../agent/blackboard-subscriber.rkt"
+                  claim-blackboard-subscription!
+                  session-owns-blackboard-subscription?
+                  start-blackboard-subscriber!
+                  stop-blackboard-session-subscription!
+                  stop-blackboard-subscription!)
          (only-in "../agent/event-structs/session-events.rkt"
                   session-start-event
                   session-resumed-event
@@ -122,6 +127,19 @@
          "session/session-path.rkt")
 (require "session/session-mutation.rkt")
 (require (only-in "../util/cancellation.rkt" cancel-token!))
+
+;; RKT-F2-R1 (#10123): runtimes own their blackboard registrations. The CLI
+;; registration is claimed by the default session; every other session adds a
+;; distinct registration. All session creation paths call this helper.
+(define (attach-session-blackboard! sess)
+  (define bb (current-blackboard))
+  (define bus (agent-session-event-bus sess))
+  (define sid (agent-session-session-id sess))
+  (when (and bb bus)
+    (cond
+      [(session-owns-blackboard-subscription? sid) (void)]
+      [(claim-blackboard-subscription! bb sid) (void)]
+      [else (void (start-blackboard-subscriber! bus bb #:owner sid #:reset? #f))])))
 
 (provide agent-session?
          ;; v0.32.8: Convenience accessors (stable API)
@@ -342,6 +360,8 @@
                          #:start-time session-created-at
                          #:thinking-level (config-thinking-level cfg-with-rollout)))
 
+  (attach-session-blackboard! sess)
+
   ;; Emit session.started
   (emit-typed-event! (agent-session-event-bus sess)
                      (session-start-event "session.started" (current-inexact-milliseconds) sid #f #f))
@@ -440,6 +460,8 @@
                          #:config cfg
                          #:thinking-level (config-thinking-level cfg)
                          #:lifecycle (lifecycle-state #f #f #t #f #f #f #f '() '() #f #f #f #f #f)))
+
+  (attach-session-blackboard! sess)
 
   ;; v0.75.6: Load persisted task state and conclusions
   (when (file-exists? log-path)
@@ -542,6 +564,8 @@
                          #:config (agent-session-config sess)
                          #:thinking-level (agent-session-thinking-level sess)
                          #:lifecycle (lifecycle-state #f #f #t #f #f #f #f '() '() #f #f #f #f #f)))
+
+  (attach-session-blackboard! new-sess)
 
   (emit-session-event!
    (agent-session-event-bus sess)
@@ -718,13 +742,14 @@
                       (exn-message e)))])
     (teardown-session-event-handlers! sess))
 
-  ;; Step 3: Stop this session's blackboard subscription (idempotent, R1 #10097)
+  ;; Step 3: Stop only this runtime's blackboard registration. Teardown never
+  ;; consults the ambient blackboard, so other sessions keep their subscriptions.
   (with-handlers ([exn:fail? (lambda (e)
                                (log-warning
                                 "session-lifecycle: cleanup step 3 (blackboard) failed for ~a: ~a"
                                 sid
                                 (exn-message e)))])
-    (stop-blackboard-subscription! (current-blackboard)))
+    (stop-blackboard-session-subscription! sid))
 
   ;; Step 4: Clear hot-swap state (idempotent)
   (with-handlers ([exn:fail? (lambda (e)

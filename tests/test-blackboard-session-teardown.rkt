@@ -22,8 +22,8 @@
          (only-in "../agent/blackboard-subscriber.rkt"
                   start-blackboard-subscriber!
                   stop-blackboard-subscriber!
-                  current-subscription)
-         (only-in "../runtime/agent-session.rkt" close-session!)
+                  blackboard-subscription-entries)
+         (only-in "../runtime/agent-session.rkt" close-session! session-id)
          (only-in "helpers/session-fixture.rkt" make-test-session))
 
 (define (emit-wave! bus label)
@@ -38,12 +38,8 @@
   (define state (read-blackboard bb))
   (and state (hash-has-key? (blackboard-state-wave-status state) label)))
 
-(define (close-in-blackboard-context! sess bb)
-  (parameterize ([current-blackboard bb])
-    (close-session! sess)))
-
 (define (owned-entry-count)
-  (length (or (unbox current-subscription) '())))
+  (length (or (blackboard-subscription-entries) '())))
 
 (test-case "RPC secondary close on a shared bus preserves the primary subscription"
   (define tmpdir (make-temporary-file "q-bb-rpc-~a" 'directory))
@@ -57,13 +53,13 @@
                   (define runtime-events (box 0))
                   (subscribe! bus
                               (lambda (_evt) (set-box! runtime-events (add1 (unbox runtime-events)))))
-                  (start-blackboard-subscriber! bus bb-primary)
-                  (start-blackboard-subscriber! bus bb-secondary)
+                  (start-blackboard-subscriber! bus bb-primary #:owner (session-id primary))
+                  (start-blackboard-subscriber! bus bb-secondary #:owner (session-id secondary))
                   (emit-wave! bus "rpc-before")
                   (check-true (wave-visible? bb-primary "rpc-before"))
                   (check-true (wave-visible? bb-secondary "rpc-before"))
                   ;; Real session close: only the secondary session's registration may go.
-                  (close-in-blackboard-context! secondary bb-secondary)
+                  (close-session! secondary)
                   (emit-wave! bus "rpc-after")
                   (check-false (wave-visible? bb-secondary "rpc-after")
                                "secondary subscription must be detached by its own close")
@@ -72,7 +68,7 @@
                   (check-true (> (unbox runtime-events) 0)
                               "unrelated runtime-owned subscriber must survive blackboard teardown")
                   (check-equal? (owned-entry-count) 1 "exactly one blackboard registration remains")
-                  (close-in-blackboard-context! primary bb-primary)
+                  (close-session! primary)
                   (stop-blackboard-subscriber!))
                 (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
 
@@ -84,18 +80,18 @@
   (subscribe! bus (lambda (_evt) (set-box! runtime-events (add1 (unbox runtime-events)))))
   (define first-session (make-test-session #:event-bus bus #:dir (path->string dir)))
   (define second-session (make-test-session #:event-bus bus #:dir (path->string dir)))
-  (start-blackboard-subscriber! bus first-bb)
-  (start-blackboard-subscriber! bus second-bb)
+  (start-blackboard-subscriber! bus first-bb #:owner (session-id first-session))
+  (start-blackboard-subscriber! bus second-bb #:owner (session-id second-session))
   (emit-wave! bus (string-append label "-before"))
   (check-true (wave-visible? first-bb (string-append label "-before")))
   (check-true (wave-visible? second-bb (string-append label "-before")))
-  (close-in-blackboard-context! first-session first-bb)
+  (close-session! first-session)
   (emit-wave! bus (string-append label "-mid"))
   (check-false (wave-visible? first-bb (string-append label "-mid"))
                "first registration must be detached")
   (check-true (wave-visible? second-bb (string-append label "-mid"))
               "second registration must survive the first close")
-  (close-in-blackboard-context! second-session second-bb)
+  (close-session! second-session)
   (emit-wave! bus (string-append label "-after"))
   (check-false (wave-visible? second-bb (string-append label "-after"))
                "second registration must be detached by its own close")
@@ -124,26 +120,24 @@
                   (define bus (make-event-bus))
                   (define bb (make-blackboard))
                   (define sess (make-test-session #:event-bus bus #:dir (path->string tmpdir)))
-                  (start-blackboard-subscriber! bus bb)
-                  (close-in-blackboard-context! sess bb)
+                  (start-blackboard-subscriber! bus bb #:owner (session-id sess))
+                  (close-session! sess)
                   (emit-wave! bus "single-after")
                   (check-false (wave-visible? bb "single-after"))
                   (check-equal? (owned-entry-count) 0))
                 (lambda () (delete-directory/files tmpdir #:must-exist? #f))))
 
-;; R2 (#10097) consumer inventory (grep at base e9f664f53): `current-subscription`
-;; is imported by tests/test-blackboard-{integration,lifecycle,deployment-gate,
-;; subscription-ownership,session-teardown}.rkt only, all of which unbox or
-;; set-box! it. No production module imports it; encapsulation is deferred.
-(test-case "R2 characterization: raw subscription box stays mutable and pair-shaped"
+; R2 (#10097/#10131) consumer inventory: raw box consumers are migrated to
+; the read-only snapshot accessor and owner-scoped APIs.
+(test-case "R2 control: read-only snapshot keeps the pair-shaped entry contract"
   (stop-blackboard-subscriber!)
   (define bus (make-event-bus))
   (define bb (make-blackboard))
   (define sub-id (start-blackboard-subscriber! bus bb))
-  (define entries (unbox current-subscription))
+  (define entries (blackboard-subscription-entries))
   (check-equal? (length entries) 1)
   (check-equal? (caar entries) sub-id)
   (check-eq? (cdar entries) bus)
-  (set-box! current-subscription #f)
-  (check-false (unbox current-subscription))
+  (stop-blackboard-subscriber!)
+  (check-equal? (blackboard-subscription-entries) '())
   (stop-blackboard-subscriber!))

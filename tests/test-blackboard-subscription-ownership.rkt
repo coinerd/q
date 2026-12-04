@@ -45,7 +45,7 @@
   (stop-blackboard-subscriber! bus)
   (check-equal? (emit! bus 'gsd.wave.started (hash 'wave "C1")) #t)
   (check-false (wave-visible? bb "C1") "no delivery after stop")
-  (check-false (unbox current-subscription) "registry empty after stop")
+  (check-equal? (blackboard-subscription-entries) '() "registry empty after stop")
   ;; Idempotent stop.
   (check-not-exn (lambda () (stop-blackboard-subscriber!))))
 
@@ -79,7 +79,7 @@
   (check-false (wave-visible? bb1 "I2") "bus2 must not leak into bb1")
   (stop-blackboard-subscriber! bus1)
   (stop-blackboard-subscriber! bus2)
-  (check-false (unbox current-subscription) "both stops drain the registry"))
+  (check-equal? (blackboard-subscription-entries) '() "both stops drain the registry"))
 
 (test-case "teardown ordering: stopping one bus preserves the other"
   (define bus1 (make-event-bus))
@@ -94,7 +94,7 @@
   (check-equal? (emit! bus2 'gsd.wave.started (hash 'wave "T2")) #t)
   (check-true (wave-visible? bb2 "T2") "targeted stop must not cross-runtime cleanup the other bus")
   (stop-blackboard-subscriber! bus2)
-  (check-false (unbox current-subscription)))
+  (check-equal? (blackboard-subscription-entries) '()))
 
 (test-case "same bus registered twice: both registrations are owned"
   (define bus (make-event-bus))
@@ -104,7 +104,7 @@
   (stop-blackboard-subscriber! bus)
   (check-equal? (emit! bus 'gsd.wave.started (hash 'wave "D1")) #t)
   (check-false (wave-visible? bb "D1") "no orphan registration may survive on a twice-subscribed bus")
-  (check-false (unbox current-subscription)))
+  (check-equal? (blackboard-subscription-entries) '()))
 
 (test-case "exceptional unwind ordering: stop-first-then-restart is clean"
   (define bus (make-event-bus))
@@ -115,4 +115,4 @@
   (check-equal? (emit! bus 'gsd.wave.started (hash 'wave "R1")) #t)
   (check-true (wave-visible? bb "R1") "restart delivers")
   (stop-blackboard-subscriber! bus)
-  (check-false (unbox current-subscription) "restart + stop drains fully"))
+  (check-equal? (blackboard-subscription-entries) '() "restart + stop drains fully"))

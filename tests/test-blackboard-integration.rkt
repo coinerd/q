@@ -34,7 +34,7 @@
          (only-in "../agent/blackboard-subscriber.rkt"
                   start-blackboard-subscriber!
                   stop-blackboard-subscriber!
-                  current-subscription)
+                  blackboard-subscription-entries)
          (only-in "../runtime/context-assembly/blackboard-context.rkt"
                   build-blackboard-context-snippet)
          (only-in "../runtime/context-assembly/state-aware-builder.rkt"
@@ -117,7 +117,7 @@
 
         ;; 7. Stop subscriber
         (stop-blackboard-subscriber! bus)
-        (check-false (unbox current-subscription))))
+        (check-equal? (blackboard-subscription-entries) '())))
 
     (test-case "subscriber captures test result events"
       (define bus (make-event-bus))
@@ -215,12 +215,12 @@
       (parameterize ([current-blackboard bb])
         ;; Start
         (start-blackboard-subscriber! bus bb)
-        (check-true (and (unbox current-subscription) #t))
+        (check-true (pair? (blackboard-subscription-entries)))
         ;; Stop
         (stop-blackboard-subscriber! bus)
-        (check-false (unbox current-subscription))
+        (check-equal? (blackboard-subscription-entries) '())
         ;; Stop again (should not crash)
         (stop-blackboard-subscriber!)
-        (check-false (unbox current-subscription))))))
+        (check-equal? (blackboard-subscription-entries) '())))))
 
 (run-tests suite)

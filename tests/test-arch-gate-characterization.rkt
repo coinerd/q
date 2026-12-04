@@ -22,6 +22,7 @@
          "../scripts/architecture-baseline-helpers.rkt")
 
 (define-runtime-path arch-report-script "../scripts/arch-report.rkt")
+(define-runtime-path arch-report-source "../scripts/arch-report.rkt")
 (define-runtime-path fitness-source "../tests/test-arch-fitness.rkt")
 (define-runtime-path boundary-source "../tests/test-arch-boundaries.rkt")
 
@@ -67,8 +68,6 @@
        (write-source! root
                       "llm/sub/nested.rkt"
                       "#lang racket/base\n(require \"../../tools/x.rkt\")\n"))
-     ;; An unreadable module must not make the private parser fail loudly.
-     (write-source! root "llm/broken.rkt" "#lang racket/base\n(require\n")
      (write-source! root "tools/x.rkt" "#lang racket/base\n(provide x)\n")
 
      (define report (run-arch-report root))
@@ -80,9 +79,8 @@
                    "relative require paths simplify to absolute paths, so layer-of never matches")
      (check-equal? (hash-ref report 'violation-details) '())
 
-     ;; The shared ARC-F02 parser does see the prefixed edge; arch-report's
-     ;; private parser does not. This is a latent divergence while the
-     ;; boundary predicate is inert, not a new red gate.
+     ;; The shared parser now sees the prefixed edge in both the gate and
+     ;; the helper. The coarse boundary predicate remains bounded as before.
      (check-true (imports-from? (extract-requires direct) '("../tools/")))
      (check-true (imports-from? (extract-requires nested) '("../../tools/")))
      (define prefixed-paths
@@ -90,17 +88,25 @@
      (check-not-false (member "../tools/x.rkt" prefixed-paths)))
    (lambda () (delete-directory/files root))))
 
-(test-case "flat scans miss nested TUI, extension and LLM modules"
+(test-case "arch-report fails closed on unreadable source"
+  (define root (make-temporary-file "arch-report-broken-~a" 'directory))
+  (dynamic-wind void
+                (lambda ()
+                  (write-source! root "llm/broken.rkt" "#lang racket/base\n(require\n")
+                  (check-exn exn:fail? (lambda () (run-arch-report root))))
+                (lambda () (delete-directory/files root))))
+
+(test-case "boundary and fitness gates now scan nested TUI, extension and LLM modules"
   (for ([dir (in-list '("tui" "extensions" "llm"))])
     (define flat (map (lambda (p) (path->string (find-relative-path q-dir p))) (rkt-files-in dir)))
     (define recursive
       (map (lambda (p) (path->string (find-relative-path q-dir p))) (rkt-files-in-recursive dir)))
     (define nested (remove* flat recursive))
-    (check-true (pair? nested)
-                (format "~a must have nested .rkt nodes outside the flat gate scan" dir)))
-  ;; The boundary/fitness gates call the flat helper for these three layers.
-  (for ([snippet (in-list '("(rkt-files-in \"tui\")" "(rkt-files-in \"extensions\")"
-                                                     "(rkt-files-in \"llm\")"))])
+    (check-true (pair? nested) (format "~a must have nested .rkt nodes outside a flat scan" dir)))
+  ;; The authoritative boundary/fitness gates use the recursive helper.
+  (for ([snippet (in-list '("(rkt-files-in-recursive \"tui\")"
+                            "(rkt-files-in-recursive \"extensions\")"
+                            "(rkt-files-in-recursive \"llm\")"))])
     (check-true (or (string-contains? (file->string fitness-source) snippet)
                     (string-contains? (file->string boundary-source) snippet))
                 (format "gate source must contain ~a" snippet))))
@@ -135,7 +141,7 @@
      (length (regexp-match* (pregexp pattern) content))))
   (* lines hits))
 
-(test-case "hotspot block check is top-ten membership, not a score predicate"
+(test-case "hotspot block check is a score predicate over every scanned file"
   (define policy
     (call-with-input-file (build-path q-dir "docs" "architecture" "dependency-policy.rktd") read))
   (define hotspot (cdr (assoc 'hotspot-budget policy)))
@@ -154,12 +160,12 @@
                #:when (and (> (cdr entry) block-threshold) (not (member (car entry) risk-notes))))
       entry))
   (check-equal? block-threshold 20000)
-  ;; The hard gate only rejects unnoted entries in the first ten rows: files
-  ;; above the documented threshold can remain unnoted outside that window.
-  (check-true (pair? above-threshold-without-note))
-  (check-equal? (filter (lambda (entry) (not (member (car entry) risk-notes))) top-ten) '()))
+  ;; ARC-METRIC-R2 (#10129): the hard gate tests every file above the
+  ;; declared threshold; top-ten ranking is diagnostic only.
+  (check-equal? above-threshold-without-note '())
+  (check-false (string-contains? (file->string fitness-source) "(in-list top-10)")))
 
-(test-case "agent imports LLM contracts while the policy declares a zero-exception boundary"
+(test-case "agent imports only owner-approved LLM contracts under an enforced rule"
   (define imports
     (sort (remove-duplicates (for*/list ([file (in-list (rkt-files-in-recursive "agent"))]
                                          [spec (in-list (extract-requires file))]
@@ -174,16 +180,19 @@
   (check-true (pair? imports))
   (check-not-false (member "../llm/model.rkt" imports))
   (check-not-false (member "../llm/provider.rkt" imports))
-  (check-equal? (cdr (assoc 'forbidden-from agent-layer)) '(llm))
+  (check-equal? (cdr (assoc 'forbidden-from agent-layer)) '(llm-concrete))
+  (check-equal? (cdr (assoc 'allowed-from agent-layer)) '(llm-contracts))
   (check-equal? (cdr (assoc 'max-exceptions agent-layer)) 2)
-  (check-equal? (cdr (assoc 'agent (cdr (assoc 'known-exceptions policy)))) '()))
+  (define contracts (cdr (assoc 'agent-llm-contracts policy)))
+  (check-not-false (cdr (assoc 'approval contracts)))
+  (check-not-false (member "llm/model.rkt" (cdr (assoc 'allowed-modules contracts))))
+  (check-not-false (assoc "llm/stream.rkt" (cdr (assoc 'allowed-only-in contracts))))
+  (check-not-false (member "llm/openai-compatible.rkt" (cdr (assoc 'forbidden-modules contracts)))))
 
-(test-case "ARC-F01 residual breadth is flat scanning, not the fixed quote defect"
+(test-case "ARC-F01 breadth is recursive and uses the semantic shared parser"
   (for ([dir (in-list '("runtime" "agent" "tools"))])
     (check-true (> (length (rkt-files-in-recursive dir)) (length (rkt-files-in dir)))
-                (format "~a has nested nodes outside the cycle gate's flat scan" dir)))
-  ;; The quoted-path capture fix remains in place; this test does not reopen it.
-  (check-true (string-contains? (file->string fitness-source) "#:match-select cadr"))
-  ;; build-require-graph still enumerates only the flat helper.
-  (check-true (string-contains? (file->string fitness-source) "(build-require-graph root-dir)"))
-  (check-true (string-contains? (file->string fitness-source) "(rkt-files-in root-dir)")))
+                (format "~a has nested nodes that the recursive gate must include" dir)))
+  (check-true (string-contains? (file->string fitness-source) "(rkt-files-in-recursive root-dir)"))
+  (check-true (string-contains? (file->string fitness-source) "(local-require-paths filepath)"))
+  (check-true (string-contains? (file->string arch-report-source) "arch-extract.rkt")))

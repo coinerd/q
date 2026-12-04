@@ -29,7 +29,7 @@
                   blackboard-state-wave-status)
          (only-in "../agent/blackboard-subscriber.rkt"
                   stop-blackboard-subscriber!
-                  current-subscription)
+                  blackboard-subscription-entries)
          (only-in "../runtime/context-assembly/blackboard-context.rkt"
                   build-blackboard-context-snippet
                   MAX-BLACKBOARD-SNIPPET-LEN)
@@ -78,12 +78,12 @@
     ;; ── Test 6: stop-blackboard-subscriber! is idempotent ──
     (test-case "stop-blackboard-subscriber! is safe when not subscribed"
       ;; current-subscription should be #f initially
-      (set-box! current-subscription #f)
+      (stop-blackboard-subscriber!)
       ;; Calling stop when no subscription is active must not throw
       (check-not-exn (lambda () (stop-blackboard-subscriber!)))
       ;; Calling again is still safe
       (check-not-exn (lambda () (stop-blackboard-subscriber!)))
-      (check-false (unbox current-subscription)))
+      (check-equal? (blackboard-subscription-entries) '()))
 
     ;; ── v0.99.14 W3: Integration Tests ──
 

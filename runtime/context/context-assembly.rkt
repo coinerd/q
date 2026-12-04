@@ -1,7 +1,7 @@
 #lang racket/base
 ;; STABILITY: evolving
 
-;; q/runtime/context-assembly.rkt — Unified context assembly pipeline
+;; runtime/context/context-assembly.rkt — Unified context assembly pipeline
 ;;
 ;; R-9 (v0.99.52): `build-assembled-context` is deprecated; use `build-assembled-context/v2`.
 ;;   This facade remains for backward compatibility.

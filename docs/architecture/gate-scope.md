@@ -1,143 +1,118 @@
-<!-- verified-against: 02005e0b3 -->
-# Architecture gate scope, policy and metric predicates (#10109)
+<!-- reconciled-for: milestone #904 / audit IDs #10126-#10129 -->
+# Architecture gate scope, policy and metric predicates (#10109, #10126-#10129)
 
-This document characterizes what the *live* architecture checks do at the
-current base commit (verified-against marker above). It is not a new policy, a compliance verdict, or an
-authorization to change topology. Reproduce the claims with
+This document records the *live* architecture checks after the milestone #904
+reconciliation. The earlier characterization is retained in the per-item
+disposition notes; each item now states what was corrected and which gate
+enforces it. Reproduce the claims with
 
 ```
-raco test tests/test-arch-gate-characterization.rkt
-raco test tests/test-arch-extraction.rkt tests/test-arch-boundaries.rkt tests/test-arch-fitness.rkt
+raco test tests/test-arch-extraction.rkt tests/test-arch-boundaries.rkt
+raco test tests/test-arch-fitness.rkt tests/test-arch-gate-characterization.rkt
+raco test tests/test-arch-reconciliation-r2.rkt
+Q_DIR=. racket scripts/arch-report.rkt --json
 ```
 
-The fixtures in `tests/test-arch-gate-characterization.rkt` pin the observed
-behavior; no result here depends on an invented red gate.
+The fixtures in `tests/test-arch-reconciliation-r2.rkt` drive the real
+`scripts/arch-report.rkt` gate against a temporary `Q_DIR`; they do not rely
+on a helper-only assertion.
 
 ## Owner-approved rule for ambiguous policy
 
-When a policy declaration and a live predicate disagree, this issue records
-the disagreement and keeps the current topology. It does not add exceptions,
-widen scans, tighten scans, or mandate a dependency change on partial
-evidence. Reconciling a declaration with enforcement is a separate,
-explicitly authorized change. This rule also applies to the quoted-path
-defect repaired under ARC-F01: that fix is not reopened here. No cycle verdict
-is asserted by this document or its fixtures.
+The historical rule documented disagreements without changing topology. That
+rule is superseded only for the narrow Agent→LLM contract decision approved
+for milestone #904 / issue #10128: stable public contract modules may be
+imported by `agent/`, plus one named pure helper from `llm/stream.rkt` through
+`only-in`. Concrete provider implementations remain forbidden and no stable
+interface was relocated for a metric. The approval and exact allowlists are
+in `docs/architecture/dependency-policy.rktd` under `agent-llm-contracts`.
+All other ambiguities remain bounded as described below; no blanket waiver
+was added.
 
 ## Gate inventory
 
 | Check | Source | Selection | Predicate kind |
 |-------|--------|-----------|----------------|
-| CI `arch` check | `scripts/arch-report.rkt` | Recursive under `Q_DIR` | Private reader; coarse internal layer table |
-| Shared extraction | `tests/helpers/arch-utils.rkt` | Explicit file paths | Reader-based require specs; fail-closed |
-| Boundary suite | `tests/test-arch-boundaries.rkt` | Recursive browser/runtime; flat TUI | Textual relative-path prefixes |
-| Fitness suite | `tests/test-arch-fitness.rkt` | Flat TUI/extensions/LLM/budgets | Textual, line/regex counts, top-ten, flat graph |
+| CI `arch` check | `scripts/arch-report.rkt` | Recursive under `Q_DIR` | Shared read-based parser; coarse internal layer table |
+| Shared extraction | `scripts/arch-extract.rkt` via `tests/helpers/arch-utils.rkt` | All supported require forms, `begin`/`module`/`module+` | Reader-based; fail-closed |
+| Boundary suite | `tests/test-arch-boundaries.rkt` | Recursive browser/runtime/TUI; flat aggregate metrics | Shared parser; textual relative-path prefixes |
+| Fitness suite | `tests/test-arch-fitness.rkt` | Recursive cycle graph; recursive TUI/extensions/LLM boundary scans | Shared parser, semantic dependency graph, line/regex counts |
 | Baseline graph | `scripts/architecture-baseline-helpers.rkt` | Tracked sources | Deduplicated static require graph |
 
-`Q_DIR` overrides `scripts/arch-report.rkt`'s root; otherwise it derives the
-root from the current directory. The shared test helper instead anchors its
-root to its own file location, so the two checks do not have the same
-cwd/collection behavior.
+`Q_DIR` overrides `scripts/arch-report.rkt`'s root; policy lookup is anchored
+to the script so the gate works from any cwd. The coarse `arch-report` layer
+table is **not** authoritative: its `..` target resolution remains bounded to
+historical cwd-relative behavior and it is not used to decide Agent→LLM
+policy. Authoritative boundary and Agent→LLM enforcement is in the test gates
+listed above.
 
 ## Per-item disposition
 
-### 1. ARC-F02/F03 residual: nested nodes, collections, private parser
+### 1. ARC-F01-R1/R2 (#10126): nested nodes and semantic extraction
 
-- The CI `arch` check's file walk is recursive: a nested fixture such as
-  `llm/sub/nested.rkt` is counted and appears in `unannotated-details`.
-- Its boundary predicate only considers require strings beginning with `..`.
-  `simplify-path` resolves those relative paths against the current directory
-  into absolute paths, so `layer-of` does not match a layer prefix and the
-  observed `boundary-violations` remains `0` even for a direct
-  `../tools/x.rkt` require. This is characterized, not repaired.
-- Its private `require-spec->paths` handles plain strings and treats collection
-  identifiers as non-paths. It does not recurse through `only-in`/`except-in`/
-  `rename-in` module paths, reads `prefix-in`'s prefix rather than its module
-  path, does not recognize `require/typed` specs, and uses
-  `with-safe-fallback` so reader errors yield no edges. These are latent
-  omissions while the boundary predicate is inert; the ARC-F02 correction is
-  scoped to `tests/helpers/arch-utils.rkt`, which does handle those forms and
-  raises on unreadable source.
-- ARC-F03's browser gate uses the recursive helper and three literal relative
-  depth patterns (`../`, `../../`, `../../../`). It is textual, not a resolved
-  module graph; it is not widened here.
+The cycle gate now enumerates nodes with `rkt-files-in-recursive` and extracts
+dependencies with `scripts/arch-extract.rkt`. Two real-gate fixtures prove a
+nested two-file cycle is rejected while an acyclic control passes, and that
+filename-looking comments/quoted data do not create edges while a genuine
+`require` does. Reader errors propagate (fail-closed); no current production
+cycle claim is made.
 
-Disposition: documented and fixture-pinned. No gate code was changed.
+### 2. ARC-F02/F03-R1 (#10127): reader and scan convergence
 
-### 2. Flat TUI, Extension and LLM scans
+`tests/helpers/arch-utils.rkt`, `scripts/arch-report.rkt`, and the cycle gate
+share `scripts/arch-extract.rkt`. Supported cases now include
+`only-in`/`except-in`/`rename-in`/`prefix-in`, `require/typed`,
+`require/typed/contract`, phase wrappers, and requires in `begin`/`module`/
+`module+` bodies. TUI, extension and LLM boundary scans are recursive. The
+temporary fixture gate proves all three require forms are seen and that a
+nested agent node is scanned. Unsupported dynamic/expansion-generated requires
+remain explicitly out of scope: extraction is static and read-based, and a
+source file that cannot be read fails the gate instead of being treated as
+dependency-free.
 
-`rkt-files-in` reads one directory level. The boundary and fitness suites use
-it for `tui/`, `extensions/` and `llm/`; the same repository has nested `.rkt`
-nodes under those directories, which the recursive helper finds. By contrast,
-browser, runtime and agent-iteration checks use `rkt-files-in-recursive`.
-
-Disposition: documented and fixture-pinned. No scan was silently widened.
-
-### 3. Inbound module count versus textual require count
+### 3. Inbound module count versus textual require count (#10129)
 
 `dependency-fan-in` in an architecture-baseline snapshot counts distinct
-inbound *modules* after dependency deduplication. The fitness suite's
-`count-requires` counts textual `(require` occurrences in one file. A fixture
-with two requires of `b.rkt` in `a.rkt` and one in `c.rkt` yields baseline
-fan-in `2` for `b.rkt` and three textual require lines. These numbers answer
-different questions and must not be compared as the same metric.
+inbound *modules* after dependency deduplication. `count-requires` counts
+textual `(require ...)` occurrences in one file. The fixture keeps two scores
+for the same three require lines: baseline fan-in `2` for `b.rkt` versus three
+textual occurrences. No metric definition was conflated.
 
-Disposition: documented and fixture-pinned. No metric definition changed.
+### 4. Top-ten hotspot threshold (#10129)
 
-### 4. Top-ten hotspot threshold
+`dependency-policy.rktd` declares `block-threshold . 20000`. The fitness gate
+now tests **every scanned file** against the threshold and requires a
+risk-note for each score above it; top-ten ranking is diagnostic only. Existing
+over-threshold files outside the old window received explicit risk notes. No
+source module was refactored to reduce a metric.
 
-`dependency-policy.rktd` declares `block-threshold . 20000`. The blocking
-fitness case sorts files by a LOC x structural-token heuristic, takes only the
-first ten, and rejects unnoted entries in that window. The threshold appears
-in its failure message but is not part of the selection predicate: files above
-20000 without a risk note exist outside the top ten while the gate passes.
+### 5. Agent to LLM contract imports (#10128)
 
-Disposition: documented and fixture-pinned. The threshold and top-ten window
-were not changed.
-
-### 5. Agent to LLM contract imports
-
-Live agent modules import `../llm/model.rkt`, `../llm/provider.rkt`,
-`../llm/provider-errors.rkt`, `../llm/stream.rkt` and
-`../llm/token-budget.rkt`. Meanwhile `dependency-policy.rktd` declares
-`agent.forbidden-from = (llm)`, `agent.max-exceptions = 2`, and an empty
-`agent` entry under `known-exceptions`. No live gate enforces that declaration
-for the agent layer. The layer diagram places LLM providers below agent core,
-so the text admits more than one reading.
-
-Disposition: under the owner-approved rule above, characterize both facts and
-change neither imports nor policy. A durable reconciliation needs an explicit
-owner decision; this issue does not claim compliance or add an exception.
+Live Agent imports were inventoried with the shared parser. `model.rkt`,
+`provider.rkt`, `provider-errors.rkt` and `token-budget.rkt` are allowed as
+stable contracts. `llm/stream.rkt` is admitted only through
+`(only-in ... accumulate-tool-call-deltas)`; a whole-module import or any
+concrete provider import is a violation. `scripts/arch-report.rkt` reports
+`agent-llm-violations` and fails `--ci` on them. Temporary fixture cases cover
+allowed, narrow, broad and concrete imports, and the real tree has zero
+violations. No interface was moved merely to satisfy a metric.
 
 ### 6. Obsolete root, interpreter and layout prose
 
-`docs/architecture/overview.md` said `agent/loop.rkt` was a composition root
-that should not be imported by production modules; its source says the
-opposite and names `runtime/turn-orchestrator.rkt` as an importer. It named
-`agent/iteration/step-interpreter.rkt`, which does not exist; the live
-`interpret-step` definition is in `runtime/iteration/step-executor.rkt`. Its
-module-count heading and per-directory counts were frozen historical values,
-and its runtime row named a top-level `session-lifecycle.rkt` that does not
-exist. Those statements were corrected to source-anchored descriptions and a
-coarse layout table without substituting invented counts.
-
-Disposition: prose-only correction; no topology or gate change.
+Earlier prose corrections remain source-anchored; no historical stale module
+name was reintroduced. No topology change is claimed here.
 
 ### 7. ARC-F01 nested breadth
 
-The ARC-F01 fixture repair changed the graph extractor to select capture
-groups with `#:match-select cadr` and to strip comment lines. It did not change
-`build-require-graph`, which still enumerates nodes through the flat
-`rkt-files-in` helper. Nested nodes under runtime, agent and tools are
-therefore outside that graph's node set. This is a breadth limitation, not a
-reopened quoted-path defect, and this issue makes no claim about the presence
-or absence of cycles.
-
-Disposition: documented and fixture-pinned; no graph or cycle change.
+The graph extractor now uses recursive enumeration; the quoted-path capture
+defect is not reopened. The gate does not assert that the production graph is
+cycle-free, only that the corrected pipeline detects the deterministic
+fixture cycles.
 
 ## Limits
 
-This is a characterization of named predicates at one base commit. It does not
-establish that the coarse `arch` layer table agrees with
-`dependency-policy.rktd`, that any layer is cycle-free, or that an untested
-require form is handled by every reader. Those questions remain outside the
-approved scope of #10109.
+This is a reconciliation of named predicates at the milestone #904 baseline. It does
+not establish that the coarse `arch-report` layer table agrees with
+`dependency-policy.rktd`, that any layer is cycle-free, or that dynamic
+requires generated through expansion are statically visible. Those questions
+remain outside the approved scope.

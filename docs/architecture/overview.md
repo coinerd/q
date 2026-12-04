@@ -45,7 +45,10 @@
 
 **Layering rule**: Each layer may only depend on layers below it (foundation is lowest).
 See [docs/architecture/dependency-policy.rktd](./dependency-policy.rktd) for machine-readable
-exceptions and boundary debt tracking.
+exceptions and boundary debt tracking. The authoritative gate selection, shared parser,
+recursive scans, Agent→LLM narrow contract rule and hotspot-threshold predicates are
+recorded in [Gate Scope](./gate-scope.md); the coarse `arch-report` layer table is not
+itself authoritative.
 
 ---
 

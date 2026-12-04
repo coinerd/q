@@ -188,104 +188,106 @@
   ;; discovery/reading basis (audit #10105 N01). The cache key includes the
   ;; root so two roots cannot share one relative-path entry.
   (define root* (simplify-path (path->complete-path root)))
-  (hash-ref! metadata-cache
-             (cons root* f)
-             (lambda ()
-               (define full-path
-                 (if (absolute-path? f)
-                     f
-                     (build-path root* f)))
-               (cond
-                 [(not (file-exists? full-path)) (hash)]
-                 [else
-                  (define speed #f)
-                  (define suite #f)
-                  (define suites '())
-                  (define requires '())
-                  (define covers '())
-                  (define not-test? #f)
-                  (define mutates #f)
-                  (define boundary #f)
-                  (define isolation #f)
-                  (define isolation-raw #f)
-                  (define timeout #f)
-                  (with-handlers ([exn:fail? (lambda (_) (void))])
-                    (call-with-input-file
-                     full-path
-                     (lambda (port)
-                       (for ([_ (in-range 50)]
-                             #:break (eof-object? (peek-byte port)))
-                         (define line (read-line port))
-                         (when (string? line)
-                           (define speed-match (metadata-line-match line "speed"))
-                           (when speed-match
-                             (define toks (metadata-tokens (cadr speed-match)))
-                             (when (pair? toks)
-                               (set! speed (string->symbol (car toks)))))
-                           (define suite-match (metadata-line-match line "suite"))
-                           (when suite-match
-                             (set! suites (metadata-tokens (cadr suite-match)))
-                             (set! suite (and (pair? suites) (car suites))))
-                           (define requires-match (metadata-line-match line "requires"))
-                           (when requires-match
-                             (set! requires (metadata-tokens (cadr requires-match))))
-                           ;; @covers (W4): production modules/contracts a test
-                           ;; directly validates, repo-root-relative paths.
-                           ;; Multiple @covers lines accumulate in order.
-                           (define covers-match (metadata-line-match line "covers"))
-                           (when covers-match
-                             (set! covers (append covers (metadata-tokens (cadr covers-match)))))
-                           (define not-test-match (metadata-line-match line "not-test"))
-                           (when not-test-match
-                             (set! not-test? (metadata-bool (cadr not-test-match) #t)))
-                           (define mutates-match (metadata-line-match line "mutates"))
-                           (when mutates-match
-                             (set! mutates (string-trim (cadr mutates-match))))
-                           (define boundary-match (metadata-line-match line "boundary"))
-                           (when boundary-match
-                             (set! boundary (string-trim (cadr boundary-match))))
-                           (define isolation-match (metadata-line-match line "isolation"))
-                           (when isolation-match
-                             (set! isolation (string-trim (cadr isolation-match))))
-                           (define timeout-match
-                             (regexp-match #rx";+[ \t]*@timeout[ \t]+([0-9]+)" line))
-                           (when timeout-match
-                             (set! timeout (string->number (cadr timeout-match)))))))))
-                  ;; Schema v1 normalization (W1): `subprocess` is a deprecated alias
-                  ;; for the canonical `process` isolation value. Normalize on parse so
-                  ;; every consumer sees the canonical spelling; retain the raw value
-                  ;; under 'isolation-raw so the lint can flag it for migration.
-                  (define canonical-iso (and isolation (canonical-isolation isolation)))
-                  (when (and isolation canonical-iso (not (string=? isolation canonical-iso)))
-                    (set! isolation-raw isolation)
-                    (set! isolation canonical-iso))
-                  (hash 'speed
-                        speed
-                        'suite
-                        suite
-                        'suites
-                        suites
-                        'requires
-                        requires
-                        'covers
-                        covers
-                        'not-test?
-                        not-test?
-                        'mutates
-                        mutates
-                        'boundary
-                        boundary
-                        'isolation
-                        isolation
-                        'isolation-raw
-                        isolation-raw
-                        'timeout
-                        timeout
-                        ;; Classification provenance: 'explicit when the file carries
-                        ;; @suite/@speed metadata; 'heuristic when selection relies on
-                        ;; filename/path heuristics.
-                        'classification
-                        (if (or suite speed) 'explicit 'heuristic))]))))
+  (hash-ref!
+   metadata-cache
+   (cons root* f)
+   (lambda ()
+     (define full-path
+       (if (absolute-path? f)
+           f
+           (build-path root* f)))
+     (cond
+       [(not (file-exists? full-path)) (hash)]
+       [else
+        (define speed #f)
+        (define suite #f)
+        (define suites '())
+        (define requires '())
+        (define covers '())
+        (define not-test? #f)
+        (define mutates #f)
+        (define boundary #f)
+        (define isolation #f)
+        (define isolation-raw #f)
+        (define timeout #f)
+        (with-handlers ([exn:fail? (lambda (_) (void))])
+          (call-with-input-file
+           full-path
+           (lambda (port)
+             (for ([_ (in-range 50)]
+                   #:break (eof-object? (peek-byte port)))
+               (define line (read-line port))
+               (when (string? line)
+                 (define speed-match (metadata-line-match line "speed"))
+                 (when speed-match
+                   (define toks (metadata-tokens (cadr speed-match)))
+                   (when (pair? toks)
+                     (set! speed (string->symbol (car toks)))))
+                 (define suite-match (metadata-line-match line "suite"))
+                 (when suite-match
+                   (set! suites (metadata-tokens (cadr suite-match)))
+                   (set! suite (and (pair? suites) (car suites))))
+                 (define requires-match (metadata-line-match line "requires"))
+                 (when requires-match
+                   ;; Requires is multi-valued: every declaration
+                   ;; contributes tokens to the effective set.
+                   (set! requires (append requires (metadata-tokens (cadr requires-match)))))
+                 ;; @covers (W4): production modules/contracts a test
+                 ;; directly validates, repo-root-relative paths.
+                 ;; Multiple @covers lines accumulate in order.
+                 (define covers-match (metadata-line-match line "covers"))
+                 (when covers-match
+                   (set! covers (append covers (metadata-tokens (cadr covers-match)))))
+                 (define not-test-match (metadata-line-match line "not-test"))
+                 (when not-test-match
+                   (set! not-test? (metadata-bool (cadr not-test-match) #t)))
+                 (define mutates-match (metadata-line-match line "mutates"))
+                 (when mutates-match
+                   (set! mutates (string-trim (cadr mutates-match))))
+                 (define boundary-match (metadata-line-match line "boundary"))
+                 (when boundary-match
+                   (set! boundary (string-trim (cadr boundary-match))))
+                 (define isolation-match (metadata-line-match line "isolation"))
+                 (when isolation-match
+                   (set! isolation (string-trim (cadr isolation-match))))
+                 (define timeout-match (regexp-match #rx";+[ \t]*@timeout[ \t]+([0-9]+)" line))
+                 (when timeout-match
+                   (set! timeout (string->number (cadr timeout-match)))))))))
+        ;; Schema v1 normalization (W1): `subprocess` is a deprecated alias
+        ;; for the canonical `process` isolation value. Normalize on parse so
+        ;; every consumer sees the canonical spelling; retain the raw value
+        ;; under 'isolation-raw so the lint can flag it for migration.
+        (define canonical-iso (and isolation (canonical-isolation isolation)))
+        (when (and isolation canonical-iso (not (string=? isolation canonical-iso)))
+          (set! isolation-raw isolation)
+          (set! isolation canonical-iso))
+        (hash 'speed
+              speed
+              'suite
+              suite
+              'suites
+              suites
+              'requires
+              requires
+              'covers
+              covers
+              'not-test?
+              not-test?
+              'mutates
+              mutates
+              'boundary
+              boundary
+              'isolation
+              isolation
+              'isolation-raw
+              isolation-raw
+              'timeout
+              timeout
+              ;; Classification provenance: 'explicit when the file carries
+              ;; @suite/@speed metadata; 'heuristic when selection relies on
+              ;; filename/path heuristics.
+              'classification
+              (if (or suite speed) 'explicit 'heuristic))]))))
 
 ;; ============================================================
 ;; Metadata schema (v1) and enforced lint
@@ -418,15 +420,18 @@
 (define declaration-token-pattern #px"^[A-Za-z0-9_./-]+$")
 
 (define (single-token-declaration? v)
-  (and v
-       (= 1 (length (metadata-tokens v)))
-       (regexp-match? declaration-token-pattern v)))
+  (and v (= 1 (length (metadata-tokens v))) (regexp-match? declaration-token-pattern v)))
 
 (define (declared-enum-values tags tag)
   (define vals (raw-tag-values tags tag))
   (cond
     [(null? vals) '()]
     [else (cons (car vals) (filter single-token-declaration? (cdr vals)))]))
+
+;; @requires is genuinely multi-valued, so the single-valued enum rule must
+;; not hide a later declaration. Every declaration is validated token by token.
+(define (declared-requires-values tags)
+  (raw-tag-values tags "requires"))
 
 ;; ---- Findings ----
 
@@ -527,13 +532,12 @@
                      isolation-header-raw
                      (string-join schema-isolation-values " ")))]))
   (for ([timeout-raw (in-list (declared-enum-values tags "timeout"))])
-    (unless (or (string=? timeout-raw "")
-                (regexp-match? schema-timeout-value-pattern timeout-raw))
+    (unless (or (string=? timeout-raw "") (regexp-match? schema-timeout-value-pattern timeout-raw))
       (add! 'error
             'malformed-timeout
             "timeout"
             (format "malformed timeout `~a` (expected positive integer seconds)" timeout-raw))))
-  (for ([requires-raw (in-list (declared-enum-values tags "requires"))])
+  (for ([requires-raw (in-list (declared-requires-values tags))])
     (for ([tok (in-list (metadata-tokens requires-raw))])
       (unless (member tok schema-requires-values)
         (add! 'error
@@ -1800,8 +1804,7 @@
   (cond
     [inventory? (emit-metadata-inventory-json #:root root)]
     [lint?
-     (define summary
-       (print-lint-report (discover-metadata-files #:root root) #:root root))
+     (define summary (print-lint-report (discover-metadata-files #:root root) #:root root))
      (exit (lint-exit-code summary))]
     [else
      (eprintf
