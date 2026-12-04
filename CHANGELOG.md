@@ -1,3 +1,69 @@
+## v1.01.03 — 2026-12-04
+
+Released 2026-12-04.
+
+> v1.01.03: Residual differential-audit reconciliation (milestone #904) from
+> exact baseline `982d578ad0e2ecb610bd83d17f54f653deca8842` (v1.01.02). Ten
+> remediation issues (#10123–#10132) landed with deterministic red-first
+> fixtures, minimal owner-local corrections, discriminating controls and an
+> independent exact-head review. The carried FLOW-F2-R1 contract-only
+> disposition remains unchanged; closed milestones #902/#903 and CL5 state
+> were untouched.
+
+### User-Visible Changes
+
+- Shared-blackboard sessions now own their registrations: secondary and forked
+  sessions no longer unregister the CLI owner, and close detaches only the
+  closing session's entry (#10123). The raw mutable subscription box is no
+  longer exported; read-only snapshots and owner-scoped cleanup APIs replace
+  direct test and consumer mutation (#10131).
+- Test metadata with repeated `@requires` is validated and consumed on every
+  declaration, so the lint/recognition path and the run-tests consumer agree
+  regardless of declaration order (#10124). Explicitly empty `--only` lint
+  selectors are rejected before any checker runs (#10125).
+- Architecture gates share one read-based require extractor that understands
+  nested `begin`/`module` forms and qualified require specs, includes nested
+  modules in cycle and boundary scans, and fails closed on unreadable sources
+  (#10126, #10127). The Agent→LLM boundary now enforces an owner-approved
+  narrow contract allowlist rather than a broad layer waiver (#10128).
+  Hotspot blocking uses the declared 20,000-score predicate on every scanned
+  file with explicit risk notes for pre-existing hotspots (#10129).
+- Release bundles bind hosted producer identity: the release workflow exports
+  the trusted `github.run_id` and run URL to every step, and manifest
+  generation/verification record and require that identity end to end while
+  keeping explicit `local`/`dry-run` recovery sentinels (#10130).
+
+### Breaking / Behavior Changes
+
+- Direct consumers of the blackboard subscription registry can no longer use
+  the raw mutable `current-subscription` box. Use `blackboard-subscription-entries`
+  for read-only snapshots and `stop-blackboard-session-subscription!` for
+  owner-scoped teardown.
+- `run-rpc` accepts canonical `session-config` values by normalizing them into
+  a fresh mutable hash view; no caller-owned config is mutated.
+- Empty or repeated `--only` selectors fail closed before checker dispatch.
+- Broad `agent` imports from `llm/` now fail the architecture gate unless they
+  use the approved stable contracts or the narrowly allowed `llm/stream.rkt`
+  `only-in` helper.
+
+### Migration Notes
+
+- No configuration schema or CLI flag migration is required. Operators should
+  continue passing the hosted release workflow identity through the top-level
+  workflow environment; local bundle recovery keeps `local`/`dry-run`
+  provenance semantics.
+- Test fixtures and extensions that mutated the blackboard registry directly
+  must switch to the read-only inventory accessors and owner-scoped APIs.
+
+### Testing
+
+- Every remediation issue carried a deterministic red-first fixture against the
+  real production path, a minimal correction, green discriminating controls and
+  focused component gates. Architecture and release fixtures drive the real
+  `scripts/arch-report.rkt`, release workflow and bundle scripts.
+- Local focused and impact-selected lanes passed at the integration head;
+  comprehensive regression verification remains CI-owned.
+
 ## v1.01.02 — 2026-12-03
 
 Released 2026-12-03.
