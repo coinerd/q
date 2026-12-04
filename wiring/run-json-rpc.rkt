@@ -79,7 +79,15 @@
 ;; run-rpc — RPC mode
 ;; ============================================================
 
-(define (run-rpc cfg rt-config)
+(define (run-rpc cfg rt-config0)
+  ;; The canonical runtime builder returns a session-config. run-rpc adds the
+  ;; UI channel to the runtime config, so operate on a fresh mutable hash with
+  ;; exactly the caller's keys; no ownership state is introduced here.
+  (define rt-config
+    (if (and (hash? rt-config0) (not (immutable? rt-config0)))
+        rt-config0
+        (make-hash (for/list ([(k v) (in-dict rt-config0)])
+                     (cons k v)))))
   (define bus (dict-ref rt-config 'event-bus))
   ;; Forward events as RPC notifications
   (start-rpc-event-forwarding! bus (current-output-port))
@@ -182,5 +190,9 @@
   ;; ---- Merge core + session + UI handlers ----
   (define ui-handlers
     (make-hash (list (cons 'ui.respond ui-response-handler) (cons 'ui_response ui-response-handler))))
-  (define handlers (hash-union core-handlers session-handlers ui-handlers #:combine (lambda (a b) b)))
+  (define handlers
+    (hash-union (make-immutable-hash (hash->list core-handlers))
+                (make-immutable-hash (hash->list session-handlers))
+                (make-immutable-hash (hash->list ui-handlers))
+                #:combine (lambda (a b) b)))
   (run-rpc-loop handlers))
