@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite runtime
 ;; @boundary integration
 
-;; RKT-F2-R1 (v1.01.04 follow-up): zero-argument global-stop compatibility.
+;; RKT-F2-R1 (bounded follow-up): zero-argument global-stop compatibility.
 ;;
 ;; RED at baseline dfc248609: a zero-argument stop drains only unowned
 ;; registrations, so an owner-registered session subscription survives

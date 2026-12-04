@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite runtime
 ;; @boundary unit
 
-;; RKT-F2-R2 (v1.01.04 follow-up): the mutable blackboard container must not
+;; RKT-F2-R2 (bounded follow-up): the mutable blackboard container must not
 ;; be part of the public API. RED at baseline dfc248609: direct set-box! via
 ;; blackboard-container-box bypasses the owner operations and forges state.
 
