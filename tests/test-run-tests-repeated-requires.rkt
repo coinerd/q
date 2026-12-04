@@ -32,6 +32,13 @@
     (values code (get-output-string out) (get-output-string err))))
 
 (define scratch (make-temporary-file "q-repeated-requires-~a" 'directory))
+(define tests-dir (build-path scratch "tests"))
+(make-directory* tests-dir)
+
+(define (clear-tests!)
+  (delete-directory/files tests-dir)
+  (make-directory* tests-dir)
+  (clear-metadata-cache!))
 
 (define (test-source tag-lines)
   (string-append "#lang racket/base\n"
@@ -41,7 +48,7 @@
                  "(module test racket/base\n  (require rackunit)\n  (check-equal? 1 1))\n"))
 
 (define (write-test! name tag-lines)
-  (define p (build-path scratch name))
+  (define p (build-path tests-dir name))
   (display-to-file (test-source tag-lines) p #:exists 'replace)
   p)
 
@@ -60,6 +67,7 @@
   (values code stdout stderr out))
 
 (test-case "metadata lint rejects telepathy in repeated @requires in both orders"
+  (clear-tests!)
   (for ([order '(forward reverse)])
     (define tags
       (if (eq? order 'forward)
@@ -71,6 +79,7 @@
     (check-regexp-match #rx"unknown-requires-token" (string-append out err))))
 
 (test-case "metadata lint accepts repeated valid multi-token requirements"
+  (clear-tests!)
   (write-test! "good-repeated.rkt"
                (list "@suite unit" "@speed fast" "@requires fs" "@requires fs network"))
   (define-values (code out err) (lint-root!))
