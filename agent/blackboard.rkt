@@ -125,12 +125,13 @@
          blackboard-state-agent-activities
          blackboard-state-last-updated)
 
+;; RKT-F2-R2 (v1.01.04): the mutable box and semaphore remain private to the
+;; owner operations above. External callers use read-blackboard,
+;; update-blackboard!, reset-blackboard! and touch-blackboard.
 (provide empty-blackboard
          make-blackboard
          blackboard-container
          blackboard-container?
-         blackboard-container-box
-         blackboard-container-semaphore
          current-blackboard
          touch-blackboard)
 

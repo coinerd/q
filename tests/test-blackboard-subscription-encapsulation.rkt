@@ -44,7 +44,7 @@
                                "each read returns a separate snapshot"))
                 (lambda () (stop-blackboard-session-subscription! 'encap-snapshot))))
 
-(test-case "legacy teardown cannot detach a session-owned registration"
+(test-case "owner-local legacy teardown cannot detach a session-owned registration"
   (define bus (make-event-bus))
   (define bb (make-blackboard))
   (dynamic-wind void
@@ -55,11 +55,24 @@
                   (check-equal? (entry-count) 1 "exact-blackboard teardown bypassed owner")
                   (stop-blackboard-subscriber! bus)
                   (check-equal? (entry-count) 1 "bus teardown bypassed owner")
-                  (stop-blackboard-subscriber!)
-                  (check-equal? (entry-count) 1 "global teardown bypassed owner")
                   (stop-blackboard-session-subscription! 'encap-owner)
                   (check-equal? (entry-count) 0))
-                (lambda () (stop-blackboard-session-subscription! 'encap-owner))))
+                (lambda ()
+                  (stop-blackboard-session-subscription! 'encap-owner)
+                  (stop-blackboard-subscriber!))))
+
+(test-case "zero-argument global stop drains session-owned registrations"
+  (define bus (make-event-bus))
+  (define bb (make-blackboard))
+  (dynamic-wind void
+                (lambda ()
+                  (start-blackboard-subscriber! bus bb #:owner 'encap-global-owner #:reset? #f)
+                  (check-equal? (entry-count) 1)
+                  (stop-blackboard-subscriber!)
+                  (check-equal? (entry-count) 0 "global stop must preserve baseline compatibility"))
+                (lambda ()
+                  (stop-blackboard-session-subscription! 'encap-global-owner)
+                  (stop-blackboard-subscriber!))))
 
 (test-case "legacy unowned registrations keep their bounded teardown contract"
   (define bus (make-event-bus))

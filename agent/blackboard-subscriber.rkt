@@ -10,7 +10,8 @@
 ;;
 ;; Design:
 ;;   - start-blackboard-subscriber!: subscribe, reset blackboard, return sub-id
-;;   - stop-blackboard-subscriber!: clean unsubscribe
+;;   - stop-blackboard-subscriber!: zero args drain every registration (global-stop
+;;     compatibility); a bus argument drains only that bus's unowned registrations
 ;;   - blackboard-relevant-event?: (moved to follower, re-exported)
 ;;   - rebuild-blackboard-from-log!: (moved to follower, re-exported)
 ;;   - event->reducer-hash: convert event? struct to reducer hash format
@@ -153,25 +154,24 @@
       (unsubscribe! (cdr entry) (car entry)))
     (hash-remove! subscription-owners entry)))
 
-;; Legacy teardown for unowned (test/CLI pre-claim) registrations only. With
-;; a bus argument, detaches only that bus's unowned registrations. A
-;; session-owned registration is intentionally left in place.
+;; Legacy teardown with restored zero-argument global-stop compatibility:
+;; zero arguments detaches EVERY registration (session-owned and unowned), as
+;; at baseline. With a bus argument, only that bus's unowned registrations are
+;; detached; owner-local session close uses stop-blackboard-session-subscription!
+;; and never consults the ambient `current-blackboard`.
 (define (stop-blackboard-subscriber! [bus #f])
   (call-with-semaphore subscription-ownership-lock
                        (lambda ()
                          (define entries (or (unbox subscription-entries-box) '()))
-                         (define unowned
-                           (filter (lambda (e)
-                                     (let ([info (entry-info e)])
-                                       (and info (not (subscription-info-owner info)))))
-                                   entries))
                          (define targeted
                            (if bus
-                               (filter (lambda (e) (eq? (cdr e) bus)) unowned)
-                               unowned))
+                               (filter (lambda (e)
+                                         (and (eq? (cdr e) bus)
+                                              (let ([info (entry-info e)])
+                                                (and info (not (subscription-info-owner info))))))
+                                       entries)
+                               entries))
                          (detach-entries! targeted)
-                         ;; Owned entries survive; only targeted unowned entries
-                         ;; may leave the registry.
                          (define remaining (filter (lambda (e) (not (memq e targeted))) entries))
                          (set-box! subscription-entries-box (and (pair? remaining) remaining))
                          (void))))
@@ -224,6 +224,9 @@
          session-owns-blackboard-subscription?
          blackboard-subscription-owners)
 
+;; Contract note: `(->* () (event-bus?) void?)` keeps zero-argument global stop
+;; compatible with the baseline (all registrations); the optional bus form is
+;; the bounded owner-local legacy teardown.
 (provide (contract-out [blackboard-relevant-event? (-> any/c boolean?)]
                        [event->reducer-hash (-> event? hash?)]
                        [start-blackboard-subscriber!
