@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite testing
 ;; @boundary integration  ;; @mutates fs
 
-;; TEST-F01-N02 (#10124): every effective repeated @requires declaration must
+;; TEST-F01-N02 (#10124): every effective repeated requirement declaration must
 ;; be recognized and consumed. These fixtures drive the real metadata-lint CLI
 ;; and the real run-tests CLI, not helper functions alone.
 

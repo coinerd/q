@@ -25,7 +25,7 @@
 ;; scanned, so no repository copy is needed):
 ;;   valid metadata                  -> exit 0
 ;;   invalid @suite value            -> exit 1
-;;   invalid @requires token         -> exit 1
+;;   invalid requirement token       -> exit 1
 ;;   invalid @isolation value        -> exit 1
 ;;   missing required tag (warning)  -> exit 0  (warnings never fail)
 ;;   empty tests/ (negative control) -> exit 0
@@ -79,7 +79,9 @@
   ;; q-root marker: makes the fixture root resolvable as `base-dir` when
   ;; the CLI is launched from it (the two-root fixture depends on this).
   (make-directory* (build-path root "scripts"))
-  (display-to-file "#lang racket/base\n" (build-path root "scripts" "run-tests.rkt") #:exists 'replace)
+  (display-to-file "#lang racket/base\n"
+                   (build-path root "scripts" "run-tests.rkt")
+                   #:exists 'replace)
   (when content
     (display-to-file content (build-path root "tests" "sample-test.rkt") #:exists 'replace))
   root)
@@ -175,21 +177,24 @@
                         stderr))
   (check-true (string-contains? stdout "invalid="))
   (check-true (string-contains? stdout "error @"))
-  (with-handlers ([exn:fail? void]) (delete-directory/files cwd-root))
-  (with-handlers ([exn:fail? void]) (delete-directory/files selected-root)))
+  (with-handlers ([exn:fail? void])
+    (delete-directory/files cwd-root))
+  (with-handlers ([exn:fail? void])
+    (delete-directory/files selected-root)))
 
 (test-case "direct metadata lint: valid --root B passes even when cwd root A is invalid"
   (define cwd-root (make-lint-root! "two-root-invalid-cwd" invalid-header))
   (define selected-root (make-lint-root! "two-root-valid-selected" header-sample))
   (define-values (code stdout stderr) (run-direct-lint-from cwd-root selected-root))
-  (check-equal? code
-                0
-                (format "valid selected root was judged by cwd root; stdout: ~a; stderr: ~a"
-                        stdout
-                        stderr))
+  (check-equal?
+   code
+   0
+   (format "valid selected root was judged by cwd root; stdout: ~a; stderr: ~a" stdout stderr))
   (check-true (string-contains? stdout "invalid=0"))
-  (with-handlers ([exn:fail? void]) (delete-directory/files cwd-root))
-  (with-handlers ([exn:fail? void]) (delete-directory/files selected-root)))
+  (with-handlers ([exn:fail? void])
+    (delete-directory/files cwd-root))
+  (with-handlers ([exn:fail? void])
+    (delete-directory/files selected-root)))
 
 (define (duplicate-suite-header invalid-first?)
   (string-append "#lang racket/base\n"
