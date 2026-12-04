@@ -8,7 +8,8 @@
 
 (require racket/string
          racket/port
-         racket/file)
+         racket/file
+         racket/list)
 
 ;; Extract version from util/version.rkt source (avoids loading the module)
 (define q-version
@@ -31,6 +32,44 @@
                       ;; v0.99.77 W3: agent harness runbook (background-gate pattern,
                       ;; exit-137 interpretation, post-W1 timeout behavior).
                       "docs/agent-harness-runbook.md"))
+
+;; ARC-F02-F03-R4 (#10132 follow-up): canonical architecture documentation
+;; must not name non-existent module paths. Short bare filenames in examples
+;; (for example `model.rkt`) are not module paths and are deliberately skipped.
+(define architecture-docs '("docs/architecture/overview.md" "docs/architecture/gate-scope.md"))
+(define documented-path-rx #px"`[A-Za-z0-9_./-]+\\.(?:rkt|rktd)`")
+
+(define (documented-module-paths text)
+  (for/list ([match (in-list (regexp-match* documented-path-rx text))]
+             #:when (or (string-contains? match "/") (file-exists? match)))
+    (substring match 1 (sub1 (string-length match)))))
+
+(define (datum-module-paths datum)
+  (cond
+    [(and (string? datum) (string-suffix? datum ".rkt")) (list datum)]
+    [(pair? datum) (append (datum-module-paths (car datum)) (datum-module-paths (cdr datum)))]
+    [else '()]))
+
+(define (policy-module-paths)
+  (define policy-file "docs/architecture/dependency-policy.rktd")
+  (if (file-exists? policy-file)
+      (let ([policy (call-with-input-file policy-file read)])
+        (append* (for/list ([name (in-list '(composition-roots pure-modules parser-modules))])
+                   (define section (assoc name policy))
+                   (if section
+                       (datum-module-paths (cdr section))
+                       '()))))
+      '()))
+
+(define (check-module-paths)
+  (define doc-paths
+    (append* (for/list ([doc (in-list architecture-docs)]
+                        #:when (file-exists? doc))
+               (documented-module-paths (file->string doc)))))
+  (for/list ([p (in-list (remove-duplicates (append doc-paths (policy-module-paths))))]
+             #:unless (file-exists? p))
+    (printf "  ✗ BROKEN MODULE PATH: ~a\n" p)
+    p))
 
 (define (get-file-version path)
   (define text (file->string path))
@@ -85,6 +124,7 @@
   (define results
     (for/list ([doc (in-list canonical-docs)])
       (check-doc doc)))
+  (define broken-paths (length (check-module-paths)))
   (define stale (length (filter (lambda (r) (eq? r 'stale)) results)))
   (define missing-markers (length (filter (lambda (r) (eq? r 'no-marker)) results)))
   (define missing-files (length (filter (lambda (r) (eq? r 'missing)) results)))
@@ -93,14 +133,16 @@
     (for ([doc (in-list canonical-docs)])
       (fix-doc doc)))
   (cond
-    [(= (+ stale missing-markers missing-files) 0)
+    [(= (+ stale missing-markers missing-files broken-paths) 0)
      (printf "\nDoc freshness check PASSED\n")
      (exit 0)]
     [else
-     (printf "\nDoc freshness check FAILED: ~a stale, ~a missing markers, ~a missing files\n"
+     (printf (string-append "\nDoc freshness check FAILED: ~a stale, ~a missing markers, "
+                            "~a missing files, ~a broken module paths\n")
              stale
              missing-markers
-             missing-files)
+             missing-files
+             broken-paths)
      (exit 1)]))
 
 (main (vector->list (current-command-line-arguments)))
