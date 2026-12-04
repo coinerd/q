@@ -124,7 +124,11 @@
 ;; to be allowed; phase wrappers with several targets produce structured
 ;; violations instead of an unhandled append* error.
 (define (normalize-llm-paths spec)
-  (for/list ([p (in-list (require-spec->paths spec))]
+  ;; Keep the target extraction on its own line: the dependency linter scans
+  ;; require-shaped tokens textually and otherwise mistakes this call for a
+  ;; module import on the following iterator line.
+  (define targets (require-spec->paths spec))
+  (for/list ([p (in-list targets)]
              #:when (regexp-match #px"llm/[A-Za-z0-9_/-]+\\.rkt" p))
     (car (regexp-match #px"llm/[A-Za-z0-9_/-]+\\.rkt" p))))
 
