@@ -2,7 +2,7 @@
 ;; STABILITY: public
 ;; STABILITY: evolving
 
-;;; runtime/session-store.rkt — append-only JSONL session storage (facade)
+;;; runtime/session/session-store.rkt — append-only JSONL session storage (facade)
 ;;;
 ;;; v0.22.9 W2: Decomposed into:
 ;;;   session-store-integrity.rkt — hash chain, verification, repair, write-ahead markers

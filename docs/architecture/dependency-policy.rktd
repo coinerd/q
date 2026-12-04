@@ -5,8 +5,8 @@
 ;; load this file instead of hardcoding exception lists.
 ;;
 ;; Schema: ((section . data) ...)
-;; Sections: layers, known-exceptions, agent-iteration-boundary, module-size,
-;;           complexity-budgets, deep-module-conventions
+;; Sections: layers, agent-llm-contracts, known-exceptions, agent-iteration-boundary,
+;;           module-size, complexity-budgets, risk-notes, deep-module-conventions
 
 ;; Layer definitions with max boundary exceptions
 ((layers
