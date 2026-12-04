@@ -119,28 +119,39 @@
 (define allowed-llm-only-in (cdr (assoc 'allowed-only-in agent-llm-policy)))
 (define forbidden-llm-modules (cdr (assoc 'forbidden-modules agent-llm-policy)))
 
-(define (normalize-llm-path spec)
-  (define paths (require-spec->paths spec))
-  (and (pair? paths)
-       (let ([m (regexp-match #px"llm/[A-Za-z0-9_/-]+\\.rkt" (car paths))]) (and m (car m)))))
+;; ARC-F02-F03-R2 (v1.01.04 follow-up): evaluate every target of a require
+;; spec. A compound spec is never approved because its first target happens
+;; to be allowed; phase wrappers with several targets produce structured
+;; violations instead of an unhandled append* error.
+(define (normalize-llm-paths spec)
+  ;; Keep the target extraction on its own line: the dependency linter scans
+  ;; require-shaped tokens textually and otherwise mistakes this call for a
+  ;; module import on the following iterator line.
+  (define targets (require-spec->paths spec))
+  (for/list ([p (in-list targets)]
+             #:when (regexp-match #px"llm/[A-Za-z0-9_/-]+\\.rkt" p))
+    (car (regexp-match #px"llm/[A-Za-z0-9_/-]+\\.rkt" p))))
 
-(define (only-in-symbols spec)
+(define (only-in-symbols-for spec path)
   (cond
-    [(and (pair? spec) (eq? (car spec) 'only-in)) (cddr spec)]
-    [(and (pair? spec) (eq? (car spec) 'prefix-in) (pair? (cdr spec))) (only-in-symbols (last spec))]
+    [(and (pair? spec)
+          (eq? (car spec) 'only-in)
+          (equal? (normalize-llm-paths (cadr spec)) (list path)))
+     (cddr spec)]
+    [(and (pair? spec) (eq? (car spec) 'prefix-in) (pair? (cdr spec)))
+     (only-in-symbols-for (last spec) path)]
     [(and (pair? spec)
           (memq (car spec)
                 '(for-syntax for-template
                              for-label
                              for-meta)))
-     (append* (map only-in-symbols (cdr spec)))]
+     (define found (filter values (map (lambda (s) (only-in-symbols-for s path)) (cdr spec))))
+     (and (pair? found) (apply append found))]
     [else #f]))
 
-(define (agent-llm-spec-violation rel spec)
-  (define norm (normalize-llm-path spec))
-  (define symbols (only-in-symbols spec))
+(define (agent-llm-path-violation rel spec norm)
+  (define symbols (only-in-symbols-for spec norm))
   (cond
-    [(not norm) #f]
     [(member norm forbidden-llm-modules) (list rel norm "forbidden-concrete-implementation")]
     [(member norm allowed-llm-modules) #f]
     [(and symbols
@@ -156,13 +167,17 @@
      #f]
     [else (list rel norm "unapproved-agent-llm-import")]))
 
+(define (agent-llm-spec-violation rel spec)
+  (filter values
+          (for/list ([norm (in-list (normalize-llm-paths spec))])
+            (agent-llm-path-violation rel spec norm))))
+
 (define (agent-llm-violations files)
   (for*/list ([f (in-list files)]
               [rel (in-value (relative-path f))]
               #:when (string-prefix? rel "agent/")
               [req (in-list (extract-requires f))]
-              [violation (in-value (agent-llm-spec-violation rel req))]
-              #:when violation)
+              [violation (in-list (agent-llm-spec-violation rel req))])
     violation))
 
 ;; The coarse `arch-report` layer table is not the authoritative boundary

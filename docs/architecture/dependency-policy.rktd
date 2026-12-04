@@ -258,6 +258,9 @@
  ;; Composition roots — modules with high fan-out (>25) that wire dependencies
  ;; from multiple layers. These are expected to have large require lists.
  ;; Adding new composition roots requires justification (e.g., new subsystem wiring).
+ ;; v1.01.04: `agent/loop.rkt` is retained below only as a historical fan-out metric
+ ;; entry; its source header declares a stable turn API, not a composition root.
+ ;; Canonical composition-root descriptions live in docs/architecture/overview.md.
  (composition-roots
   .
   (("runtime/agent-session.rkt"
@@ -267,7 +270,8 @@
     (fan-out . 29)
     (rationale . "TUI render loop — wires terminal, VDOM, state, layout, streaming"))
    ("agent/loop.rkt" (fan-out . 27)
-                     (rationale . "Agent main loop — wires iteration, streaming, dispatch, events"))
+                     (rationale
+                      . "Historical fan-out entry only; source header declares a stable turn API, not a composition root"))
    ("runtime/session/session-lifecycle.rkt"
     (fan-out . 26)
     (rationale . "Session lifecycle — wires persistence, config, events, compaction"))
@@ -283,8 +287,8 @@
  ;; Format: ((module-path . allowed-current-impurities) ...)
  (pure-modules (decision . ("runtime/iteration/decision.rkt" . ()))
                (evidence-repair-format . ("extensions/gsd/evidence-repair-format.rkt" . ()))
-               (event-payloads . ("util/event-payloads.rkt" . ()))
-               (event-codec . ("util/event-codec.rkt" . ()))
+               (event-payloads . ("util/event/event-payloads.rkt" . ()))
+               (event-codec . ("util/event/event-codec.rkt" . ()))
                (prompt-preparation . ("runtime/session/session-prompt-preparation.rkt" . ()))
                (context-boundary . ("runtime/session/session-context-boundary.rkt" . ())))
  ;; R-19: Parser modules — must not require I/O modules

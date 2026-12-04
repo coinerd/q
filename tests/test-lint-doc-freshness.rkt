@@ -8,7 +8,10 @@
 
 (require rackunit
          rackunit/text-ui
-         racket/port)
+         racket/file
+         racket/port
+         racket/system
+         "../util/version.rkt")
 
 (define q-root (simplify-path (build-path (syntax-source #'here) ".." "..")))
 (define script-path (build-path q-root "scripts" "lint-doc-freshness.rkt"))
@@ -62,6 +65,42 @@
       (check-regexp-match #rx"SIGTERM" text)
       (check-regexp-match #rx"SIGKILL" text)
       (check-regexp-match #rx"foreground timeout now returns a result" text))
+
+    (test-case "canonical architecture path check fails on a stale module path"
+      (define root (make-temporary-file "q-doc-paths-~a" 'directory))
+      (dynamic-wind
+       void
+       (lambda ()
+         (make-directory* (build-path root "scripts"))
+         (make-directory* (build-path root "util"))
+         (copy-file script-path (build-path root "scripts" "lint-doc-freshness.rkt"))
+         (display-to-file (format "#lang racket/base\n(define q-version ~s)\n" q-version)
+                          (build-path root "util" "version.rkt"))
+         (for ([doc (in-list '("docs/install.md" "docs/getting-started/index.md"
+                                                 "docs/extension-guide.md"
+                                                 "docs/security-trust-model.md"
+                                                 "docs/self-hosting.md"
+                                                 "docs/style-guide.md"
+                                                 "docs/trust-model.md"
+                                                 "docs/workflow-testing.md"
+                                                 "docs/architecture/overview.md"
+                                                 "docs/event-taxonomy.md"
+                                                 "docs/editing-rules.md"
+                                                 "docs/agent-harness-runbook.md"))])
+           (define target (build-path root doc))
+           (make-directory* (path-only target))
+           (display-to-file (format "<!-- verified-against: ~a -->\n" q-version) target))
+         (display-to-file (format "<!-- verified-against: ~a -->\n`util/event-contracts.rkt`\n"
+                                  q-version)
+                          (build-path root "docs" "architecture" "overview.md")
+                          #:exists 'replace)
+         (define status
+           (parameterize ([current-directory root]
+                          [current-output-port (open-output-nowhere)]
+                          [current-error-port (open-output-nowhere)])
+             (system*/exit-code (find-executable-path "racket") "scripts/lint-doc-freshness.rkt")))
+         (check-not-equal? status 0 "a stale canonical module path must fail the doc gate"))
+       (lambda () (delete-directory/files root #:must-exist? #f))))
 
     (test-case "script runs and exits 0"
       (define-values (sp out in err)

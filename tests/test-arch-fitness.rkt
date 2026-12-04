@@ -559,6 +559,40 @@
   (for/list ([entry (in-list risk-note-entries)])
     (car entry)))
 
+;; ARC-F02-F03-R3 (v1.01.04 follow-up): the live gate predicate is shared with
+;; the temporary-fixture test below. Ranking is diagnostic only; every scanned
+;; file is checked against the declared block threshold.
+(define (blocking-hotspots files notes)
+  (sort
+   (for/list ([f (in-list files)]
+              #:do [(define rel
+                      (path->string (find-relative-path (simplify-path q-dir) (simplify-path f))))]
+              #:when (and (> (compute-hotspot-score f) block-threshold) (not (member rel notes))))
+     (cons rel (compute-hotspot-score f)))
+   >
+   #:key cdr))
+
+(define (check-block-threshold! files notes)
+  (define blocking (blocking-hotspots files notes))
+  (when (not (null? blocking))
+    (displayln (format "WARN: Hotspots above ~a without risk-notes: ~a" block-threshold blocking)))
+  (check-equal? blocking '() (format "Hotspots above ~a without risk-notes" block-threshold)))
+
+(define (relative-to-q f)
+  (path->string (find-relative-path (simplify-path q-dir) (simplify-path f))))
+
+(define (write-hotspot-fixture! root rel define-count)
+  (define p (build-path root rel))
+  (make-directory* (path-only p))
+  (display-to-file (string-append "#lang racket/base\n"
+                                  (string-join (for/list ([i (in-range define-count)])
+                                                 (format "(define f~a 1)" i))
+                                               "\n")
+                                  "\n")
+                   p
+                   #:exists 'replace)
+  p)
+
 (define v0740-suite
   (test-suite "v0.74.0-hotspot-fitness"
 
@@ -588,27 +622,38 @@
       (define all-files
         (append* (for/list ([d (in-list dirs-to-check)])
                    (rkt-files-in d))))
-      ;; Threshold applies to every scanned file, not a top-ten window.
-      (define scored-files
-        (sort (for/list ([f (in-list all-files)])
-                (cons (path->string (find-relative-path (simplify-path q-dir) (simplify-path f)))
-                      (compute-hotspot-score f)))
-              >
-              #:key cdr))
-      ;; ARC-METRIC-R2 (#10129): the declared threshold applies to every
-      ;; scanned file. Ranking is diagnostic only; it no longer selects the
-      ;; files subject to the block gate.
-      (define blocking-hotspots
-        (for/list ([entry (in-list scored-files)]
-                   #:when (and (> (cdr entry) block-threshold)
-                               (not (member (car entry) risk-note-files))))
-          entry))
-      (when (not (null? blocking-hotspots))
-        (displayln
-         (format "WARN: Hotspots above ~a without risk-notes: ~a" block-threshold blocking-hotspots)))
-      (check-equal? blocking-hotspots
-                    '()
-                    (format "Hotspots above ~a without risk-notes" block-threshold)))
+      (check-block-threshold! all-files risk-note-files))
+
+    (test-case "live over-threshold fixture fails the gate regardless of top-ten ranking"
+      (define root
+        (build-path q-dir "tmp" (format "arch-threshold-live-~a" (current-inexact-milliseconds))))
+      (dynamic-wind
+       void
+       (lambda ()
+         ;; Eleven higher-scoring noted files rank above the unnoted fixture.
+         (define noted-high
+           (for/list ([i (in-range 11)])
+             (write-hotspot-fixture! root (format "llm/noted-~a.rkt" i) 170)))
+         (define unnoted-over (write-hotspot-fixture! root "llm/unnoted-over.rkt" 160))
+         (define below (write-hotspot-fixture! root "llm/below.rkt" 5))
+         (define noted (map relative-to-q noted-high))
+         (check-true (> (compute-hotspot-score unnoted-over) block-threshold))
+         (check-true (< (compute-hotspot-score below) block-threshold))
+         (check-exn exn:fail?
+                    (lambda () (check-block-threshold! (cons unnoted-over noted-high) noted))
+                    "unnoted over-threshold file must fail the live gate")
+         (check-not-exn (lambda () (check-block-threshold! noted-high noted))
+                        "noted over-threshold controls must pass")
+         (check-not-exn
+          (lambda () (check-block-threshold! (list unnoted-over) (list (relative-to-q unnoted-over))))
+          "risk-noted over-threshold control must pass")
+         (check-not-exn (lambda () (check-block-threshold! (list below) '()))
+                        "below-threshold control must pass")
+         (check-equal? (map car (blocking-hotspots (cons unnoted-over noted-high) noted))
+                       (list (relative-to-q unnoted-over))))
+       (lambda ()
+         (with-handlers ([exn:fail? void])
+           (delete-directory/files root)))))
 
     (test-case "Risk-note entries reference existing files"
       (for ([entry (in-list risk-note-entries)])

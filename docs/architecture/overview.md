@@ -214,7 +214,7 @@ Heavy processing happens outside the bus (in iteration loops).
 |------|--------|----------|-----------|
 | Raw | event struct with string ev + any payload | util/event/event.rkt | Stable for interop |
 | Typed | typed-event struct hierarchy (37 structs) | agent/event-structs/ | Public vs internal |
-| Contract-validated | Payload contracts enforced at emission | util/event-contracts.rkt | Evolving |
+| Contract-validated | Payload contracts enforced at emission | util/event/event-contracts.rkt | Evolving |
 
 See docs/event-taxonomy.md for complete event reference.
 
@@ -391,8 +391,8 @@ representative areas only and does not assert counts.
 
 - **Tool contracts**: tools/tool.rkt - (tool? -> (or/c text? json?))
 - **SDK contracts**: interfaces/sdk-core.rkt - contract-out on public API
-- **Error hierarchy**: util/errors.rkt - q-error to session-error, extension-error, policy-error
-- **Event types**: util/event.rkt (raw) + agent/event-structs/ (typed)
+- **Error hierarchy**: util/error/errors.rkt - q-error to session-error, extension-error, policy-error
+- **Event types**: util/event/event.rkt (raw) + agent/event-structs/ (typed)
 
 ## Dependency Policy
 
@@ -428,7 +428,7 @@ See docs/event-taxonomy.md for complete event reference.
 ## Typed Racket Modules
 
 Per ADR 0014, stable struct-heavy modules are migrated to Typed Racket:
-- util/event.rkt, util/event-payloads.rkt, util/hook-types.rkt
+- util/event/event.rkt, util/event/event-payloads.rkt, util/hook-types.rkt
 - util/version.rkt, util/loop-result.rkt
 - extensions/gsd/plan-types.rkt, extensions/gsd/plan-validator.rkt
 
