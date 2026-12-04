@@ -802,7 +802,54 @@
                       (check-equal? (find-cycles graph) '() "acyclic control must not be rejected"))
                     (lambda ()
                       (with-handlers ([exn:fail? void])
-                        (delete-directory/files probe-root)))))))
+                        (delete-directory/files probe-root)))))
+
+    ;; ARC-F01-R1 (#10126): nested nodes and semantic extraction. The gate
+    ;; must see requires inside nested directories and must not infer edges
+    ;; from quoted data or comments that merely look like module paths.
+    (test-case "Cycle gate sees a nested-directory cycle and rejects it"
+      (define probe-root (arch-cycle-probe-dir! "arch-cycle-nested-~a"))
+      (dynamic-wind void
+                    (lambda ()
+                      (define nested (build-path probe-root "sub"))
+                      (make-directory* nested)
+                      (define a (write-probe-file! nested "nested-a.rkt" '("nested-b.rkt")))
+                      (define b (write-probe-file! nested "nested-b.rkt" '("nested-a.rkt")))
+                      (define graph (build-require-graph (probe-rel-dir probe-root)))
+                      (check-true (hash-has-key? graph a) "nested node must be in the gate graph")
+                      (check-equal? (map path->string (hash-ref graph a 'missing))
+                                    (list (path->string b))
+                                    "nested cycle edge must be resolved")
+                      (check-equal? (length (find-cycles graph)) 1 "nested cycle must be rejected"))
+                    (lambda ()
+                      (with-handlers ([exn:fail? void])
+                        (delete-directory/files probe-root)))))
+
+    (test-case "Cycle gate uses semantic requires, not filename-looking comments/data"
+      (define probe-root (arch-cycle-probe-dir! "arch-cycle-semantic-~a"))
+      (dynamic-wind
+       void
+       (lambda ()
+         (define real (write-probe-file! probe-root "semantic-real.rkt" '()))
+         (define ghost (write-probe-file! probe-root "semantic-ghost.rkt" '()))
+         (define source (build-path probe-root "semantic-source.rkt"))
+         (display-to-file (string-append "#lang racket/base\n"
+                                         ";; (require \"semantic-ghost.rkt\")\n"
+                                         "(define note '(\"semantic-ghost.rkt\"))\n"
+                                         "(require \"semantic-real.rkt\")\n")
+                          source
+                          #:exists 'replace)
+         (check-equal? (local-requires-of source)
+                       '("semantic-real.rkt")
+                       "quoted/comment text must not become a dependency edge")
+         (define graph (build-require-graph (probe-rel-dir probe-root)))
+         (define deps (map path->string (hash-ref graph (simplify-path source) '())))
+         (check-equal? deps (list (path->string real)) "only the real require may be an edge")
+         (check-true (hash-has-key? graph (simplify-path ghost))
+                     "the ghost file is present so a false edge would be observable"))
+       (lambda ()
+         (with-handlers ([exn:fail? void])
+           (delete-directory/files probe-root)))))))
 
 (define v0747-suite
   (test-suite "v0.74.7-audit-closure"
