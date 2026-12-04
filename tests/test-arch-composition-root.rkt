@@ -9,7 +9,8 @@
 
 (require rackunit
          rackunit/text-ui
-         "helpers/arch-utils.rkt"
+         (only-in "helpers/arch-utils.rkt" extract-requires q-dir)
+         "../scripts/arch-extract.rkt"
          racket/file
          racket/list
          racket/string)
@@ -26,23 +27,11 @@
 ;; should be bounded and tracked.
 
 (define (extract-require-paths filepath)
-  ;; Return flat list of module path strings from require specs
-  (define specs (extract-requires filepath))
-  (apply append
-         (for/list ([spec (in-list specs)])
-           (cond
-             [(string? spec) (list spec)]
-             [(path? spec) (list (path->string spec))]
-             [(symbol? spec) (list (symbol->string spec))]
-             [(and (list? spec) (pair? spec))
-              ;; Handle (only-in "path" ...), (except-in "path" ...), etc.
-              (define path-part (findf (lambda (x) (or (string? x) (path? x))) spec))
-              (if path-part
-                  (list (if (path? path-part)
-                            (path->string path-part)
-                            path-part))
-                  '())]
-             [else '()]))))
+  ;; ARC-F02-F03-R1 (#10127 follow-up): use the shared parser. The former
+  ;; private flattener dropped local paths nested inside
+  ;; (only-in (prefix-in q "...")) and treated collection symbols as edges.
+  (append* (for/list ([spec (in-list (extract-requires filepath))])
+             (require-spec->paths spec))))
 
 (define (cross-layer-imports filepath)
   ;; Count requires outside runtime/ and util/
@@ -87,6 +76,31 @@
                 "~a has ~a cross-layer imports (budget: 15). Consider extracting to wiring module."
                 root
                 count))))))
+
+(test-case "nested compound requires are counted; collection symbols are not"
+  (define fixture (make-temporary-file "arch-composition-compound-~a.rkt"))
+  (dynamic-wind
+   void
+   (lambda ()
+     (display-to-file
+      (string-append "#lang racket/base\n(require racket/list)\n(require \"../util/ids.rkt\")\n"
+                     (string-join (for/list ([i (in-range 16)])
+                                    (format "(require (only-in (prefix-in q \"../agent/f~a.rkt\") a))"
+                                            i))
+                                  "\n")
+                     "\n")
+      fixture
+      #:exists 'replace)
+     (define details (cross-layer-import-details fixture))
+     (check-equal? (length details) 16 "nested local requires must all be counted")
+     (check-equal? (length (remove-duplicates details)) 16)
+     (check-false (member "racket/list" details) "collection symbol is not a local layer edge")
+     (check-equal? (cross-layer-imports fixture) 16)
+     ;; A composition root with this import list would fail the live budget.
+     (check-true (> (cross-layer-imports fixture) 15) "over-budget fixture must be discriminating"))
+   (lambda ()
+     (with-handlers ([exn:fail? void])
+       (delete-file fixture)))))
 
 (define all-tests
   (test-suite "Architecture composition root tests (R-2)"

@@ -101,6 +101,49 @@
       (check-equal? (violations report) '())
       (check-equal? (hash-ref report 'agent-llm-violations) 0))
 
+    (test-case "every target of a compound require is enforced in either order"
+      (define root
+        (build-path q-dir "tmp" (format "arch-r2-compound-~a" (current-inexact-milliseconds))))
+      (dynamic-wind
+       void
+       (lambda ()
+         (for ([rel (in-list '("llm/model.rkt" "llm/stream.rkt"
+                                               "llm/openai-compatible.rkt"
+                                               "llm/gemini.rkt"))])
+           (write-source! root rel "(provide x a)\n(define x 1)\n(define a 1)"))
+         (write-source!
+          root
+          "agent/permitted-first.rkt"
+          "(require (for-syntax \"../llm/model.rkt\" \"../llm/openai-compatible.rkt\"))")
+         (write-source!
+          root
+          "agent/forbidden-first.rkt"
+          "(require (for-syntax \"../llm/openai-compatible.rkt\" \"../llm/model.rkt\"))")
+         (write-source!
+          root
+          "agent/multi-wrapper.rkt"
+          (string-append
+           "(require (for-syntax (only-in \"../llm/stream.rkt\" accumulate-tool-call-deltas))\n"
+           "         (only-in \"../llm/gemini.rkt\" x))"))
+         (write-source! root
+                        "agent/narrow-control.rkt"
+                        "(require (only-in \"../llm/stream.rkt\" accumulate-tool-call-deltas))")
+         (define report (arch-report-json root))
+         (define concrete
+           (sort (for/list ([v (in-list (violations report))]
+                            #:when (equal? (third v) "forbidden-concrete-implementation"))
+                   (list (first v) (second v)))
+                 (lambda (a b) (string<? (car a) (car b)))))
+         (check-equal? concrete
+                       '(("agent/forbidden-first.rkt" "llm/openai-compatible.rkt")
+                         ("agent/multi-wrapper.rkt" "llm/gemini.rkt")
+                         ("agent/permitted-first.rkt" "llm/openai-compatible.rkt")))
+         (check-false (member "agent/narrow-control.rkt" (violation-paths report))
+                      "narrow stable helper stays allowed"))
+       (lambda ()
+         (with-handlers ([exn:fail? void])
+           (delete-directory/files root)))))
+
     (test-case "block threshold check is independent of top-ten ranking"
       (define policy
         (call-with-input-file (build-path q-dir "docs" "architecture" "dependency-policy.rktd") read))
@@ -109,10 +152,14 @@
       (define notes (map car (cdr (assoc 'risk-notes hotspot))))
       (define fitness-source (file->string (build-path q-dir "tests" "test-arch-fitness.rkt")))
       (check-equal? threshold 20000)
-      (check-true (string-contains? fitness-source "> (cdr entry) block-threshold")
+      (check-true (or (string-contains? fitness-source "> (cdr entry) block-threshold")
+                      (string-contains? fitness-source
+                                        "(> (compute-hotspot-score f) block-threshold)"))
                   "blocking predicate must test the declared threshold")
       (check-false (string-contains? fitness-source "(in-list top-10)")
                    "top-ten ranking must not select blocking candidates")
+      (check-true (string-contains? fitness-source "live over-threshold fixture fails the gate")
+                  "declared threshold must also have a live acceptance fixture")
       (for ([entry (in-list notes)])
         (check-true (file-exists? (build-path q-dir entry))
                     (format "risk note target missing: ~a" entry))))))
