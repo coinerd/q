@@ -61,30 +61,62 @@
 ;; unsubscribes exactly what this module created — multiple subscriptions,
 ;; independent buses and teardown ordering cannot orphan a registration.
 ;;
-;; R2 (#10097) characterization: `current-subscription` is a raw mutable box.
-;; Every in-tree consumer is a test that unbox/es or set-box!es it; no
-;; production module imports it. Encapsulation would break those consumers
-;; and no explicit API decision exists, so the export stays untouched.
+;; RKT-F2-R1 (#10123): registration ownership belongs to the runtime that
+;; creates the session, not to a global blackboard parameter. Entries record
+;; both their blackboard and an optional session owner. The CLI registration
+;; is claimed by the default session; secondary and forked sessions own their
+;; own registrations. Closing one session must detach only its entry.
 (define current-subscription (box #f))
 (define subscription-ownership-lock (make-semaphore 1))
-;; Internal owner index: (sub-id . bus) -> blackboard container created for
-;; that registration. The exported box shape above is preserved as-is.
+;; Internal owner index: (sub-id . bus) -> mutable subscription-info.
+(struct subscription-info (bb owner) #:mutable #:transparent)
 (define subscription-owners (make-hash))
 
-;; Subscribe to the event bus for blackboard updates.
-;; Resets the blackboard to empty before subscribing.
+(define (entry-info entry)
+  (hash-ref subscription-owners entry #f))
+
+;; Subscribe to the event bus for blackboard updates. #:owner names the
+;; session whose lifetime owns this registration; #:reset? is #f when adding
+;; a second registration for an already active blackboard.
 ;; Returns the subscription ID.
-(define (start-blackboard-subscriber! bus [bb (current-blackboard)])
-  (when bb
+(define (start-blackboard-subscriber! bus
+                                      [bb (current-blackboard)]
+                                      #:owner [owner #f]
+                                      #:reset? [reset? #t])
+  (when (and bb reset?)
     (reset-blackboard! bb))
   (define sub-id (subscribe! bus (make-blackboard-handler bb) #:filter blackboard-relevant-event?))
   (call-with-semaphore subscription-ownership-lock
                        (lambda ()
                          (define entry (cons sub-id bus))
-                         (hash-set! subscription-owners entry bb)
+                         (hash-set! subscription-owners entry (subscription-info bb owner))
                          (set-box! current-subscription
                                    (cons entry (or (unbox current-subscription) '())))))
   sub-id)
+
+;; Claim the pre-existing CLI registration for one session. Returns #t when a
+;; claim was made; #f when no unowned registration exists for this blackboard.
+(define (claim-blackboard-subscription! bb owner)
+  (call-with-semaphore subscription-ownership-lock
+                       (lambda ()
+                         (define entries (or (unbox current-subscription) '()))
+                         (define target
+                           (for/first ([entry (in-list entries)]
+                                       #:when (let ([info (entry-info entry)])
+                                                (and info
+                                                     (eq? (subscription-info-bb info) bb)
+                                                     (not (subscription-info-owner info)))))
+                             entry))
+                         (when target
+                           (set-subscription-info-owner! (entry-info target) owner))
+                         (and target #t))))
+
+(define (session-owns-blackboard-subscription? owner)
+  (call-with-semaphore subscription-ownership-lock
+                       (lambda ()
+                         (for/or ([entry (in-list (or (unbox current-subscription) '()))])
+                           (define info (entry-info entry))
+                           (and info (equal? (subscription-info-owner info) owner))))))
 
 ;; Create the subscriber handler with exception isolation.
 (define (make-blackboard-handler bb)
@@ -124,6 +156,8 @@
 ;; registrations this module created for `bb`. On a shared bus the closing
 ;; session is not the only owner, so neither a global stop nor stop(bus) is
 ;; safe. A #f owner (blackboard disabled) is a no-op.
+;; Legacy exact-blackboard teardown, retained for deployment tests and global
+;; cleanup. Session close must use the owner-scoped function below instead.
 (define (stop-blackboard-subscription! bb)
   (call-with-semaphore subscription-ownership-lock
                        (lambda ()
@@ -131,11 +165,28 @@
                          (define targeted
                            (if bb
                                (filter (lambda (e)
-                                         (eq? (hash-ref subscription-owners e #f) bb))
+                                         (let ([info (entry-info e)])
+                                           (and info (eq? (subscription-info-bb info) bb))))
                                        entries)
                                '()))
-                         (define remaining
-                           (filter (lambda (e) (not (memq e targeted))) entries))
+                         (define remaining (filter (lambda (e) (not (memq e targeted))) entries))
+                         (detach-entries! targeted)
+                         (set-box! current-subscription (and (pair? remaining) remaining))
+                         (void))))
+
+;; RKT-F2-R1 (#10123): detach exactly the registration owned by one session.
+;; Teardown never consults the ambient `current-blackboard`; an owner that has
+;; no registration is an idempotent no-op.
+(define (stop-blackboard-session-subscription! owner)
+  (call-with-semaphore subscription-ownership-lock
+                       (lambda ()
+                         (define entries (or (unbox current-subscription) '()))
+                         (define targeted
+                           (filter (lambda (e)
+                                     (let ([info (entry-info e)])
+                                       (and info (equal? (subscription-info-owner info) owner))))
+                                   entries))
+                         (define remaining (filter (lambda (e) (not (memq e targeted))) entries))
                          (detach-entries! targeted)
                          (set-box! current-subscription (and (pair? remaining) remaining))
                          (void))))
@@ -145,13 +196,19 @@
 ;; ============================================================
 
 (provide relevant-event-names
-         current-subscription)
+         current-subscription
+         claim-blackboard-subscription!
+         session-owns-blackboard-subscription?)
 
 (provide (contract-out [blackboard-relevant-event? (-> any/c boolean?)]
                        [event->reducer-hash (-> event? hash?)]
                        [start-blackboard-subscriber!
-                        (->* (event-bus?) (blackboard-container?) exact-nonnegative-integer?)]
+                        (->i ([bus event-bus?])
+                             ([bb blackboard-container?] #:owner [owner (or/c #f string? symbol?)]
+                                                         #:reset? [reset? boolean?])
+                             [result exact-nonnegative-integer?])]
                        [stop-blackboard-subscriber! (->* () (event-bus?) void?)]
                        [stop-blackboard-subscription! (-> (or/c blackboard-container? #f) void?)]
+                       [stop-blackboard-session-subscription! (-> (or/c string? symbol?) void?)]
                        [rebuild-blackboard-from-log!
                         (->* (path-string?) (blackboard-container?) blackboard-state?)]))
