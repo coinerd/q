@@ -1,10 +1,10 @@
-<!-- reconciled-at: v1.01.03 -->
+<!-- reconciled-for: milestone #904 / audit IDs #10126-#10129 -->
 # Architecture gate scope, policy and metric predicates (#10109, #10126-#10129)
 
-This document records the *live* architecture checks after the v1.01.03
-reconciliation. The historical v1.01.02 characterization is retained in the
-per-item disposition notes; each item now states what was corrected and which
-gate enforces it. Reproduce the claims with
+This document records the *live* architecture checks after the milestone #904
+reconciliation. The earlier characterization is retained in the per-item
+disposition notes; each item now states what was corrected and which gate
+enforces it. Reproduce the claims with
 
 ```
 raco test tests/test-arch-extraction.rkt tests/test-arch-boundaries.rkt
@@ -111,7 +111,7 @@ fixture cycles.
 
 ## Limits
 
-This is a reconciliation of named predicates at the v1.01.03 baseline. It does
+This is a reconciliation of named predicates at the milestone #904 baseline. It does
 not establish that the coarse `arch-report` layer table agrees with
 `dependency-policy.rktd`, that any layer is cycle-free, or that dynamic
 requires generated through expansion are statically visible. Those questions
