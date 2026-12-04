@@ -2,7 +2,8 @@
 
 Released 2026-12-04.
 
-> v1.01.04: bounded follow-up to v1.01.03 (milestone #904, issue #10136) from exact baseline
+> v1.01.04: bounded follow-up to v1.01.03 (milestone #904), tracked as release
+> milestone #905 / issue #10136, from exact baseline
 > `dfc248609a0f0ab16b4e741c8e7793dd0126074f`. Six adjudicated obligations were
 > resolved with real-path discriminating fixtures, minimal owner-local fixes,
 > and an independent exact-head review. All previously closed and disproven
