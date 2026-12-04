@@ -16,7 +16,8 @@
 (require racket/port
          racket/string
          racket/runtime-path
-         racket/list)
+         racket/list
+         "../../scripts/arch-extract.rkt")
 
 (provide extract-requires
          require-spec->paths
@@ -29,63 +30,9 @@
          rkt-files-in-recursive
          extract-parameters)
 
-;; ============================================================
-;; Read-based S-expression require parser
-;; ============================================================
-
-;; Extract all require-spec sub-forms from a source file.
-;; Returns a flat list of require-spec items (strings, symbols, or
-;; lists like (only-in "../tools/tool.rkt" ...)).
-;; Uses Racket's `read` for robust multi-line require parsing.
-;; ARC-F02 (#10067): fail closed — reader errors propagate so the
-;; architecture gates fail loudly; an unreadable file must never be
-;; silently interpreted as dependency-free.
-(define (extract-requires filepath)
-  (define src (file->string filepath))
-  ;; Skip #lang line, then read top-level forms
-  (define lines (string-split src "\n"))
-  (define rest
-    (string-join (if (string-prefix? (car lines) "#lang")
-                     (cdr lines)
-                     lines)
-                 "\n"))
-  (define forms (port->list read (open-input-string rest)))
-  (append* (for/list ([form forms])
-             (cond
-               [(and (pair? form)
-                     (memq (car form)
-                           '(require require/typed
-                                     require/typed/contract)))
-                ;; (require x y z) / (require/typed path spec ...) — cdr gives the specs
-                (cdr form)]
-               [else '()]))))
-
-;; Extract all string paths from a require-spec.
-;; ARC-F02 (#10067): the module path of (only-in mp ident ...),
-;; (except-in mp ident ...) and (rename-in mp [orig bind] ...) is the SECOND
-;; element; (prefix-in prefix mp) carries the module path as the LAST
-;; element. Nested module-path forms recurse to their innermost strings.
-(define (require-spec->paths spec)
-  (cond
-    [(string? spec) (list spec)]
-    [(symbol? spec) '()] ; e.g. racket/contract
-    [(pair? spec)
-     (case (car spec)
-       [(only-in except-in rename-in)
-        (if (pair? (cdr spec))
-            (require-spec->paths (cadr spec))
-            '())]
-       [(prefix-in)
-        (if (pair? (cdr spec))
-            (require-spec->paths (last spec))
-            '())]
-       [(require/typed require/typed/contract)
-        ;; (require/typed "path" spec ...) — module path is the second element
-        (if (and (pair? (cdr spec)) (string? (cadr spec)))
-            (list (cadr spec))
-            '())]
-       [else (append* (map require-spec->paths (cdr spec)))])]
-    [else '()]))
+;; Read-based require extraction is now shared with the CI arch report and
+;; the cycle gate via ../../scripts/arch-extract.rkt. Keeping one parser
+;; avoids the private-reader divergence recorded in #10127.
 
 ;; Check if any require spec imports from any of the given layer prefixes.
 (define (imports-from? req-specs layer-prefixes)
