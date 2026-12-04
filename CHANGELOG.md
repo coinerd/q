@@ -2,7 +2,7 @@
 
 Released 2026-12-04.
 
-> v1.01.04: bounded follow-up to v1.01.03 (#10136) from exact baseline
+> v1.01.04: bounded follow-up to v1.01.03 (milestone #904, issue #10136) from exact baseline
 > `dfc248609a0f0ab16b4e741c8e7793dd0126074f`. Six adjudicated obligations were
 > resolved with real-path discriminating fixtures, minimal owner-local fixes,
 > and an independent exact-head review. All previously closed and disproven
@@ -66,6 +66,10 @@ Released 2026-12-04.
 - This release only refreshes version surfaces, derived ownership/admission gates,
   and release notes. The carried `FLOW-F2-R1` contract-only disposition, excluded
   audit items, CL5 activation state, and historical `docs/reports/*` stay untouched.
+- No scheduler state was activated by this follow-up: comprehensive verification
+  remains activated as the authoritative policy, while production selective
+  verification, reduced verification, D5 adoption and CL5 research workflows remain
+  not activated.
 
 ## v1.01.03 — 2026-12-04
 
