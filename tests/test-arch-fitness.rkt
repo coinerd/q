@@ -559,7 +559,7 @@
   (for/list ([entry (in-list risk-note-entries)])
     (car entry)))
 
-;; ARC-F02-F03-R3 (v1.01.04 follow-up): the live gate predicate is shared with
+;; ARC-F02-F03-R3 (bounded follow-up): the live gate predicate is shared with
 ;; the temporary-fixture test below. Ranking is diagnostic only; every scanned
 ;; file is checked against the declared block threshold.
 (define (blocking-hotspots files notes)

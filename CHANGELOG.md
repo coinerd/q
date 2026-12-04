@@ -1,3 +1,72 @@
+## v1.01.04 — 2026-12-04
+
+Released 2026-12-04.
+
+> v1.01.04: bounded follow-up to v1.01.03 (#10136) from exact baseline
+> `dfc248609a0f0ab16b4e741c8e7793dd0126074f`. Six adjudicated obligations were
+> resolved with real-path discriminating fixtures, minimal owner-local fixes,
+> and an independent exact-head review. All previously closed and disproven
+> findings remain unchanged.
+
+### User-Visible Changes
+
+- A zero-argument stop of a blackboard subscriber now drains every registration
+  it owns, including entries inherited from shared or forked sessions, while a
+  bus-targeted stop remains owner-bounded. Owner-local teardown still uses the
+  scoped API (`RKT-F2-R1`).
+- The blackboard container box and semaphore are no longer public exports;
+  read-only snapshots and owner-scoped cleanup are the supported access paths
+  (`RKT-F2-R2`).
+- Composition-root and architecture reports share one read-based require
+  extractor and enforce every compound require target, so nested `begin` and
+  `module` forms can no longer hide a boundary violation (`ARC-F02-F03-R1`,
+  `ARC-F02-F03-R2`).
+- The hotspot gate scores every scanned file against the declared threshold and
+  no longer masks an over-threshold file by ranking it outside the top ten
+  (`ARC-F02-F03-R3`).
+- Canonical architecture documentation and selected dependency-policy sections
+  are checked for missing module paths, catching stale `.rkt`/`.rktd` references
+  before release (`ARC-F02-F03-R4`).
+
+### Breaking / Behavior Changes
+
+- `stop-blackboard-subscriber!` with no bus argument now stops all registrations
+  owned by that subscriber, not only entries created directly by it. Callers
+  that need bus-specific behavior must pass the bus explicitly.
+- Direct imports of `blackboard-container-box` and `blackboard-container-semaphore`
+  from `agent/blackboard.rkt` are no longer supported. Use the read-only snapshot
+  and owner-scoped cleanup APIs.
+- Architecture and documentation gates now fail on previously tolerated hidden
+  compound require targets, unranked over-threshold hotspots, and stale canonical
+  module paths.
+
+### Migration Notes
+
+- No configuration schema or CLI flag migration is required. Extension authors
+  using blackboard teardown should prefer `stop-blackboard-session-subscription!`
+  for owner-local cleanup and pass a bus only when a targeted stop is intended.
+- Local scripts that imported the removed blackboard container bindings must use
+  the supported snapshot accessors. No session-log or event-contract format changed.
+
+### Testing
+
+- Each obligation carried a deterministic red-first fixture against the real
+  production path, a minimal correction, and green discriminating controls.
+  Focused suites, `./qt quick --changed`, the architecture lane, and the
+  contract/import/protocol/metrics checks passed at the reviewed head.
+- Required sharded CI passed on exact implementation head
+  `2e4aaf73ecea52412ecec8c6e5214e2943b45c32` before merge. Local broad rehearsals
+  were not presented as complete PR verification.
+
+### Operational / Release
+
+- The implementation wave landed on `main` as squash commit
+  `a53b4dc5f975aa6eb4a97add6a0c7aa5808d1389`; full per-ID reconciliation evidence
+  was published before release preparation.
+- This release only refreshes version surfaces, derived ownership/admission gates,
+  and release notes. The carried `FLOW-F2-R1` contract-only disposition, excluded
+  audit items, CL5 activation state, and historical `docs/reports/*` stay untouched.
+
 ## v1.01.03 — 2026-12-04
 
 Released 2026-12-04.
