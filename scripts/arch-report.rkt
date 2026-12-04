@@ -20,7 +20,11 @@
          racket/list
          racket/file
          racket/match
-         json)
+         racket/runtime-path
+         json
+         "arch-extract.rkt")
+
+(define-runtime-path policy-path "../docs/architecture/dependency-policy.rktd")
 
 ;; ── Configuration ──
 
@@ -75,33 +79,10 @@
                       (or (regexp-match? #rx";;\\s*STABILITY:" src)
                           (regexp-match? #rx"#lang typed/racket" src))))
 
-(define (extract-requires filepath)
-  (with-safe-fallback '()
-                      (define src (file->string filepath))
-                      (define lines (string-split src "\n"))
-                      (define rest
-                        (string-join (if (string-prefix? (car lines) "#lang")
-                                         (cdr lines)
-                                         lines)
-                                     "\n"))
-                      (define forms (port->list read (open-input-string rest)))
-                      (append* (for/list ([form forms])
-                                 (cond
-                                   [(and (pair? form) (eq? (car form) 'require)) (cdr form)]
-                                   [else '()])))))
-
-(define (require-spec->paths spec)
-  (cond
-    [(string? spec) (list spec)]
-    [(symbol? spec) '()]
-    [(pair? spec)
-     (case (car spec)
-       [(only-in prefix-in rename-in except-in)
-        (if (and (pair? (cdr spec)) (string? (cadr spec)))
-            (list (cadr spec))
-            '())]
-       [else (append* (map require-spec->paths (cdr spec)))])]
-    [else '()]))
+;; Require extraction is shared with the fitness gate and test helpers via
+;; arch-extract.rkt (ARC-F02-F03-R2 #10126/#10127). The old private reader
+;; silently dropped require/typed and mis-read prefix-in, and swallowed
+;; reader errors; the shared reader handles those forms and fails closed.
 
 ;; ── Layer definitions ──
 
@@ -129,6 +110,66 @@
                         ("tools" . ("foundation" "core"))
                         ("runtime" . ("foundation" "core" "tools"))
                         ("interfaces" . ("foundation" "core" "tools" "runtime"))))
+
+;; ── Owner-approved Agent→LLM contract gate (#10128) ──
+
+(define policy (call-with-input-file policy-path read))
+(define agent-llm-policy (cdr (assoc 'agent-llm-contracts policy)))
+(define allowed-llm-modules (cdr (assoc 'allowed-modules agent-llm-policy)))
+(define allowed-llm-only-in (cdr (assoc 'allowed-only-in agent-llm-policy)))
+(define forbidden-llm-modules (cdr (assoc 'forbidden-modules agent-llm-policy)))
+
+(define (normalize-llm-path spec)
+  (define paths (require-spec->paths spec))
+  (and (pair? paths)
+       (let ([m (regexp-match #px"llm/[A-Za-z0-9_/-]+\\.rkt" (car paths))]) (and m (car m)))))
+
+(define (only-in-symbols spec)
+  (cond
+    [(and (pair? spec) (eq? (car spec) 'only-in)) (cddr spec)]
+    [(and (pair? spec) (eq? (car spec) 'prefix-in) (pair? (cdr spec))) (only-in-symbols (last spec))]
+    [(and (pair? spec)
+          (memq (car spec)
+                '(for-syntax for-template
+                             for-label
+                             for-meta)))
+     (append* (map only-in-symbols (cdr spec)))]
+    [else #f]))
+
+(define (agent-llm-spec-violation rel spec)
+  (define norm (normalize-llm-path spec))
+  (define symbols (only-in-symbols spec))
+  (cond
+    [(not norm) #f]
+    [(member norm forbidden-llm-modules) (list rel norm "forbidden-concrete-implementation")]
+    [(member norm allowed-llm-modules) #f]
+    [(and symbols
+          (pair? symbols)
+          (let ([entry (assoc norm allowed-llm-only-in)])
+            (and entry
+                 (andmap (lambda (s)
+                           (member (if (symbol? s)
+                                       (symbol->string s)
+                                       s)
+                                   (cdr entry)))
+                         symbols))))
+     #f]
+    [else (list rel norm "unapproved-agent-llm-import")]))
+
+(define (agent-llm-violations files)
+  (for*/list ([f (in-list files)]
+              [rel (in-value (relative-path f))]
+              #:when (string-prefix? rel "agent/")
+              [req (in-list (extract-requires f))]
+              [violation (in-value (agent-llm-spec-violation rel req))]
+              #:when violation)
+    violation))
+
+;; The coarse `arch-report` layer table is not the authoritative boundary
+;; policy. Its `..` target resolution is explicitly bounded to the historical
+;; cwd-relative behavior; authoritative boundary enforcement lives in
+;; tests/test-arch-boundaries.rkt and tests/test-arch-fitness.rkt using the
+;; shared parser and recursive scans. See docs/architecture/gate-scope.md.
 
 ;; ── Report generation ──
 
@@ -184,7 +225,11 @@
         'boundary-violations
         (length (filter values violations))
         'violation-details
-        (filter values violations)))
+        (filter values violations)
+        'agent-llm-violations
+        (length (agent-llm-violations files))
+        'agent-llm-violation-details
+        (agent-llm-violations files)))
 
 (define (path-only p)
   (define parts (string-split p "/"))
@@ -204,10 +249,15 @@
     (printf "  ⚠ ~a\n" d))
   (printf "Boundary violations: ~a\n" (hash-ref report 'boundary-violations))
   (for ([d (hash-ref report 'violation-details)])
-    (printf "  ✗ ~a → ~a (~a → ~a)\n" (first d) (second d) (third d) (fourth d))))
+    (printf "  ✗ ~a → ~a (~a → ~a)\n" (first d) (second d) (third d) (fourth d)))
+  (printf "Agent→LLM policy violations: ~a\n" (hash-ref report 'agent-llm-violations))
+  (for ([d (hash-ref report 'agent-llm-violation-details)])
+    (printf "  ✗ ~a → ~a (~a)\n" (first d) (second d) (third d))))
 
 (define (has-issues? report)
-  (or (> (hash-ref report 'oversized-modules) 0) (> (hash-ref report 'boundary-violations) 0)))
+  (or (> (hash-ref report 'oversized-modules) 0)
+      (> (hash-ref report 'boundary-violations) 0)
+      (> (hash-ref report 'agent-llm-violations) 0)))
 
 ;; ── Main ──
 

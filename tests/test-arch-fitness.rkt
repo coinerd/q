@@ -26,7 +26,8 @@
          rackunit/text-ui
          racket/string
          racket/file
-         "helpers/arch-utils.rkt")
+         "helpers/arch-utils.rkt"
+         "../scripts/arch-extract.rkt")
 
 ;; Load policy from single source of truth
 (define policy-path (build-path q-dir "docs" "architecture" "dependency-policy.rktd"))
@@ -133,7 +134,7 @@
 
     ;; ── Test 4: tui/ does not import from llm/ or tools/ ──────
     (test-case "tui/ does not import from llm/ or tools/"
-      (define tui-files (rkt-files-in "tui"))
+      (define tui-files (rkt-files-in-recursive "tui"))
       (define violations
         (for/list ([f (in-list tui-files)])
           (define reqs (extract-requires f))
@@ -150,7 +151,7 @@
     (test-case "extensions/ does not import from tui/"
       (define ext-files
         (filter (lambda (f) (not (member (path->string (file-name-from-path f)) ext-tui-exceptions)))
-                (rkt-files-in "extensions")))
+                (rkt-files-in-recursive "extensions")))
       (define violations
         (for/list ([f (in-list ext-files)])
           (define reqs (extract-requires f))
@@ -165,7 +166,7 @@
 
     ;; ── Test 6: llm/ does not import from runtime/, tools/, extensions/ ─
     (test-case "llm/ does not import from runtime/, tools/, or extensions/"
-      (define llm-files (rkt-files-in "llm"))
+      (define llm-files (rkt-files-in-recursive "llm"))
       (define forbidden-prefixes
         '("../runtime/" "../../runtime/"
                         "../tools/"
@@ -587,24 +588,27 @@
       (define all-files
         (append* (for/list ([d (in-list dirs-to-check)])
                    (rkt-files-in d))))
-      ;; Use top-N approach: only check the TOP 10 hotspots
+      ;; Threshold applies to every scanned file, not a top-ten window.
       (define scored-files
         (sort (for/list ([f (in-list all-files)])
                 (cons (path->string (find-relative-path (simplify-path q-dir) (simplify-path f)))
                       (compute-hotspot-score f)))
               >
               #:key cdr))
-      (define top-10 (take scored-files (min 10 (length scored-files))))
+      ;; ARC-METRIC-R2 (#10129): the declared threshold applies to every
+      ;; scanned file. Ranking is diagnostic only; it no longer selects the
+      ;; files subject to the block gate.
       (define blocking-hotspots
-        (for/list ([entry (in-list top-10)]
-                   #:when (not (member (car entry) risk-note-files)))
+        (for/list ([entry (in-list scored-files)]
+                   #:when (and (> (cdr entry) block-threshold)
+                               (not (member (car entry) risk-note-files))))
           entry))
       (when (not (null? blocking-hotspots))
-        (displayln (format "WARN: Top hotspots without risk-notes: ~a" blocking-hotspots)))
-      ;; v0.74.6: BLOCKING — top hotspots above block threshold must have risk-notes
+        (displayln
+         (format "WARN: Hotspots above ~a without risk-notes: ~a" block-threshold blocking-hotspots)))
       (check-equal? blocking-hotspots
                     '()
-                    (format "Top hotspots above ~a without risk-notes" block-threshold)))
+                    (format "Hotspots above ~a without risk-notes" block-threshold)))
 
     (test-case "Risk-note entries reference existing files"
       (for ([entry (in-list risk-note-entries)])
@@ -626,33 +630,18 @@
 ;; ════════════════════════════════════════════════════════════
 
 ;; Simple cycle detection: collect all local requires from .rkt files
-;; and build a directed graph, then DFS for back-edges.
+;; and build a directed graph, then DFS for back-edges. ARC-F02-F03-R2
+;; (#10126) replaces the historical regex with the shared read-based
+;; parser and includes nested nodes via rkt-files-in-recursive.
 
 (define (local-requires-of filepath)
-  (define content (file->string filepath))
-  ;; Audit-Fixture #10066 (ARC-F01): scan code only. Two corrections:
-  ;; 1. regexp-match* now selects the CAPTURE group (#:match-select cadr);
-  ;;    previously the whole match kept its enclosing quotes, resolve-dep
-  ;;    built quoted paths that never existed, and the gate silently
-  ;;    checked an empty graph.
-  ;; 2. Comment lines are stripped before scanning: prose mentions module
-  ;;    names (e.g. the submod note in tools/tool-struct.rkt) and must not
-  ;;    become false graph edges. Same convention as the session-store-tree
-  ;;    test-case below.
-  (define code-lines
-    (for/list ([line (in-list (string-split content "\n"))]
-               #:unless (string-prefix? (string-trim line) ";"))
-      line))
-  (define rx-pattern (byte-regexp #"\"([a-zA-Z0-9_./-]+\\.rkt)\""))
-  (define bs (string->bytes/utf-8 (string-join code-lines "\n")))
-  (for/list ([m (regexp-match* rx-pattern bs #:match-select cadr)])
-    (bytes->string/utf-8 m)))
+  (local-require-paths filepath))
 
 (define (resolve-dep from-path rel)
   (simplify-path (build-path (path-only from-path) rel)))
 
 (define (build-require-graph root-dir)
-  (define all-files (rkt-files-in root-dir))
+  (define all-files (rkt-files-in-recursive root-dir))
   (define graph (make-hash))
   (for ([f (in-list all-files)])
     (define rels (local-requires-of f))
@@ -687,9 +676,9 @@
 
 ;; ── Audit-Fixture #10066 (ARC-F01) probe helpers ────────────────
 ;; Temporary cycle/acyclic fixtures for the cycle gate. They run the
-;; ACTUAL pipeline (rkt-files-in -> build-require-graph -> find-cycles),
-;; so the probe directory must live under q-dir (rkt-files-in anchors
-;; every directory at q-dir and build-path rejects absolute elements).
+;; ACTUAL pipeline (rkt-files-in-recursive -> build-require-graph ->
+;; find-cycles), so the probe directory must live under q-dir (the helper
+;; anchors every directory at q-dir and build-path rejects absolute elements).
 ;; The gitignored tmp/ scratch area keeps the checkout clean; probes are
 ;; deleted after each test-case.
 (define (arch-cycle-probe-dir! template)
@@ -802,7 +791,54 @@
                       (check-equal? (find-cycles graph) '() "acyclic control must not be rejected"))
                     (lambda ()
                       (with-handlers ([exn:fail? void])
-                        (delete-directory/files probe-root)))))))
+                        (delete-directory/files probe-root)))))
+
+    ;; ARC-F01-R1 (#10126): nested nodes and semantic extraction. The gate
+    ;; must see requires inside nested directories and must not infer edges
+    ;; from quoted data or comments that merely look like module paths.
+    (test-case "Cycle gate sees a nested-directory cycle and rejects it"
+      (define probe-root (arch-cycle-probe-dir! "arch-cycle-nested-~a"))
+      (dynamic-wind void
+                    (lambda ()
+                      (define nested (build-path probe-root "sub"))
+                      (make-directory* nested)
+                      (define a (write-probe-file! nested "nested-a.rkt" '("nested-b.rkt")))
+                      (define b (write-probe-file! nested "nested-b.rkt" '("nested-a.rkt")))
+                      (define graph (build-require-graph (probe-rel-dir probe-root)))
+                      (check-true (hash-has-key? graph a) "nested node must be in the gate graph")
+                      (check-equal? (map path->string (hash-ref graph a 'missing))
+                                    (list (path->string b))
+                                    "nested cycle edge must be resolved")
+                      (check-equal? (length (find-cycles graph)) 1 "nested cycle must be rejected"))
+                    (lambda ()
+                      (with-handlers ([exn:fail? void])
+                        (delete-directory/files probe-root)))))
+
+    (test-case "Cycle gate uses semantic requires, not filename-looking comments/data"
+      (define probe-root (arch-cycle-probe-dir! "arch-cycle-semantic-~a"))
+      (dynamic-wind
+       void
+       (lambda ()
+         (define real (write-probe-file! probe-root "semantic-real.rkt" '()))
+         (define ghost (write-probe-file! probe-root "semantic-ghost.rkt" '()))
+         (define source (build-path probe-root "semantic-source.rkt"))
+         (display-to-file (string-append "#lang racket/base\n"
+                                         ";; (require \"semantic-ghost.rkt\")\n"
+                                         "(define note '(\"semantic-ghost.rkt\"))\n"
+                                         "(require \"semantic-real.rkt\")\n")
+                          source
+                          #:exists 'replace)
+         (check-equal? (local-requires-of source)
+                       '("semantic-real.rkt")
+                       "quoted/comment text must not become a dependency edge")
+         (define graph (build-require-graph (probe-rel-dir probe-root)))
+         (define deps (map path->string (hash-ref graph (simplify-path source) '())))
+         (check-equal? deps (list (path->string real)) "only the real require may be an edge")
+         (check-true (hash-has-key? graph (simplify-path ghost))
+                     "the ghost file is present so a false edge would be observable"))
+       (lambda ()
+         (with-handlers ([exn:fail? void])
+           (delete-directory/files probe-root)))))))
 
 (define v0747-suite
   (test-suite "v0.74.7-audit-closure"

@@ -131,7 +131,7 @@
                     (format "Unexpected upward imports in runtime/: ~a" actual-violations)))
 
     (test-case "TUI modules must not import from llm/, tools/"
-      (define tui-files (rkt-files-in "tui"))
+      (define tui-files (rkt-files-in-recursive "tui"))
       (define violations
         (for/list ([f (in-list tui-files)])
           (define reqs (extract-requires f))
