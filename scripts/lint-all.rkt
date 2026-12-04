@@ -104,6 +104,14 @@
   ;; that names nothing must not silently succeed as a zero-check run.
   ;; Every --only occurrence contributes tokens; an earlier flag must not
   ;; hide a later one (audit TEST-F04-N01 / #10112).
+  ;; An explicitly empty selector splits to no tokens; keep a sentinel empty
+  ;; token so validation rejects it instead of treating the occurrence as a
+  ;; no-op and silently running the checks named by earlier flags.
+  (define (selector-tokens raw)
+    (define tokens (string-split raw ","))
+    (if (null? tokens)
+        (list "")
+        tokens))
   (define only-names
     (let loop ([rest argv]
                [acc #f])
@@ -112,7 +120,7 @@
         [(string-prefix? (car rest) "--only=")
          (loop (cdr rest)
                (append (or acc '())
-                       (string-split (substring (car rest) (string-length "--only=")) ",")))]
+                       (selector-tokens (substring (car rest) (string-length "--only=")))))]
         [(string=? (car rest) "--only")
          (unless (pair? (cdr rest))
            ;; Audit-Fixture #10075 (TEST-F04 review): a trailing bare --only
@@ -121,7 +129,7 @@
            (eprintf "lint-all: --only requires a comma-separated check list~n")
            (eprintf "  known checks: ~a~n" (string-join (map car checks) ", "))
            (exit 1))
-         (loop (cddr rest) (append (or acc '()) (string-split (cadr rest) ",")))]
+         (loop (cddr rest) (append (or acc '()) (selector-tokens (cadr rest))))]
         [else (loop (cdr rest) acc)])))
   (when (list? only-names)
     (define known-names (map car checks))
