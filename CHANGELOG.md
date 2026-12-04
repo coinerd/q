@@ -72,6 +72,10 @@ Released 2026-12-04.
 - Publication uses the annotated `v1.01.03` tag and the hosted release workflow.
   The generator and verifier require the hosted producer run id and URL from
   top-level workflow env; local/dry-run bundles keep explicit sentinels.
+- Activation states in this release: comprehensive verification remains
+  activated as the authoritative policy; production selective verification,
+  reduced verification, D5 adoption and all CL5 research workflows remain
+  **not activated**. No scheduler state was activated by the audit follow-ups.
 
 ## v1.01.02 — 2026-12-03
 
