@@ -2,11 +2,11 @@
 
 Released 2026-12-05.
 
-> v1.02.00: Racket 9.3 CS becomes the primary runtime with the native
-> `http-conn` networking path, while the Racket 8.10 compatibility lane and
-> its reviewed package lock are retained. The release carries the three
-> network/runtime waves on `main` plus the version and release-surface
-> preparation for this tag.
+> v1.02.00: tracked as release milestone #906. Racket 9.3 CS becomes the
+> primary runtime with the native `http-conn` networking path, while the Racket
+> 8.10 compatibility lane and its reviewed package lock are retained. The
+> release carries the three network/runtime waves on `main` plus the version
+> and release-surface preparation for this tag.
 
 ### User-Visible Changes
 
@@ -67,6 +67,10 @@ Released 2026-12-05.
 - `docs/compatibility-matrix.md` records 8.10 as the minimum Racket version
   and 8.10 plus 9.3 CS as tested versions; the generated release manifest
   keeps `compatibility.min-racket` at 8.10.
+- No scheduler state was activated by this preparation: comprehensive
+  verification remains activated as the authoritative policy, while production
+  selective verification, reduced verification, D5 adoption and CL5 research
+  workflows remain not activated.
 
 ## v1.01.04 — 2026-12-04
 

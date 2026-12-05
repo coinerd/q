@@ -69,6 +69,7 @@
 (define hex-d (make-string 64 #\d))
 (define hex-e (make-string 64 #\e))
 (define hex-f (make-string 64 #\f))
+(define hex-0 (make-string 64 #\0))
 (define sha-a (make-string 40 #\a))
 (define sha-b (make-string 40 #\b))
 (define harness-sha (make-string 40 #\9))
@@ -89,6 +90,8 @@
           "x64"
           'racket-version
           "8.10"
+          'installer-sha256
+          hex-0
           'racket-executable-digest
           hex-a
           'lock-digest
@@ -580,7 +583,16 @@
                                                     (hasheq 'restore-ms "12")
                                                     (hasheq 'producer-manifest-digest hex-f)))])
                     (hash-merge att fields))
-                  (for/list ([key (in-list (hash-keys (identity-fields)))])
+                  (for/list ([key (in-list '(os os-image
+                                                arch
+                                                racket-version
+                                                installer-sha256
+                                                racket-executable-digest
+                                                lock-digest
+                                                resolved-set-digest
+                                                precompile-recipe-revision
+                                                policy-fingerprint
+                                                artifact-digest))])
                     (hash-set att 'identity (hash-set (identity-fields) key "different")))))
         (for ([bad (in-list mutations)])
           (define a (hash-set actions 'aggregate-attestation bad))

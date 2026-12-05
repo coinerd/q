@@ -816,7 +816,7 @@
                    "the expected run attempt must NOT be copied from the bundle (N4)")
       ;; the environment expectation is pinned to the nightly lane, not copied
       (check-false (string-contains? text "\"expected-environment\": $b[0].environment"))
-      (check-true (string-contains? text "\"racket_version\": \"8.10\""))
+      (check-true (string-contains? text "\"racket_version\": \"9.3\""))
       (check-true (string-contains? text "required-claim-ids"))
       (check-true (string-contains? text "claim:pr-ci:linux-fast-suite"))
       ;; the suite is skipped ONLY on a fail-closed reusable decision
