@@ -55,10 +55,13 @@ timeout, and cancellation. The status-EOF result remains distinct so the existin
 zero-byte, one-shot stale-reuse retry is unchanged. Header EOF and head timeout
 keep their existing surfaced errors. No automatic reconnection or replay was added.
 
-Regression test (`tests/test-conn-pool.rkt`): a silent response-head server proves
+Regression tests (`tests/test-conn-pool.rkt`): a silent response-head server proves
 that a 0.2 s `head-timeout` bounds the exchange, raises the existing status-line
-failure, and does not consume stale-reuse retry authority. Existing stale-reuse,
-header-EOF, framing, cancellation, and fd-leak tests remain in force.
+failure, and does not consume stale-reuse retry authority. The tests also assert that
+the worker custodian has no remaining managed threads, the entry is marked single-use,
+fault release closes its socket and increments fault-closes, and a cancelled requester
+leaves no worker behind. Existing stale-reuse, header-EOF, framing, cancellation, and
+fd-leak tests remain in force.
 
 Candidate bridge evidence (`bridge/results/bridge-candidates/SUMMARY.md`), mean
 req/s over three interleaved rounds: legacy 3404 / 2915 at c16/c32; uncorrected
@@ -69,7 +72,12 @@ single-head-worker strategy h was selected for production.
 
 Final frozen-matrix results with the production correction are in
 `final-deadline/r0.json`–`r2.json` (three interleaved full runs, each with legacy
-and prototype controls in the same harness). Integrated q-pool means:
+and prototype controls in the same harness). Command: `env PLTUSERHOME=/tmp/rkt93-user
+/tmp/rkt93/bin/racket -y .planning/v102-network-bench/bench.rkt --all --label integrated
+--iterations 12 --out <rN.json>`. The exact harness copy is
+`final-deadline/bench.rkt.txt` (SHA-256 `a7292d034b2f60b91752343d58981c1ecc9789493df01b9361d7bece84f6142a`);
+its only change from the committed `bench.rkt.txt` is the worktree runtime path
+`../../llm/conn-pool.rkt` in place of `../../q/llm/conn-pool.rkt`. Integrated q-pool means:
 
 | scenario | c | req/s | p50 | frozen req/s | frozen p50 |
 |---|---:|---:|---:|---:|---:|
@@ -87,7 +95,7 @@ and prototype controls in the same harness). Integrated q-pool means:
 Reliability rows: SSE 15/15 rows with zero errors and 60 body bytes per response;
 cancellation 15/15 rows with all cancels clean and zero stuck; malformed 15/15 rows
 detected; peer-close 15/15 rows surfaced the existing no-status-line error. The
-focused `tests/test-conn-pool.rkt` owner reports 30 passing tests after the change.
+focused `tests/test-conn-pool.rkt` owner reports 31 passing tests after the change.
 
 ## Reviewer finding dispositions
 
@@ -98,19 +106,22 @@ The complete retained `REQUEST_CHANGES` review of `e0096e2a7` is classified in
    addressed by the evidence-backed correction and the full frozen matrix above.
 2. Misleading machine-readable prototype/integrated labels — **evidence
    deficiency**, fixed at `8f0fa768d` with zero non-label data changes.
-3. Cancellation evidence gap — **evidence deficiency**, narrowed to worker-thread
-   cleanup and explicitly disclosed that connection retirement was not
-   instrumented in the earlier harness. The new production test and final matrix
-   strengthen thread cleanup evidence; socket-level retirement remains a known
-   limitation of the benchmark harness.
+3. Cancellation evidence gap — **evidence deficiency**. The earlier harness
+   disclosed that connection retirement was not instrumented. The new focused tests
+   now assert worker-custodian cleanup, fault marking, socket closure, and fault-close
+   accounting after both timeout and cancellation; the final matrix retains 100% clean
+   worker cancels with zero stuck cancels. This closes the evidence gap; socket-level
+   retirement is no longer inferred from benchmark rows alone.
 4. Provenance gap — **evidence deficiency**, fixed at `8f0fa768d` by committing
    harness and result copies. This document extends that provenance to the bridge
    and correction campaign.
 
 The same review found no confirmed production transport defect and confirmed the
 auto-reconnect-off, one-shot stale retry, no-silent-replay, and adapter fault-release
-behaviors. An independent exact-head adversarial review of the corrected head is
-required before acceptance.
+behaviors. A subsequent independent exact-head review of `88a6dd075` returned
+`REQUEST_CHANGES` for (a) the then-missing connection-retirement evidence, and (b)
+non-terminal GitHub checks. The evidence gap is closed by the regression tests above;
+mandatory CI must still reach a terminal passing state before acceptance.
 
 ## Final integrated outcome and recommendation
 
