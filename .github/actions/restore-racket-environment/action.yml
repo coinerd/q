@@ -11,7 +11,7 @@ inputs:
   racket-version:
     description: 'Racket version the artifact must have been built with'
     required: false
-    default: '8.10'
+    default: '9.3'
   installer-sha256:
     description: 'Published SHA-256 of the official installer archive'
     required: true

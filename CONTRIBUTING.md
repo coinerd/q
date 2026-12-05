@@ -5,7 +5,7 @@ Thank you for your interest in contributing to q!
 ## Getting Started
 
 ### Prerequisites
-- Racket 8.10+
+- Racket 9.3 CS (target); Racket 8.10 remains an explicit compatibility lane
 - Basic familiarity with Racket and functional programming
 
 ### Setup
@@ -13,6 +13,13 @@ Thank you for your interest in contributing to q!
 git clone https://github.com/coinerd/q.git
 cd q
 raco pkg install --auto
+```
+
+If you switch between Racket versions in the same checkout, remove stale
+`compiled/` directories before testing (Racket bytecode is version-specific):
+
+```bash
+find . -type d -name compiled -prune -exec rm -rf {} +
 ```
 
 ### Running Tests

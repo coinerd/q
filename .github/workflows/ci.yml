@@ -18,7 +18,7 @@ name: CI
 # freshness signal (docs/reports/PREPARED-ENV-BYTECODE-PINNING-v1.00.29.md).
 # W6 prepared-environment EXPANSION (spec §6 W4): the verified restore is
 # expanded to every ci.yml consumer whose environment profile is provably
-# identical to the fast-env producer tuple (Linux/x64/Racket 8.10/CS/full,
+# identical to the fast-env producer tuple (Linux/x64/Racket 9.3/CS/full,
 # same reviewed lock, same precompile recipe revision, same policy
 # knobs): smoke, the two workflows shards, release-dry-run,
 # gsd-governance, abstraction-audit and prepared-env-report join the
@@ -42,11 +42,11 @@ name: CI
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # Canonical SHA-256 of the official Racket 8.10 x64/full/CS Linux
+  # Canonical SHA-256 of the official Racket 9.3 x64/full/CS Linux
   # installer archive, shared by the prepared-environment producer
-  # (fast-env) and the guarded restore inside setup-racket. Mirrors
-  # .github/workflows/prepared-environment-pilot.yml.
-  INSTALLER_SHA_LINUX_8_10: '497f0f518fa4c5f8529269580a6a79366f21315af26cf3ed1ae8b47e05ceac72'
+  # (fast-env) and the guarded restore inside setup-racket. The explicit
+  # Racket 8.10 compatibility lane lives in full-regression.yml.
+  INSTALLER_SHA_LINUX_9_3: '30dc59d9b5af083eacf793253d35782c5231e8bfb7a7331fe32ccd9a41fd792f'
 
 on:
   push:
@@ -56,7 +56,7 @@ on:
   workflow_dispatch:
     inputs:
       racket-version:
-        description: 'Racket version override (e.g. 8.11, 8.12)'
+        description: 'Racket version override (e.g. 8.10, 9.3)'
         required: false
         default: ''
         type: string
@@ -124,7 +124,7 @@ jobs:
 
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
 
       - name: Workflow YAML validation
         run: racket scripts/ci/validate-workflows.rkt
@@ -147,7 +147,7 @@ jobs:
       # artifacts/proof-graph/v1.00.29-w6/consumers.json.
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
 
       - name: Run all lint checks
         run: racket scripts/lint-all.rkt
@@ -220,8 +220,8 @@ jobs:
       - uses: ./.github/actions/prepare-racket-environment
         id: prepare
         with:
-          racket-version: '8.10'
-          installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          racket-version: '9.3'
+          installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
           artifact-name: prepared-env-fast
           # W4 pilot (issue #9690): the SAME prepared artifact carries this
           # run's whole-checkout compiled root, but only while the lane is
@@ -260,7 +260,7 @@ jobs:
         if: always() && inputs.trial-id != ''
         shell: bash
         env:
-          RACKET_VERSION: '8.10'
+          RACKET_VERSION: '9.3'
           RECIPE_REVISION: 'trial-addon-relative-r2'
           POLICY_FINGERPRINT: 'addon-store-v2|pltaddon-explicit|no-workspace-bytecode'
         run: |
@@ -370,10 +370,10 @@ jobs:
       - uses: ./.github/actions/setup-racket
         id: setup
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
           prepared-environment: ${{ env.PREPARED_ENV }}
           prepared-artifact-name: prepared-env-fast
-          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
           # W4 pilot (issue #9690): only this consumer (the fast test shards)
           # opts into same-run compiled-root resolution, and only while the
           # lane gate above evaluates to 'auto'; 'off' leaves a restored root
@@ -440,7 +440,7 @@ jobs:
           racket scripts/ci/ci-recovery-trial.rkt emit-identity \
             --addon-store "$RUNNER_TEMP/prepared-env-download/addon-store" \
             --out "$RUNNER_TEMP/compiled-root-map/shard-${{ matrix.shard }}.identity.json" \
-            --lock-file ci/racket-package-lock.rktd --racket-version '8.10' \
+            --lock-file ci/racket-package-lock.rktd --racket-version '9.3' \
             --os "${{ runner.os }}" --os-image "${ImageOS:-unknown}:${ImageVersion:-unknown}" \
             --arch 'x64' --recipe-revision 'trial-addon-relative-r2' \
             --policy-fingerprint 'addon-store-v2|pltaddon-explicit|no-workspace-bytecode'
@@ -570,7 +570,7 @@ jobs:
             --created-at-utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --fast-env-producer-result "${{ needs.fast-env.result }}" \
             --prepared-artifact-name "prepared-env-fast" \
-            --installer-sha256 "${{ env.INSTALLER_SHA_LINUX_8_10 }}" \
+            --installer-sha256 "${{ env.INSTALLER_SHA_LINUX_9_3 }}" \
             "${root_args[@]}" \
             --eager-setup-seconds "${{ steps.setup.outputs.eager-setup-seconds }}" \
             --cache-state "${{ steps.setup.outputs.cache-state }}" \
@@ -734,10 +734,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: '8.10'
+          racket-version: '9.3'
           prepared-environment: ${{ env.PREPARED_ENV }}
           prepared-artifact-name: prepared-env-fast
-          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
       - name: Download shard restore records
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -775,7 +775,7 @@ jobs:
   # green only when every fast shard AND the platform checks passed, so
   # it is the single producer of the fast-suite proof bundle. The
   # scheduled nightly test job may then REUSE this proof at the same SHA
-  # (same selection, same ubuntu-latest/racket-8.10 environment, same
+  # (same selection, same ubuntu-latest/racket-9.3 environment, same
   # strictness — W0 exact_duplicate dup-01) instead of re-executing the
   # identical suite. The bundle is evidence, not a cached exit code: the
   # consumer re-validates it fail-closed (validator steps 1-15) and runs
@@ -839,7 +839,7 @@ jobs:
         run: |
           set -euo pipefail
           addon_base="$HOME/.cache/q-racket-addon"
-          addon_path="$addon_base/${{ github.event.inputs.racket-version || '8.10' }}"
+          addon_path="$addon_base/${{ github.event.inputs.racket-version || '9.3' }}"
           echo "PLTADDONDIR=$addon_base" >> "$GITHUB_ENV"
           echo "addon_path=$addon_path" >> "$GITHUB_OUTPUT"
       - name: Restore locked Racket user package store
@@ -847,7 +847,7 @@ jobs:
         with:
           path: ${{ steps.racket-store.outputs.addon_path }}
           key: >-
-            racket-addon-v2-${{ runner.os }}-x64-cs-full-${{ github.event.inputs.racket-version || '8.10' }}-
+            racket-addon-v2-${{ runner.os }}-x64-cs-full-${{ github.event.inputs.racket-version || '9.3' }}-
             ${{ hashFiles('info.rkt', 'ci/racket-package-lock.rktd') }}
       - name: Install Racket (pinned)
         uses: Bogdanp/setup-racket@2466913449df77df2bad149d1f2fc4e1ea4795dd
@@ -855,7 +855,7 @@ jobs:
           architecture: 'x64'
           distribution: 'full'
           variant: 'CS'
-          version: ${{ github.event.inputs.racket-version || '8.10' }}
+          version: ${{ github.event.inputs.racket-version || '9.3' }}
       - name: Download fast-suite shard results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -954,7 +954,7 @@ jobs:
           {
             "created_at": "@@CREATED_AT@@",
             "workflow_path": ".github/workflows/ci.yml",
-            "environment_class": "linux-racket-8.10-fast",
+            "environment_class": "linux-racket-9.3-fast",
             "attestation_digest": "@@CHECKOUT_SHA@@",
             "allowed_consumers": ["workflow:nightly.yml:test"],
             "denied_consumers": [],
@@ -973,7 +973,7 @@ jobs:
                 "claim_id": "claim:pr-ci:linux-fast-suite",
                 "claim_version": 1,
                 "proof_class": "fast",
-                "required_environment_class": "linux-racket-8.10-fast",
+                "required_environment_class": "linux-racket-9.3-fast",
                 "gate_class": "required",
                 "result": "pass"
               }
@@ -999,7 +999,7 @@ jobs:
               "os_version": "24.04",
               "runner_image": "ubuntu-24.04",
               "architecture": "x86_64",
-              "racket_version": "8.10",
+              "racket_version": "9.3",
               "racket_executable_digest": "@@RACKET_EXEC_SHA@@",
               "racket_installer_digest": "@@RECIPE_SHA@@",
               "package_lock_digest": "@@LOCK_SHA@@",
@@ -1163,7 +1163,7 @@ jobs:
           restore-keys: ${{ runner.os }}-racket-packages-
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -not -path './tests/metadata-discovery/fixture/*' -exec rm -rf {} + 2>/dev/null || true
@@ -1230,7 +1230,7 @@ jobs:
   # dispatch, same version identity, real fast-lane invocation, retained
   # log/JSON evidence. The version-indexed package lock (schema-revision 2)
   # still accepts 8.11; its selection matrix is pinned by
-  # tests/ci/verify-lock-selection-test.rkt (8.10 accepted / 8.11 accepted /
+  # tests/ci/verify-lock-selection-test.rkt (8.10 accepted / 8.11 accepted / 9.3 accepted /
   # 8.12 rejected). KNOWN-RED history: the v1.00.11 W0 comment described a
   # single-runtime lock that v1.00.11 W1 replaced — that block is gone with
   # the job it described.
@@ -1258,7 +1258,7 @@ jobs:
           restore-keys: racket-pkgs-security-
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -not -path './tests/metadata-discovery/fixture/*' -exec rm -rf {} + 2>/dev/null || true
@@ -1330,10 +1330,10 @@ jobs:
           restore-keys: racket-pkgs-release-
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
           prepared-environment: ${{ env.PREPARED_ENV }}
           prepared-artifact-name: prepared-env-fast
-          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
 
       - name: Build tarball (dry-run)
         run: |
@@ -1398,10 +1398,10 @@ jobs:
           restore-keys: racket-pkgs-smoke-${{ matrix.os }}-
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
           prepared-environment: ${{ env.PREPARED_ENV }}
           prepared-artifact-name: prepared-env-fast
-          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -not -path './tests/metadata-discovery/fixture/*' -exec rm -rf {} + 2>/dev/null || true
@@ -1457,10 +1457,10 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
           prepared-environment: ${{ env.PREPARED_ENV }}
           prepared-artifact-name: prepared-env-fast
-          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -not -path './tests/metadata-discovery/fixture/*' -exec rm -rf {} + 2>/dev/null || true
@@ -1547,10 +1547,10 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
           prepared-environment: ${{ env.PREPARED_ENV }}
           prepared-artifact-name: prepared-env-fast
-          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
 
       - name: Validate machine-checkable wave evidence
         shell: bash
@@ -1616,10 +1616,10 @@ jobs:
           restore-keys: racket-pkgs-audit-
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
           prepared-environment: ${{ env.PREPARED_ENV }}
           prepared-artifact-name: prepared-env-fast
-          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_8_10 }}
+          prepared-installer-sha256: ${{ env.INSTALLER_SHA_LINUX_9_3 }}
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -not -path './tests/metadata-discovery/fixture/*' -exec rm -rf {} + 2>/dev/null || true
@@ -1647,7 +1647,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: ${{ github.event.inputs.racket-version || '8.10' }}
+          racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
 
       - name: Run fast suite with gate evidence
         run: |

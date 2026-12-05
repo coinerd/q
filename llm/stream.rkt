@@ -11,6 +11,7 @@
          racket/generator
          racket/hash
          json
+         openssl
          "model.rkt"
          "request-policy.rkt"
          racket/port
@@ -577,13 +578,14 @@
          [else (find-nl (add1 i))])))
    ;; Zero-timeout liveness probe (BUG-0019 ladder option 1).
    ;; Returns 'data | 'dead | 'clean-eof | 'inconclusive.
+   ;; v1.02.00 W1: EOF is not marked consumed here; the caller decides
+   ;; whether an SSL EOF after partial data is an unclean FIN or a clean
+   ;; shutdown. This keeps 8.10 unchanged and preserves plain-pipe EOF.
    (define (probe-port!)
      (with-handlers ([exn:fail:network? (lambda (_e) 'dead)])
        (define r (sync/timeout 0 (read-bytes-avail!-evt chunk-buf port)))
        (cond
-         [(eof-object? r)
-          (set-box! eof-seen? #t)
-          'clean-eof]
+         [(eof-object? r) 'clean-eof]
          [(not r) 'inconclusive]
          [(and (real? r) (> r 0))
           (stash-bytes! r)
@@ -603,6 +605,21 @@
              data-received?
              content-chars
              elapsed-ms)))
+   ;; v1.02.00 W1 (Racket 9.3): an SSL port that reports EOF before
+   ;; [DONE], after at least one data chunk, is the 9.3 rendering of the
+   ;; 8.10 unclean-FIN network exception. Raise the SAME structured
+   ;; exception; do not change its fields. Plain-pipe EOF and 8.10 remain
+   ;; clean, and a pending complete line is always delivered first.
+   (define racket-93-eof-peer-close? (string=? (version) "9.3"))
+   (define (handle-eof! phase data-received? content-chars)
+     (define next-line (pending-line!))
+     (cond
+       [next-line next-line]
+       [(and racket-93-eof-peer-close? (ssl-port? port) data-received?)
+        (raise-peer-closed! phase data-received? content-chars)]
+       [else
+        (set-box! eof-seen? #t)
+        eof]))
    ;; Wait up to wait-secs for the next complete SSE line.
    ;; Returns: a complete line string, the eof object (clean
    ;; end-of-stream), or 'timeout (idle window exhausted with the
@@ -618,6 +635,7 @@
               ;; before the caller raises the phase timeout.
               (case (probe-port!)
                 [(dead) (raise-peer-closed! phase data-received? content-chars)]
+                [(clean-eof) (handle-eof! phase data-received? content-chars)]
                 [else 'timeout])]
              [else
               (define slice-start-ms (current-inexact-milliseconds))
@@ -628,19 +646,13 @@
                   (sync/timeout (min remaining probe-secs) (read-bytes-avail!-evt chunk-buf port))))
               (define consumed-secs (/ (- (current-inexact-milliseconds) slice-start-ms) 1000.0))
               (cond
-                [(eof-object? r)
-                 ;; Clean TLS shutdown (close_notify) or plain-pipe
-                 ;; EOF: normal end-of-stream, NOT an error.
-                 (set-box! eof-seen? #t)
-                 (or (pending-line!) eof)]
+                [(eof-object? r) (handle-eof! phase data-received? content-chars)]
                 [(not r)
                  ;; Slice expired silently: probe for a dead
                  ;; transport before burning the next slice.
                  (case (probe-port!)
                    [(dead) (raise-peer-closed! phase data-received? content-chars)]
-                   [(clean-eof)
-                    (set-box! eof-seen? #t)
-                    (or (pending-line!) eof)]
+                   [(clean-eof) (handle-eof! phase data-received? content-chars)]
                    [else (loop (max 0 (- remaining (min consumed-secs remaining))))])]
                 [else
                  (stash-bytes! r)
@@ -651,13 +663,18 @@
    (define (drain-nonblocking!)
      (let drain ()
        (unless (unbox eof-seen?)
-         (when (memq (probe-port!) '(data clean-eof))
-           (let push ()
-             (define l (pending-line!))
-             (when l
-               (buf-push! (list l))
-               (push)))
-           (drain)))))
+         (case (probe-port!)
+           [(data clean-eof)
+            (let push ()
+              (define l (pending-line!))
+              (when l
+                (buf-push! (list l))
+                (push)))
+            ;; EOF is left for pump!/handle-eof! to classify: on 9.3 an
+            ;; SSL EOF after data is peer-closed, otherwise clean.
+            (unless (eq? (probe-port!) 'clean-eof)
+              (drain))]
+           [else (void)]))))
    (let loop ([first-read? #t]
               [consecutive-empty 0]
               [seen-content? #f]

@@ -90,7 +90,8 @@ For the current security model, feature gates (`mas.mcp.enabled`, `mas.mcp.serve
 ### Install
 
 ```bash
-# 1. Install Racket 8.10+ from https://racket-lang.org
+# 1. Install Racket 9.3 CS from https://racket-lang.org
+#    (Racket 8.10 remains an explicit compatibility lane)
 
 # 2. Clone q
 git clone https://github.com/coinerd/q.git
