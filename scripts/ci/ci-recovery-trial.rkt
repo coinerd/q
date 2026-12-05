@@ -54,7 +54,7 @@
          (file "../../util/sha256.rkt"))
 
 ;; The identity manifest is emitted through the evidence owner's own CLI so
-;; the prepared-env-identity@1 canonical shape (schema, artifact identity,
+;; the prepared-env-identity@2 canonical shape (schema, artifact identity,
 ;; field order) has exactly one implementation.
 (define-runtime-path prepared-env-report-script "prepared-env-report.rkt")
 
@@ -284,7 +284,8 @@
 ;; ------------------------------------------------------------- emit-identity
 
 ;; Producer-side W6 identity for the trial envelope (the same ten dimensions
-;; the consumer-side setup-racket gate derives, observed HERE from the
+;; plus artifact digest that the consumer-side setup-racket gate derives,
+;; observed HERE from the
 ;; producer job's real bytes: the lock file, the resolved racket executable
 ;; and the staged addon store). The manifest itself is written by the W1
 ;; CLI (--identity-emit), so its canonical shape stays single-sourced.
@@ -311,6 +312,7 @@
                        #:out out
                        #:lock-file lock-file
                        #:racket-version racket-version
+                       #:installer-sha256 installer-sha256
                        #:os os
                        #:os-image os-image
                        #:arch arch
@@ -321,13 +323,14 @@
     (error 'ci-recovery-trial "emit-identity: no staged addon-store under ~a" stage))
   (unless (and (file-exists? lock-file)
                (non-empty-string? racket-version)
+               (non-empty-string? installer-sha256)
                (non-empty-string? os)
                (non-empty-string? os-image)
                (non-empty-string? arch)
                (non-empty-string? recipe-revision)
                (non-empty-string? policy-fingerprint))
     (error 'ci-recovery-trial "emit-identity: missing required identity input"))
-  (define racket-exe (find-executable-path "racket"))
+  (define racket-exe (find-system-path 'exec-file))
   (unless racket-exe
     (error 'ci-recovery-trial "emit-identity: no racket executable on PATH"))
   (define exec-digest (sha256-hex (file->bytes racket-exe)))
@@ -346,6 +349,8 @@
           arch
           "--racket-version"
           racket-version
+          "--installer-sha256"
+          installer-sha256
           "--racket-executable-digest"
           exec-digest
           "--lock-digest"
@@ -362,7 +367,7 @@
           "prepared-env-fast"))
   (define code
     (parameterize ([current-output-port (current-error-port)])
-      (apply system*/exit-code (find-executable-path "racket") argv)))
+      (apply system*/exit-code (find-system-path 'exec-file) argv)))
   (unless (zero? code)
     (error 'ci-recovery-trial "emit-identity: --identity-emit failed with exit code ~a" code))
   0)
@@ -749,7 +754,7 @@
               #:when (and (file-exists? p) (equal? (file-name-from-path p) (string->path name))))
     p))
 
-;; The shard's OWN measured identity: the canonical prepared-env-identity@1
+;; The shard's OWN measured identity: the canonical prepared-env-identity@2
 ;; manifest the consumer-side setup-racket emitted (via --identity-emit) from
 ;; the RESTORED environment of THIS shard, captured into the per-shard map
 ;; artifact as shard-<n>.identity.json. This is what the strict assessor
@@ -989,7 +994,7 @@
              (let ([state (hash-ref attestation 'state #f)])
                (and (non-empty-string? state) (not (member state '("unknown" "unavailable")))))
              (let ([identity (hash-ref attestation 'identity #f)])
-               (and (hash? identity) (= (hash-count identity) 10)))
+               (and (hash? identity) (= (hash-count identity) 11)))
              (hex-digest? (hash-ref attestation 'producer-manifest-digest #f)))
         "verified-restore"]
        [(equal? result "failure") "cold-fallback"]
@@ -1066,7 +1071,8 @@
     (eprintf "  ci-recovery-trial.rkt bind-producer --stage DIR --out F\n")
     (eprintf
      "  ci-recovery-trial.rkt emit-identity --stage DIR --out F --lock-file F --racket-version V\n")
-    (eprintf "      --os OS --os-image IMG --arch A --recipe-revision R --policy-fingerprint PF\n")
+    (eprintf "      --installer-sha256 H --os OS --os-image IMG --arch A --recipe-revision R\n")
+    (eprintf "      --policy-fingerprint PF\n")
     (eprintf
      "  ci-recovery-trial.rkt stamp-producer-manifest --shard N --out F --prepared-download DIR [--compiled-root DIR]\n")
     (eprintf
@@ -1118,6 +1124,7 @@
                       #:lock-file (or (flag rest "--lock-file")
                                       (usage-fail "emit-identity requires --lock-file F"))
                       #:racket-version (or (flag rest "--racket-version") "")
+                      #:installer-sha256 (or (flag rest "--installer-sha256") "")
                       #:os (or (flag rest "--os") "")
                       #:os-image (or (flag rest "--os-image") "")
                       #:arch (or (flag rest "--arch") "")

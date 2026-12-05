@@ -553,6 +553,7 @@
          (for/and ([key (in-list '(os os-image
                                       arch
                                       racket-version
+                                      installer-sha256
                                       racket-executable-digest
                                       lock-digest
                                       resolved-set-digest

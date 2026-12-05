@@ -43,6 +43,7 @@
 (define sha40-b "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 (define digest-d "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
 (define digest-c "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+(define digest-e "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
 
 ;; ------------------------------------------------------------ helpers
 
@@ -70,7 +71,7 @@
                    [current-error-port se])
       (apply
        system*/exit-code
-       (find-executable-path "racket")
+       (find-system-path 'exec-file)
        (list (path->string (build-path repo-root "scripts" "ci" "ci-recovery-benchmark-report.rkt"))
              "--envelopes"
              (path->string envelopes-path)
@@ -97,7 +98,7 @@
   (define (invoke . args)
     (parameterize ([current-output-port (open-output-string)]
                    [current-error-port (open-output-string)])
-      (apply system*/exit-code (find-executable-path "racket") cli args)))
+      (apply system*/exit-code (find-system-path 'exec-file) cli args)))
   (check-equal? (invoke) 2)
   (check-equal? (invoke "validate-dispatch"
                         "--trial-id"
@@ -130,6 +131,8 @@
           "x64"
           'racket-version
           "8.10"
+          'installer-sha256
+          digest-e
           'racket-executable-digest
           digest-c
           'lock-digest
@@ -339,7 +342,7 @@
                    (values k (hash-ref binding k))))
   (write-jsexpr! (build-path dir "identity-manifest.json")
                  (hasheq 'schema
-                         "prepared-env-identity@1"
+                         "prepared-env-identity@2"
                          'artifact-name-base
                          "prepared-env-fast"
                          'artifact-identity
@@ -354,7 +357,7 @@
 (define (write-shard-identity! maps-shard-dir sid #:fields [fields identity-fields])
   (write-jsexpr! (build-path maps-shard-dir (format "shard-~a.identity.json" sid))
                  (hasheq 'schema
-                         "prepared-env-identity@1"
+                         "prepared-env-identity@2"
                          'artifact-name-base
                          "prepared-env-fast"
                          'artifact-identity
@@ -854,7 +857,7 @@
     (define binding (build-path dir "binding.json"))
     (check-equal? (parameterize ([current-output-port (open-output-string)]
                                  [current-error-port (open-output-string)])
-                    (system*/exit-code (find-executable-path "racket")
+                    (system*/exit-code (find-system-path 'exec-file)
                                        (build-path repo-root "scripts/ci/ci-recovery-trial.rkt")
                                        "bind-producer"
                                        "--stage"
@@ -892,7 +895,7 @@
       (parameterize ([current-output-port (open-output-string)]
                      [current-error-port (open-output-string)])
         (apply system*/exit-code
-               (find-executable-path "racket")
+               (find-system-path 'exec-file)
                (build-path repo-root "scripts/ci/ci-recovery-trial.rkt")
                (append (list "emit-identity"
                              "--out"
@@ -901,6 +904,8 @@
                              (path->string lock)
                              "--racket-version"
                              "8.10"
+                             "--installer-sha256"
+                             digest-e
                              "--os"
                              "Linux"
                              "--os-image"
@@ -937,6 +942,7 @@
                                 #:out out
                                 #:lock-file lock-file
                                 #:racket-version "8.10"
+                                #:installer-sha256 digest-e
                                 #:os "Linux"
                                 #:os-image "ubuntu24:test"
                                 #:arch "x64"
@@ -947,6 +953,7 @@
                                  #:out out
                                  #:lock-file lock-file
                                  #:racket-version "8.10"
+                                 #:installer-sha256 digest-e
                                  #:os "Linux"
                                  #:os-image "ubuntu24:test"
                                  #:arch "x64"
@@ -955,9 +962,10 @@
                   0)
     ;; the W1 canonical shape, with THIS store's real bytes hashed
     (define manifest (read-json-file out))
-    (check-equal? (hash-ref manifest 'schema) "prepared-env-identity@1")
+    (check-equal? (hash-ref manifest 'schema) "prepared-env-identity@2")
     (define fields (hash-ref manifest 'fields))
     (check-equal? (hash-ref fields 'lock-digest) (sha256-hex (file->bytes lock-file)))
+    (check-equal? (hash-ref fields 'installer-sha256) digest-e)
     (check-equal? (hash-ref fields 'resolved-set-digest)
                   (hash-ref fields 'artifact-digest)
                   "artifact-digest mirrors the resolved set (same recipe as setup-racket)")
@@ -1182,7 +1190,7 @@
 
   (test-case "real aggregate CLI missing restore outputs emits valid unknown JSON"
     (define out (build-path tmp-base "aggregate-missing.json"))
-    (define racket-exe (find-executable-path "racket"))
+    (define racket-exe (find-system-path 'exec-file))
     (check-equal? (parameterize ([current-output-port (open-output-string)]
                                  [current-error-port (open-output-string)]
                                  [current-environment-variables (make-environment-variables)])
@@ -1203,7 +1211,7 @@
       (parameterize ([current-output-port (open-output-string)]
                      [current-error-port (open-output-string)])
         (apply system*/exit-code
-               (find-executable-path "racket")
+               (find-system-path 'exec-file)
                (build-path repo-root "scripts/ci/ci-recovery-trial.rkt")
                (append (list "collect")
                        (append-map

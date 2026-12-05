@@ -1,3 +1,77 @@
+## v1.02.00 — 2026-12-05
+
+Released 2026-12-05.
+
+> v1.02.00: tracked as release milestone #906. Racket 9.3 CS becomes the
+> primary runtime with the native `http-conn` networking path, while the Racket
+> 8.10 compatibility lane and its reviewed package lock are retained. The
+> release carries the three network/runtime waves on `main` plus the version
+> and release-surface preparation for this tag.
+
+### User-Visible Changes
+
+- Connections are pooled with the built-in `http-conn`, and pooled responses
+  no longer silently replay an automatic retry after a connection failure.
+- A silent response head is bounded by a single deadline; a cancelled head
+  worker retires instead of leaving a pooled connection pending.
+- Plain-pipe EOF after partial data retains the peer-close parity behavior
+  established with the 9.3 baseline.
+
+### Features
+
+- Racket 9.3 CS is the primary runtime target; Racket 8.10 remains a
+  reviewed compatibility lane with its own lock entry and lock digest.
+- The prepared-environment identity includes selected-entry lock digests and
+  the exact installer SHA-256, so differing runtime selections cannot share
+  one cache identity.
+
+### Bug Fixes
+
+- Removed runtime entries are no longer promoted from another entry's package
+  table: a request for a version absent from the lock is rejected with the
+  available entries named.
+- The lock verifier uses the active Racket executable rather than an
+  unrelated executable found on `PATH`, preventing compiled-artifact
+  mismatches between runtime lanes.
+
+### Breaking / Behavior Changes
+
+- The package lock retains two reviewed runtime entries (8.10 and 9.3); the
+  former 8.11 entry is gone. Requests for 8.11 now fail closed.
+- Pooled `http-conn` clients have automatic reconnect disabled and surface a
+  failed request instead of replaying it implicitly.
+
+### Migration Notes
+
+- Use Racket 9.3 CS for the primary development and CI lane; use the
+  retained 8.10 entry only for compatibility checks. Callers relying on an
+  8.11 lock entry must select a reviewed runtime.
+- Code that relied on implicit pooled retries must handle the failed
+  response and issue an explicit retry if one is wanted.
+
+### Testing
+
+- Focused owner tests cover peer-close parity, pooled `http-conn` behavior,
+  head-deadline cancellation, lock selection, and prepared-environment
+  identity. Version, documentation-freshness, release-note, expectation,
+  lint-alignment, and release dry-run gates were run against this surface.
+- The comprehensive sharded CI remains the authoritative broad regression
+  gate; local focused runs are not presented as full PR verification.
+
+### Operational / Release
+
+- This wave refreshes the canonical version, package metadata, README
+  version surfaces, synced documentation, compatibility matrix, quick
+  admission record, and release notes. No release tag was created by this
+  preparation.
+- `docs/compatibility-matrix.md` records 8.10 as the minimum Racket version
+  and 8.10 plus 9.3 CS as tested versions; the generated release manifest
+  keeps `compatibility.min-racket` at 8.10.
+- No scheduler state was activated by this preparation: comprehensive
+  verification remains activated as the authoritative policy, while production
+  selective verification, reduced verification, D5 adoption and CL5 research
+  workflows remain not activated.
+
 ## v1.01.04 — 2026-12-04
 
 Released 2026-12-04.

@@ -1,16 +1,71 @@
 {
- "schema": "ci-topology/dag-checkpoint@1",
- "wave": "v1.00.26-w2",
- "label": "fast-env starts after lightweight lint, concurrent with lint-quality",
- "repository": "coinerd/q",
  "captured_at": "2026-09-06T23:58:00Z",
  "description": "same-SHA before/after needs-edge checkpoint for the W2 resequencing: the fast-env prepared-environment producer keeps a single needs edge into the lightweight lint job and runs concurrently with lint-quality; the manifest/OS/Racket/lockfile verification steps and the loud fallback are byte-identical. This is a topology checkpoint, not a cohort.",
- "provenance": {
-  "before": "artifacts/ci-topology/v1.00.26-w0/graph-snapshot.json#timing_baseline (measured run, head_sha c6ee39e43025cc49202a27084aed459221dac43c)",
-  "after": "derived shape projection at the SAME head SHA under the explicit W2 edge (fast-env needs: [lint] against the lightweight lint); per-job times inherited from the W1 split-topology projection because the W2 change makes the scheduling intent explicit without altering the split graph",
-  "branch": "campaign/v1.00.26-w2",
-  "base": "campaign/v1.00.26-w1 @ 6e9d2bac9e5b9c99277636661e357479a0ee988c",
-  "edges_recorded_from": ".github/workflows/ci.yml (the W2-relevant subgraph of the live needs edges at this commit; the full graph remains pinned by the W0/W1 tests)"
+ "fast_env_verification_contract": {
+  "loud_fallback": [
+   "::warning::prepared-environment restore failed or mismatched",
+   "REBUILT",
+   "needs.fast-env.result"
+  ],
+  "note": "re-stamped by v1.00.30 W0 (BUG-0073): set -o pipefail added before the step-summary tee in the pack-size step; manifest/OS/Racket/lockfile verification steps and the guarded restore action unchanged",
+  "pinned_dimensions": [
+   "manifest.rkt emit",
+   "manifest.rkt verify",
+   "lock_digest",
+   "::error::",
+   "exit 1"
+  ],
+  "prepare_action": ".github/actions/prepare-racket-environment/action.yml",
+  "prepare_action_round_c_note": "repair round C (link-lane fix + producer lock-closure): the pack step's compile recipe now derives the raco setup package list from ci/racket-package-lock.rktd via racket -e (runtimes -> (version) -> packages, string-sorted) instead of the hardcoded q fmt pair, so producer setup covers exactly the reviewed lock graph (fmt is inside the lock), and the addon cache key bumped racket-addon-v3 to racket-addon-v4 because the produced store content changes. Amended within round C before merge: the lock_pkgs racket -e capture uses displayln rather than the bare -e value print, because racket -e prints the string's REPRESENTATION (with quote characters) and raco setup rejected the mangled names (first-run fast-env failure); the captured spelling was executed locally against ci/racket-package-lock.rktd: 11 clean package names. The verification semantics (manifest emit/verify, lock digest, fail-closed error path) are unchanged and the policy fingerprint is untouched.",
+  "prepare_action_sha256": "130dcc1c0d986042da0bb50e62ca35ce0c5e88c62fbcc220271a25435a892d2f",
+  "prepare_action_w1a_note": "open-gap-closure W1a (2026-10-31, two re-stamps in one authorized wave): (1) hidden-file fail-closed guard added — it fired on the first PR run and pinpointed the mechanism; (2) guard replaced by include-hidden-files: true so the shipped artifact IS the complete store; smoke run 41192722012 divergence (0519408e/68079060/1ccb3951) fully explained and closed",
+  "setup_action": ".github/actions/setup-racket/action.yml",
+  "setup_action_sha256": "90ddebd3fccc88e72291dd103c461b9fc9fc4576f3174ff333114a240bdb95db",
+  "v102_ci_repair_restamp": {
+   "note": "The pre-install lock-digest step in .github/actions/setup-racket/action.yml no longer invokes racket before the runtime exists; it selects the canonical selected-entry digest published by each caller. setup_action_sha256 moved from 1977820096d9599ac790f88cece55d7c179670a0b8d2c9513b5bd5378d13a8bc to 90ddebd3fccc88e72291dd103c461b9fc9fc4576f3174ff333114a240bdb95db. Cache-key identity, manifest verify, loud fallback, purge, and fail-closed behavior are unchanged.",
+   "wave": "v1.02.00-w4-ci-repair"
+  },
+  "v102_restamp": {
+   "note": "v1.02.00 W4-A re-stamps the prepare and setup action pins after binding exact cache keys to the selected-entry lock digest and installer SHA-256. The manifest emit/verify, error, exit, purge, and guarded-restore steps keep their fail-closed behavior. Action SHA256 pins moved from e1d89c16f300e426b13bb8cc8b9e750bdccc6240099decdc4bd215110e5fc160 to 130dcc1c0d986042da0bb50e62ca35ce0c5e88c62fbcc220271a25435a892d2f and from 3e2f0d0345d8e6d0a87cd18079c8831f85b51ff36bfd7dfe9310ecc47f8afc19 to 1977820096d9599ac790f88cece55d7c179670a0b8d2c9513b5bd5378d13a8bc. The checkpoint hash and SHA256SUMS are re-recorded in the same wave.",
+   "wave": "v1.02.00-w1"
+  },
+  "v102_w4a_restamp": {
+   "note": "W4-A bound the prepared-environment identity to the exact selected lock entry for the requested Racket version and to the exact installer SHA-256. The prepare and setup action SHA256 pins are re-stamped to e1d89c16f300e426b13bb8cc8b9e750bdccc6240099decdc4bd215110e5fc160 and 3e2f0d0345d8e6d0a87cd18079c8831f85b51ff36bfd7dfe9310ecc47f8afc19; the checkpoint hash, SHA256SUMS and literal test pins are re-recorded in the same wave.",
+   "wave": "v1.02.00-w4-a"
+  },
+  "w1_restamp": {
+   "note": "v1.00.31 W1 (register F1) re-stamped prepare_action_sha256 from the value the v1.00.26-w2 checkpoint recorded (f0e46ee2f20b1a4226c51dd70f532722781e3a7f6ade0542552d7cd615f02501) to 608d93c5d94ae3fb6079d98fe8b861596b4ac45e4da2a8e975e4c5ea7e1b038c so that the invocation the action DECLARES is executable: the action gains the compiled-root input (default 'false'), the COMPILED_ROOT env, and a guarded whole-checkout producer invocation inside the pack step's run: script (the same shape as the v1.00.30 W0 BUG-0073 pipefail re-stamp). Verification semantics are unchanged and mechanically proven in artifacts/wave-delivery-integrity/v1.00.31-w1/raw/action-pin-proof.txt: the diff is deletion-free (+22, -0), the pre-W1 file is an ORDERED SUBSEQUENCE of the post-W1 file, and the pinned dimensions (manifest.rkt emit, manifest.rkt verify, lock_digest, ::error::, exit 1) are unchanged; with the default the inserted block does not execute at all. setup_action_sha256 is untouched. The literal pins moved with this re-stamp are tests/test-ci-runtime-contract.rkt (checkpoint file hash, re-recorded in SHA256SUMS) and tests/test-w9-ci-workflow-verification.rkt (prepare_action_sha256).",
+   "wave": "v1.00.31-w1"
+  },
+  "w2_restamp": {
+   "note": "v1.00.30 W2 (issue #9688) added eager-compilation containment telemetry outputs to the shared setup-racket action (eager-setup-seconds, purge-zo-count, cache-state) and re-stamped setup_action_sha256 from the W6-era value a8532d7cfa683fe3e9ed3426dfcf11dd43531acec166ee14f7e802e016062784 to da753d04a509f5e9c093543afe4cfb7e545dc6d28b511466472d82dcd0347772. The W4 BUG-0065 purge step and the guarded restore step remain byte-identical (pinned by tests/test-workflow-purge-contract.rkt and tests/test-release-workflow-contract.rkt); the literal pins moved with this re-stamp are tests/test-ci-runtime-contract.rkt (checkpoint file hash, re-recorded in SHA256SUMS) and tests/test-w9-ci-workflow-verification.rkt (setup_action_sha256).",
+   "wave": "v1.00.30-w2"
+  },
+  "w6_restamp": {
+   "note": "v1.00.29 W6 extended the shared setup-racket action with the prepared-environment identity-manifest steps (compare at restore + save-side manifest + loud counted cold fallback, spec §6 W4) and re-stamped setup_action_sha256 from the W4-era value 4d93721474c14f9e396ce1ea4fd7e4c08732c8de9870d7cf6ac4662f2d6c396c to a8532d7cfa683fe3e9ed3426dfcf11dd43531acec166ee14f7e802e016062784. The W4 BUG-0065 purge step and the guarded restore step are byte-identical (pinned by tests/test-workflow-purge-contract.rkt and tests/test-release-workflow-contract.rkt); the literal pins moved with this re-stamp are tests/test-ci-runtime-contract.rkt (checkpoint file hash, re-recorded in SHA256SUMS) and tests/test-w9-ci-workflow-verification.rkt (setup_action_sha256).",
+   "wave": "v1.00.29-w6"
+  },
+  "w7_restamp": {
+   "note": "v1.00.31 W7 repaired the blocked v1.00.30 W4 wave (issue #9690) on top of this commit: the W4 lane's producer declaration is now the SAME single guarded whole-checkout invocation the W1 contract pinned (the duplicate ungated invocation the blocked wave carried was dropped, and the published root stays inside the already-contracted q-compiled/ prefix), so the action carries both the W4 activation semantics (SAME-RUN SAME-HEAD publication before resolution, same-run restore, loud eager fallback, default off) and the W1 invocation contract (tests/test-compiled-root-workflow.rkt executes exactly the declared line). prepare_action_sha256 is re-stamped from the W1 value 608d93c5d94ae3fb6079d98fe8b861596b4ac45e4da2a8e975e4c5ea7e1b038c to 49bbb6795241550d973f70d12b9e568feb67f8065852c470ff9d8f1a204e683e, because the W4 wave's producer telemetry output (compiled-root-producer-seconds) is carried forward with the lane. The independent W4 review then required the setup action's resolution gate to be opted into explicitly: the step now runs only when the compiled-root mode input is a resolution mode (default unset keeps a restored root untouched) and tests/ci pass the mode at the fast-shard call site, so setup_action_sha256 is re-stamped again from 6fb8fd7167932942668baf75d1fc939564c0a925e9ff5d862948e0ce03aab55f to 4873bec295c1bc47964f71304e027ece91a5a003b1db6dcdb477c87ebec51fb0 within this same wave. Verified against the merged files themselves (sha256sum of the two action files) and pinned by tests/test-ci-runtime-contract.rkt (checkpoint file hash) and tests/test-w9-ci-workflow-verification.rkt (both action hashes and the lane's byte-identity contract).",
+   "wave": "v1.00.31-w7"
+  }
+ },
+ "label": "fast-env starts after lightweight lint, concurrent with lint-quality",
+ "needs_edges": {
+  "fast-env": [
+   "lint"
+  ],
+  "fast-env_to_lint-quality_ordering_edge": "none",
+  "lint": [],
+  "lint-quality": [],
+  "note": "fast-env and lint-quality have no ordering edge in either direction; the W2 resequencing touches the fast-env needs edge only, and downstream requirements (test needs lint+fast-env, test-platform needs lint) are unchanged from the W0/W1 pins.",
+  "test": [
+   "lint",
+   "fast-env"
+  ],
+  "test-platform": [
+   "lint"
+  ]
  },
  "policy_pin": [
   "lint",
@@ -27,124 +82,77 @@
   "test-aggregate",
   "test-platform"
  ],
- "needs_edges": {
-  "lint": [],
-  "lint-quality": [],
-  "fast-env": [
-   "lint"
-  ],
-  "test": [
-   "lint",
-   "fast-env"
-  ],
-  "test-platform": [
-   "lint"
-  ],
-  "fast-env_to_lint-quality_ordering_edge": "none",
-  "note": "fast-env and lint-quality have no ordering edge in either direction; the W2 resequencing touches the fast-env needs edge only, and downstream requirements (test needs lint+fast-env, test-platform needs lint) are unchanged from the W0/W1 pins."
+ "provenance": {
+  "after": "derived shape projection at the SAME head SHA under the explicit W2 edge (fast-env needs: [lint] against the lightweight lint); per-job times inherited from the W1 split-topology projection because the W2 change makes the scheduling intent explicit without altering the split graph",
+  "base": "campaign/v1.00.26-w1 @ 6e9d2bac9e5b9c99277636661e357479a0ee988c",
+  "before": "artifacts/ci-topology/v1.00.26-w0/graph-snapshot.json#timing_baseline (measured run, head_sha c6ee39e43025cc49202a27084aed459221dac43c)",
+  "branch": "campaign/v1.00.26-w2",
+  "edges_recorded_from": ".github/workflows/ci.yml (the W2-relevant subgraph of the live needs edges at this commit; the full graph remains pinned by the W0/W1 tests)"
  },
- "fast_env_verification_contract": {
-  "prepare_action": ".github/actions/prepare-racket-environment/action.yml",
-  "prepare_action_sha256": "170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692",
-  "setup_action": ".github/actions/setup-racket/action.yml",
-  "setup_action_sha256": "8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8",
-  "pinned_dimensions": [
-   "manifest.rkt emit",
-   "manifest.rkt verify",
-   "lock_digest",
-   "::error::",
-   "exit 1"
-  ],
-  "loud_fallback": [
-   "::warning::prepared-environment restore failed or mismatched",
-   "REBUILT",
-   "needs.fast-env.result"
-  ],
-  "note": "re-stamped by v1.00.30 W0 (BUG-0073): set -o pipefail added before the step-summary tee in the pack-size step; manifest/OS/Racket/lockfile verification steps and the guarded restore action unchanged",
-  "v102_restamp": {
-   "wave": "v1.02.00-w1",
-   "note": "v1.02.00 W1 changed only the default racket-version input in the prepare and setup actions from 8.10 to 9.3 CS. The manifest emit/verify, lock-digest, error, exit, purge, and guarded-restore steps are unchanged; the action SHA256 pins are re-stamped from ec609681f1790b61017662f9fb71f5e30be67ee6b923a539d432461dae73a536 to 170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692 and from 4873bec295c1bc47964f71304e027ece91a5a003b1db6dcdb477c87ebec51fb0 to 8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8. The checkpoint hash and SHA256SUMS are re-recorded in the same wave."
-  },
-  "w6_restamp": {
-   "wave": "v1.00.29-w6",
-   "note": "v1.00.29 W6 extended the shared setup-racket action with the prepared-environment identity-manifest steps (compare at restore + save-side manifest + loud counted cold fallback, spec \u00a76 W4) and re-stamped setup_action_sha256 from the W4-era value 4d93721474c14f9e396ce1ea4fd7e4c08732c8de9870d7cf6ac4662f2d6c396c to a8532d7cfa683fe3e9ed3426dfcf11dd43531acec166ee14f7e802e016062784. The W4 BUG-0065 purge step and the guarded restore step are byte-identical (pinned by tests/test-workflow-purge-contract.rkt and tests/test-release-workflow-contract.rkt); the literal pins moved with this re-stamp are tests/test-ci-runtime-contract.rkt (checkpoint file hash, re-recorded in SHA256SUMS) and tests/test-w9-ci-workflow-verification.rkt (setup_action_sha256)."
-  },
-  "w2_restamp": {
-   "wave": "v1.00.30-w2",
-   "note": "v1.00.30 W2 (issue #9688) added eager-compilation containment telemetry outputs to the shared setup-racket action (eager-setup-seconds, purge-zo-count, cache-state) and re-stamped setup_action_sha256 from the W6-era value a8532d7cfa683fe3e9ed3426dfcf11dd43531acec166ee14f7e802e016062784 to da753d04a509f5e9c093543afe4cfb7e545dc6d28b511466472d82dcd0347772. The W4 BUG-0065 purge step and the guarded restore step remain byte-identical (pinned by tests/test-workflow-purge-contract.rkt and tests/test-release-workflow-contract.rkt); the literal pins moved with this re-stamp are tests/test-ci-runtime-contract.rkt (checkpoint file hash, re-recorded in SHA256SUMS) and tests/test-w9-ci-workflow-verification.rkt (setup_action_sha256)."
-  },
-  "w1_restamp": {
-   "wave": "v1.00.31-w1",
-   "note": "v1.00.31 W1 (register F1) re-stamped prepare_action_sha256 from the value the v1.00.26-w2 checkpoint recorded (f0e46ee2f20b1a4226c51dd70f532722781e3a7f6ade0542552d7cd615f02501) to 608d93c5d94ae3fb6079d98fe8b861596b4ac45e4da2a8e975e4c5ea7e1b038c so that the invocation the action DECLARES is executable: the action gains the compiled-root input (default 'false'), the COMPILED_ROOT env, and a guarded whole-checkout producer invocation inside the pack step's run: script (the same shape as the v1.00.30 W0 BUG-0073 pipefail re-stamp). Verification semantics are unchanged and mechanically proven in artifacts/wave-delivery-integrity/v1.00.31-w1/raw/action-pin-proof.txt: the diff is deletion-free (+22, -0), the pre-W1 file is an ORDERED SUBSEQUENCE of the post-W1 file, and the pinned dimensions (manifest.rkt emit, manifest.rkt verify, lock_digest, ::error::, exit 1) are unchanged; with the default the inserted block does not execute at all. setup_action_sha256 is untouched. The literal pins moved with this re-stamp are tests/test-ci-runtime-contract.rkt (checkpoint file hash, re-recorded in SHA256SUMS) and tests/test-w9-ci-workflow-verification.rkt (prepare_action_sha256)."
-  },
-  "w7_restamp": {
-   "wave": "v1.00.31-w7",
-   "note": "v1.00.31 W7 repaired the blocked v1.00.30 W4 wave (issue #9690) on top of this commit: the W4 lane's producer declaration is now the SAME single guarded whole-checkout invocation the W1 contract pinned (the duplicate ungated invocation the blocked wave carried was dropped, and the published root stays inside the already-contracted q-compiled/ prefix), so the action carries both the W4 activation semantics (SAME-RUN SAME-HEAD publication before resolution, same-run restore, loud eager fallback, default off) and the W1 invocation contract (tests/test-compiled-root-workflow.rkt executes exactly the declared line). prepare_action_sha256 is re-stamped from the W1 value 608d93c5d94ae3fb6079d98fe8b861596b4ac45e4da2a8e975e4c5ea7e1b038c to 49bbb6795241550d973f70d12b9e568feb67f8065852c470ff9d8f1a204e683e, because the W4 wave's producer telemetry output (compiled-root-producer-seconds) is carried forward with the lane. The independent W4 review then required the setup action's resolution gate to be opted into explicitly: the step now runs only when the compiled-root mode input is a resolution mode (default unset keeps a restored root untouched) and tests/ci pass the mode at the fast-shard call site, so setup_action_sha256 is re-stamped again from 6fb8fd7167932942668baf75d1fc939564c0a925e9ff5d862948e0ce03aab55f to 4873bec295c1bc47964f71304e027ece91a5a003b1db6dcdb477c87ebec51fb0 within this same wave. Verified against the merged files themselves (sha256sum of the two action files) and pinned by tests/test-ci-runtime-contract.rkt (checkpoint file hash) and tests/test-w9-ci-workflow-verification.rkt (both action hashes and the lane's byte-identity contract)."
-  },
-  "prepare_action_w1a_note": "open-gap-closure W1a (2026-10-31, two re-stamps in one authorized wave): (1) hidden-file fail-closed guard added \u2014 it fired on the first PR run and pinpointed the mechanism; (2) guard replaced by include-hidden-files: true so the shipped artifact IS the complete store; smoke run 41192722012 divergence (0519408e/68079060/1ccb3951) fully explained and closed",
-  "prepare_action_round_c_note": "repair round C (link-lane fix + producer lock-closure): the pack step's compile recipe now derives the raco setup package list from ci/racket-package-lock.rktd via racket -e (runtimes -> (version) -> packages, string-sorted) instead of the hardcoded q fmt pair, so producer setup covers exactly the reviewed lock graph (fmt is inside the lock), and the addon cache key bumped racket-addon-v3 to racket-addon-v4 because the produced store content changes. Amended within round C before merge: the lock_pkgs racket -e capture uses displayln rather than the bare -e value print, because racket -e prints the string's REPRESENTATION (with quote characters) and raco setup rejected the mangled names (first-run fast-env failure); the captured spelling was executed locally against ci/racket-package-lock.rktd: 11 clean package names. The verification semantics (manifest emit/verify, lock digest, fail-closed error path) are unchanged and the policy fingerprint is untouched."
- },
+ "repository": "coinerd/q",
+ "schema": "ci-topology/dag-checkpoint@1",
  "timing_checkpoint": {
-  "label": "topology checkpoint \u2014 not a cohort",
-  "measurement_kind": "derived-shape-projection",
-  "derived_from": "artifacts/ci-topology/v1.00.26-w1/dag-checkpoint.json#timing_checkpoint",
-  "note": "before/after are anchored to the SAME head SHA (same-SHA pairing). before is the measured W0 baseline run; after is the derived projection under the W2 edge: fast-env starts right after the lightweight lint completes and its execution interval overlaps lint-quality's. The derived times match the W1 split-topology projection because the W2 change pins the already-split scheduling as an explicit single-element needs edge.",
-  "before": {
-   "head_sha": "c6ee39e43025cc49202a27084aed459221dac43c",
-   "jobs": [
-    {
-     "name": "lint",
-     "started_at": "2026-09-06T18:22:28Z",
-     "completed_at": "2026-09-06T18:26:45Z",
-     "conclusion": "success",
-     "note": "heavyweight pre-split lint (W0 measured baseline)"
-    },
-    {
-     "name": "fast-env",
-     "started_at": "2026-09-06T18:26:47Z",
-     "completed_at": "2026-09-06T18:31:28Z",
-     "conclusion": "success",
-     "note": "waits behind the heavyweight lint"
-    },
-    {
-     "name": "test (0)",
-     "started_at": "2026-09-06T18:31:30Z",
-     "completed_at": "2026-09-06T18:35:09Z",
-     "conclusion": "success"
-    }
-   ]
-  },
   "after": {
    "anchor_sha": "c6ee39e43025cc49202a27084aed459221dac43c",
    "jobs": [
     {
-     "name": "lint",
-     "started_at": "2026-09-06T18:22:28Z",
      "completed_at": "2026-09-06T18:23:12Z",
      "conclusion": "success",
-     "note": "lightweight: governance controller tests + workflow YAML validation (~44s)"
+     "name": "lint",
+     "note": "lightweight: governance controller tests + workflow YAML validation (~44s)",
+     "started_at": "2026-09-06T18:22:28Z"
     },
     {
-     "name": "lint-quality",
-     "started_at": "2026-09-06T18:22:29Z",
      "completed_at": "2026-09-06T18:26:51Z",
      "conclusion": "success",
-     "note": "full Racket lint suite, parallel; no ordering edge with fast-env"
+     "name": "lint-quality",
+     "note": "full Racket lint suite, parallel; no ordering edge with fast-env",
+     "started_at": "2026-09-06T18:22:29Z"
     },
     {
-     "name": "fast-env",
-     "started_at": "2026-09-06T18:23:14Z",
      "completed_at": "2026-09-06T18:27:55Z",
      "conclusion": "success",
-     "note": "starts right after the lightweight lint; concurrent with lint-quality"
+     "name": "fast-env",
+     "note": "starts right after the lightweight lint; concurrent with lint-quality",
+     "started_at": "2026-09-06T18:23:14Z"
     },
     {
-     "name": "test (0)",
-     "started_at": "2026-09-06T18:27:57Z",
      "completed_at": "2026-09-06T18:31:36Z",
-     "conclusion": "success"
+     "conclusion": "success",
+     "name": "test (0)",
+     "started_at": "2026-09-06T18:27:57Z"
     }
    ]
-  }
- }
+  },
+  "before": {
+   "head_sha": "c6ee39e43025cc49202a27084aed459221dac43c",
+   "jobs": [
+    {
+     "completed_at": "2026-09-06T18:26:45Z",
+     "conclusion": "success",
+     "name": "lint",
+     "note": "heavyweight pre-split lint (W0 measured baseline)",
+     "started_at": "2026-09-06T18:22:28Z"
+    },
+    {
+     "completed_at": "2026-09-06T18:31:28Z",
+     "conclusion": "success",
+     "name": "fast-env",
+     "note": "waits behind the heavyweight lint",
+     "started_at": "2026-09-06T18:26:47Z"
+    },
+    {
+     "completed_at": "2026-09-06T18:35:09Z",
+     "conclusion": "success",
+     "name": "test (0)",
+     "started_at": "2026-09-06T18:31:30Z"
+    }
+   ]
+  },
+  "derived_from": "artifacts/ci-topology/v1.00.26-w1/dag-checkpoint.json#timing_checkpoint",
+  "label": "topology checkpoint — not a cohort",
+  "measurement_kind": "derived-shape-projection",
+  "note": "before/after are anchored to the SAME head SHA (same-SHA pairing). before is the measured W0 baseline run; after is the derived projection under the W2 edge: fast-env starts right after the lightweight lint completes and its execution interval overlaps lint-quality's. The derived times match the W1 split-topology projection because the W2 change pins the already-split scheduling as an explicit single-element needs edge."
+ },
+ "wave": "v1.00.26-w2"
 }

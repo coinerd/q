@@ -74,11 +74,10 @@ runs:
         echo "PLTADDONDIR=$addon_base" >> "$GITHUB_ENV"
         echo "addon_path=$addon_base/$RACKET_VERSION" >> "$GITHUB_OUTPUT"
 
-        # Lock digest: SHA-256 over the lock file. Under the W1 version
-        # indexed schema this is the same material the verifier selects a
-        # version entry from; under the flat schema it still fully binds the
-        # reviewed package graph. Used as a cache-key and manifest dimension.
-        lock_digest=$(racket ci/prepared-environment/manifest.rkt digest --file ci/racket-package-lock.rktd)
+        # Runtime-scoped lock digest: hash the exact entry the verifier
+        # selects for THIS Racket version. No whole-file digest and no
+        # cross-runtime fallback can bind a different runtime's store.
+        lock_digest=$(racket ci/prepared-environment/manifest.rkt digest --lockfile ci/racket-package-lock.rktd --racket-version "$RACKET_VERSION")
         echo "lock-digest=$lock_digest" >> "$GITHUB_OUTPUT"
 
         # Source digest: SHA-256 over the sorted (mode, blob, path) listing
@@ -95,8 +94,8 @@ runs:
       with:
         path: ${{ steps.tuple.outputs.addon_path }}
         key: >-
-          racket-addon-v4-${{ runner.os }}-${{ inputs.architecture }}-${{ inputs.variant }}-
-          ${{ inputs.racket-version }}-${{ steps.tuple.outputs.lock-digest }}
+          racket-addon-v5-${{ runner.os }}-${{ inputs.architecture }}-${{ inputs.variant }}-
+          ${{ inputs.racket-version }}-${{ steps.tuple.outputs.lock-digest }}-${{ inputs.installer-sha256 }}
 
     - name: Install reviewed dependencies and compile q plus fmt
       shell: bash
@@ -144,6 +143,7 @@ runs:
         ARCHITECTURE: ${{ inputs.architecture }}
         ADDON_PATH: ${{ steps.tuple.outputs.addon_path }}
         LOCK_DIGEST: ${{ steps.tuple.outputs.lock-digest }}
+        INSTALLER_SHA256: ${{ inputs.installer-sha256 }}
         SOURCE_DIGEST: ${{ steps.tuple.outputs.source-digest }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
         COMPILED_ROOT: ${{ inputs.compiled-root }}
@@ -192,6 +192,7 @@ runs:
           --racket-version "$RACKET_VERSION" \
           --racket-variant "$VARIANT" \
           --racket-distribution "$DISTRIBUTION" \
+          --installer-sha256 "$INSTALLER_SHA256" \
           --lock-digest "$LOCK_DIGEST" \
           --source-digest "$SOURCE_DIGEST" \
           --allowlist 'addon-store/' \
@@ -207,6 +208,7 @@ runs:
           --expect-os "${RUNNER_OS}" \
           --expect-arch "$ARCHITECTURE" \
           --expect-racket-version "$RACKET_VERSION" \
+          --expect-installer-sha256 "$INSTALLER_SHA256" \
           --expect-lock-digest "$LOCK_DIGEST" \
           --root "$stage"
 

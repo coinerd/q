@@ -1,4 +1,4 @@
-<!-- verified-against: 1.01.04 -->
+<!-- verified-against: 1.02.00 -->
 # Agent Harness Runbook
 
 **Scope:** Operating manual for the q-agent self-hosting harness — how to run

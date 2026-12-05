@@ -74,7 +74,7 @@ outputs:
   prepared-env-identity-result:
     description: >-
       W6 identity-manifest compare outcome for a verified restore:
-      'verified' (all nine identity dimensions match the job's required
+      'verified' (all ten identity dimensions match the job's required
       tuple), 'mismatch' (this action routes the job to the loud, counted
       cold fallback), or empty (the prepared path was not in play).
     value: ${{ steps.prepared-env-identity.outputs.identity-result }}
@@ -148,6 +148,38 @@ runs:
           echo "- Restore outcome: failure — this job ran the full install+compile path; the producer rebuilds the artifact on its next run. Fallback is flagged, never silent (docs/reports/CI-RACKET-CACHE-POLICY.md)."
         } >> "$GITHUB_STEP_SUMMARY"
 
+    - name: Compute runtime-scoped lock digest
+      id: lock-digest
+      shell: bash
+      env:
+        RACKET_VERSION: ${{ inputs.racket-version }}
+        RACKET_LOCK_DIGEST_9_3: ${{ env.RACKET_LOCK_DIGEST_9_3 }}
+        RACKET_LOCK_DIGEST_8_10: ${{ env.RACKET_LOCK_DIGEST_8_10 }}
+      run: |
+        set -euo pipefail
+        # The prepared-env identity is bound to the exact selected lock
+        # entry for this runtime, never to a whole-file hash that could
+        # hide a cross-runtime entry swap. This step runs before Racket is
+        # installed, so callers publish the canonical digests as workflow
+        # env values instead of invoking racket here.
+        case "$RACKET_VERSION" in
+          9.3)
+            lock_digest="${RACKET_LOCK_DIGEST_9_3:-}"
+            ;;
+          8.10)
+            lock_digest="${RACKET_LOCK_DIGEST_8_10:-}"
+            ;;
+          *)
+            echo "::error::unsupported Racket version $RACKET_VERSION; exact selected-entry lock digests exist only for 9.3 and 8.10 (no cross-runtime fallback)" >&2
+            exit 1
+            ;;
+        esac
+        if ! [[ "$lock_digest" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::missing or malformed exact selected-entry lock digest for Racket $RACKET_VERSION" >&2
+          exit 1
+        fi
+        echo "lock-digest=$lock_digest" >> "$GITHUB_OUTPUT"
+
     - name: Prepared-environment restored (verified) — install and compile skipped
       if: steps.prepared-env.outcome == 'success'
       shell: bash
@@ -215,7 +247,7 @@ runs:
     # recipe dimensions are computed and recorded consumer-side and at
     # save time below, and the compare tooling fail-closes on them the
     # moment a producer manifest carries them. Distinct environments get
-    # distinct artifact identities (derived from all nine dimensions), so
+    # distinct artifact identities (derived from all ten dimensions), so
     # cross-Racket/platform/policy reuse is structurally excluded.
     # ------------------------------------------------------------------
     - name: Prepared-environment identity manifest (W6, compare at restore)
@@ -227,12 +259,13 @@ runs:
         ARTIFACT_NAME: ${{ inputs.prepared-artifact-name }}
         RECIPE_REVISION: 'setup-racket-prepared-restore-r1'
         POLICY_FINGERPRINT: 'addon-store-v2|pltaddon-explicit|no-workspace-bytecode'
+        INSTALLER_SHA256: ${{ inputs.prepared-installer-sha256 }}
       run: |
         set -euo pipefail
         report="scripts/ci/prepared-env-report.rkt"
         racket_exe="$(command -v racket)"
         exec_digest="$(sha256sum "$racket_exe" | cut -d' ' -f1)"
-        lock_digest="$(racket ci/prepared-environment/manifest.rkt digest --file ci/racket-package-lock.rktd)"
+        lock_digest="${{ steps.lock-digest.outputs.lock-digest }}"
         addon_dir="${PLTADDONDIR:-$HOME/.cache/q-racket-addon}/${RACKET_VERSION}"
         store_digest="$(find "$addon_dir" -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
         os_image="${ImageOS:-unknown}:${ImageVersion:-unknown}"
@@ -245,6 +278,7 @@ runs:
             --os-image "$os_image" \
             --arch 'x64' \
             --racket-version "$RACKET_VERSION" \
+            --installer-sha256 "$INSTALLER_SHA256" \
             --racket-executable-digest "$exec_digest" \
             --lock-digest "$lock_digest" \
             --resolved-set-digest "$store_digest" \
@@ -262,7 +296,7 @@ runs:
           identity_name="$(jq -r '.["expected-artifact-identity"]' "$verdict")"
           {
             echo "## Prepared-environment identity manifest verified (W6)"
-            echo "- All nine identity dimensions match the job's required tuple; artifact identity: \`${identity_name}\`."
+            echo "- All ten identity dimensions match the job's required tuple; artifact identity: \`${identity_name}\`."
             echo "- Identity manifest + verdict stamped to RUNNER_TEMP (prepared-env-identity-{expected,observed,verdict}.json)."
           } >> "$GITHUB_STEP_SUMMARY"
         elif [ "$rc" -eq 1 ]; then
@@ -287,7 +321,7 @@ runs:
         report="scripts/ci/prepared-env-report.rkt"
         racket_exe="$(command -v racket)"
         exec_digest="$(sha256sum "$racket_exe" | cut -d' ' -f1)"
-        lock_digest="$(racket ci/prepared-environment/manifest.rkt digest --file ci/racket-package-lock.rktd)"
+        lock_digest="${{ steps.lock-digest.outputs.lock-digest }}"
         addon_dir="${PLTADDONDIR:-$HOME/.cache/q-racket-addon}/${{ inputs.racket-version }}"
         store_digest="$(find "$addon_dir" -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
         racket "$report" --identity-fallback-record \
@@ -390,8 +424,8 @@ runs:
       with:
         path: ${{ steps.racket-store.outputs.addon_path }}
         key: >-
-          racket-addon-v2-${{ runner.os }}-x64-cs-full-${{ inputs.racket-version }}-
-          ${{ hashFiles('info.rkt', 'ci/racket-package-lock.rktd') }}
+          racket-addon-v3-${{ runner.os }}-x64-cs-full-${{ inputs.racket-version }}-
+          ${{ steps.lock-digest.outputs.lock-digest }}-${{ inputs.prepared-installer-sha256 }}
 
     - name: Install Racket
       if: steps.prepared-env.outcome != 'success' || steps.prepared-env-identity.outputs.identity-result == 'mismatch'
@@ -535,29 +569,33 @@ runs:
     # save time). Whenever this action builds a complete environment via
     # the full install+compile path — a primary cold build, a flagged
     # fallback, OR a counted identity-mismatch cold fallback — the action
-    # records the identity of what it built: OS image, architecture,
-    # Racket version + executable digest, lock digest, the materialized
+    # records the identity of what it built (when a published installer
+    # SHA-256 is supplied): OS image, architecture, Racket version +
+    # installer/executable digests, runtime-scoped lock digest, the materialized
     # store's resolved-set digest, the precompile recipe revision and the
     # policy knobs, plus the artifact digest over the built store. The
     # manifest is stamped to RUNNER_TEMP, echoed to the step summary and
     # counted, so every environment this action produces has a durable,
-    # comparable identity — and every cold fallback is observable.
+    # comparable identity — and every cold fallback is observable. A
+    # full-path job without a published installer hash states that it did
+    # not claim a prepared identity instead of inventing one.
     # ------------------------------------------------------------------
     - name: Prepared-environment identity manifest (W6, save side)
       id: prepared-env-identity-save
-      if: steps.setup-compile.conclusion == 'success'
+      if: steps.setup-compile.conclusion == 'success' && inputs.prepared-installer-sha256 != ''
       shell: bash
       env:
         RACKET_VERSION: ${{ inputs.racket-version }}
         ARTIFACT_NAME: ${{ inputs.prepared-artifact-name }}
         RECIPE_REVISION: 'setup-racket-full-path-r1'
         POLICY_FINGERPRINT: 'addon-store-v2|pltaddon-explicit|no-workspace-bytecode'
+        INSTALLER_SHA256: ${{ inputs.prepared-installer-sha256 }}
       run: |
         set -euo pipefail
         report="scripts/ci/prepared-env-report.rkt"
         racket_exe="$(command -v racket)"
         exec_digest="$(sha256sum "$racket_exe" | cut -d' ' -f1)"
-        lock_digest="$(racket ci/prepared-environment/manifest.rkt digest --file ci/racket-package-lock.rktd)"
+        lock_digest="${{ steps.lock-digest.outputs.lock-digest }}"
         addon_dir="${PLTADDONDIR:-$HOME/.cache/q-racket-addon}/${RACKET_VERSION}"
         store_digest="$(find "$addon_dir" -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
         os_image="${ImageOS:-unknown}:${ImageVersion:-unknown}"
@@ -567,6 +605,7 @@ runs:
           --os-image "$os_image" \
           --arch 'x64' \
           --racket-version "$RACKET_VERSION" \
+          --installer-sha256 "$INSTALLER_SHA256" \
           --racket-executable-digest "$exec_digest" \
           --lock-digest "$lock_digest" \
           --resolved-set-digest "$store_digest" \
@@ -583,3 +622,11 @@ runs:
           echo "- Artifact identity of this built environment: \`${identity_name}\` (manifest: prepared-env-identity-saved.json; stamp: prepared-env-identity-save-stamp.json)."
           echo "- OS image: \`$os_image\`; Racket executable digest: \`${exec_digest:0:12}…\`; resolved-set digest: \`${store_digest:0:12}…\`."
         } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Prepared-environment identity save skipped (no published installer hash)
+      if: steps.setup-compile.conclusion == 'success' && inputs.prepared-installer-sha256 == ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::notice::no prepared-installer-sha256 supplied; no prepared-environment identity manifest was saved for this full-path build"
+        echo "- No published installer SHA-256 was supplied, so this job does not claim a prepared-environment identity (no silent fabrication)." >> "$GITHUB_STEP_SUMMARY"

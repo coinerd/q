@@ -29,8 +29,9 @@ name: CI
 # security queue and lint-quality (which must stay parallel to fast-env per
 # the W2 checkpoint) remain on the full per-job path — see
 # artifacts/proof-graph/v1.00.29-w6/consumers.json for the full matrix.
-# (W1 #9949: the Racket 8.11 cross-version lane left ci.yml entirely —
-# weekly/manual compatibility now lives in full-regression.yml.)
+# (v1.02.00 W4-A: Racket 9.3 CS is the primary tuple everywhere; the
+# explicit 8.10 compatibility lane lives in full-regression.yml. There is
+# no third runtime tuple and no cross-runtime fallback.)
 # Rollback (§11.6, one command per consumer): set the consumer's
 # repository variable (RACKET_PREPARED_SMOKE, RACKET_PREPARED_WORKFLOWS,
 # RACKET_PREPARED_RELEASE_DRY_RUN, RACKET_PREPARED_GSD_GOVERNANCE,
@@ -47,6 +48,10 @@ env:
   # (fast-env) and the guarded restore inside setup-racket. The explicit
   # Racket 8.10 compatibility lane lives in full-regression.yml.
   INSTALLER_SHA_LINUX_9_3: '30dc59d9b5af083eacf793253d35782c5231e8bfb7a7331fe32ccd9a41fd792f'
+  # Canonical selected-entry digests from ci/racket-package-lock.rktd. Cache
+  # keys use the exact reviewed runtime entry, never a whole-file hash.
+  RACKET_LOCK_DIGEST_9_3: '9cac5105e7ec92b25039d6adb5046121b528a076b6565759c07e77ef31840248'
+  RACKET_LOCK_DIGEST_8_10: '4234d8bfde74883a689ab7086f40f8a96c7a972c94dbca9dba1e0b07ccd844d2'
 
 on:
   push:
@@ -134,12 +139,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # v5 exact key: runtime version + reviewed lock + pinned installer.
+      # A tuple change always starts from a clean store (no prefix fallback).
       - name: Cache Racket packages
         uses: actions/cache@v6
         with:
           path: ~/.local/share/racket
-          key: racket-pkgs-lint-${{ hashFiles('**/info.rkt') }}
-          restore-keys: racket-pkgs-lint-
+          key: racket-pkgs-v5-lint-${{ runner.os }}-${{ github.event.inputs.racket-version || '9.3' }}-${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       # W6: stays on the full per-job path BY DESIGN — the W2 topology
       # checkpoint pins that lint-quality and fast-env have no ordering
       # edge in either direction (lint-quality must never wait for the
@@ -279,6 +285,7 @@ jobs:
             --out producer-binding/identity-manifest.json \
             --lock-file ci/racket-package-lock.rktd \
             --racket-version "$RACKET_VERSION" \
+            --installer-sha256 "${{ env.INSTALLER_SHA_LINUX_9_3 }}" \
             --os "${{ runner.os }}" \
             --os-image "${ImageOS:-unknown}:${ImageVersion:-unknown}" \
             --arch 'x64' \
@@ -358,8 +365,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.local/share/racket
-          key: racket-pkgs-test-${{ hashFiles('**/info.rkt') }}
-          restore-keys: racket-pkgs-test-
+          key: racket-pkgs-v5-test-${{ runner.os }}-${{ github.event.inputs.racket-version || '9.3' }}-${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       # setup-racket owns the W3 decision: on PREPARED_ENV=auto it first
       # attempts the manifest-verified prepared-environment restore and,
       # on success, skips install+compile (its step summary reports the
@@ -441,6 +447,7 @@ jobs:
             --addon-store "$RUNNER_TEMP/prepared-env-download/addon-store" \
             --out "$RUNNER_TEMP/compiled-root-map/shard-${{ matrix.shard }}.identity.json" \
             --lock-file ci/racket-package-lock.rktd --racket-version '9.3' \
+            --installer-sha256 "${{ env.INSTALLER_SHA_LINUX_9_3 }}" \
             --os "${{ runner.os }}" --os-image "${ImageOS:-unknown}:${ImageVersion:-unknown}" \
             --arch 'x64' --recipe-revision 'trial-addon-relative-r2' \
             --policy-fingerprint 'addon-store-v2|pltaddon-explicit|no-workspace-bytecode'
@@ -530,6 +537,9 @@ jobs:
       # that step has run is always empty — which would silently drop the
       # bounded-fallback cost from every record. `if: always()` keeps the
       # emission unconditional even when the gate or the shard fails.
+      # W4-A: the restore record's cache key includes the pinned installer
+      # hash; the manifest verify above binds the exact selected 9.3 lock
+      # entry (never a whole-file or prefix digest).
       - name: Emit prepared-environment restore record
         if: always()
         shell: bash
@@ -847,8 +857,8 @@ jobs:
         with:
           path: ${{ steps.racket-store.outputs.addon_path }}
           key: >-
-            racket-addon-v2-${{ runner.os }}-x64-cs-full-${{ github.event.inputs.racket-version || '9.3' }}-
-            ${{ hashFiles('info.rkt', 'ci/racket-package-lock.rktd') }}
+            racket-addon-v5-${{ runner.os }}-x64-cs-full-${{ github.event.inputs.racket-version || '9.3' }}-
+            ${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       - name: Install Racket (pinned)
         uses: Bogdanp/setup-racket@2466913449df77df2bad149d1f2fc4e1ea4795dd
         with:
@@ -1159,8 +1169,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.local/share/racket
-          key: ${{ runner.os }}-racket-packages-${{ hashFiles('**/info.rkt') }}
-          restore-keys: ${{ runner.os }}-racket-packages-
+          key: racket-pkgs-v5-platform-${{ runner.os }}-${{ github.event.inputs.racket-version || '9.3' }}-${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       - uses: ./.github/actions/setup-racket
         with:
           racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
@@ -1221,16 +1230,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-# W1 (#9949): the former `test-cross-version` job (Racket 8.11 cross-version
+# W4-A: the former per-push `test-cross-version` job (second-runtime
   # check, main push only) was REMOVED from this workflow. It re-ran the whole
-  # 1329-file fast suite on Racket 8.11 on every push (~61 min — the largest
+  # old fast suite on a second runtime on every push (~61 min — the largest
   # single main-CI job, docs/reports/TEST-WORK-MASS-v1.00.32.md). The
   # compatibility verification itself is retained in full-regression.yml as the
   # `cross-version-compat` job: weekly scheduled (Saturday cron) + every manual
   # dispatch, same version identity, real fast-lane invocation, retained
   # log/JSON evidence. The version-indexed package lock (schema-revision 2)
-  # still accepts 8.11; its selection matrix is pinned by
-  # tests/ci/verify-lock-selection-test.rkt (8.10 accepted / 8.11 accepted / 9.3 accepted /
+  # retains exact 9.3 and 8.10 entries; its selection matrix is pinned by
+  # tests/ci/verify-lock-selection-test.rkt (9.3 accepted / 8.10 accepted /
   # 8.12 rejected). KNOWN-RED history: the v1.00.11 W0 comment described a
   # single-runtime lock that v1.00.11 W1 replaced — that block is gone with
   # the job it described.
@@ -1254,8 +1263,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.local/share/racket
-          key: racket-pkgs-security-${{ hashFiles('**/info.rkt') }}
-          restore-keys: racket-pkgs-security-
+          key: racket-pkgs-v5-security-${{ runner.os }}-${{ github.event.inputs.racket-version || '9.3' }}-${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       - uses: ./.github/actions/setup-racket
         with:
           racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
@@ -1326,8 +1334,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.local/share/racket
-          key: racket-pkgs-release-${{ hashFiles('**/info.rkt') }}
-          restore-keys: racket-pkgs-release-
+          key: racket-pkgs-v5-release-${{ runner.os }}-${{ github.event.inputs.racket-version || '9.3' }}-${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       - uses: ./.github/actions/setup-racket
         with:
           racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
@@ -1394,8 +1401,7 @@ jobs:
         with:
           path: |
             ~/.local/share/racket
-          key: racket-pkgs-smoke-${{ matrix.os }}-${{ hashFiles('**/info.rkt') }}
-          restore-keys: racket-pkgs-smoke-${{ matrix.os }}-
+          key: racket-pkgs-v5-smoke-${{ matrix.os }}-${{ github.event.inputs.racket-version || '9.3' }}-${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       - uses: ./.github/actions/setup-racket
         with:
           racket-version: ${{ github.event.inputs.racket-version || '9.3' }}
@@ -1612,8 +1618,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.local/share/racket
-          key: racket-pkgs-audit-${{ hashFiles('**/info.rkt') }}
-          restore-keys: racket-pkgs-audit-
+          key: racket-pkgs-v5-audit-${{ runner.os }}-${{ github.event.inputs.racket-version || '9.3' }}-${{ env.RACKET_LOCK_DIGEST_9_3 }}-${{ env.INSTALLER_SHA_LINUX_9_3 }}
       - uses: ./.github/actions/setup-racket
         with:
           racket-version: ${{ github.event.inputs.racket-version || '9.3' }}

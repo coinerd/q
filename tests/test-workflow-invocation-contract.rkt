@@ -122,7 +122,7 @@
   (define tmp (make-temporary-file "w1-matrix~a.json"))
   (define-values (code transcript)
     (parameterize ([current-directory repo-root])
-      (values (system*/exit-code (find-executable-path "racket")
+      (values (system*/exit-code (find-system-path 'exec-file)
                                  "scripts/ci/invocation-contract.rkt"
                                  "--root"
                                  root

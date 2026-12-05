@@ -15,13 +15,14 @@
 ;; HISTORY: W0 froze the red state (single-runtime lock rejected the 8.11
 ;; cross-version gate, CI run 32532206128). W1 replaced the lock with the
 ;; version-indexed schema-revision-2 lock and made the verifier select
-;; exactly one entry by exact version match. This test flips the W0
-;; known-red characterization into the required-green behavior matrix:
+;; exactly one entry by exact version match. W4-A retains only the
+;; two reviewed runtimes: 8.10 as the explicit compatibility lane and 9.3 as
+;; the primary runtime. The required-green matrix is now:
 ;;
 ;;   1. real lock + 8.10  -> accept  (exit 0, lock-ok runtime=8.10)
-;;   2. real lock + 8.11  -> accept  (exit 0, lock-ok runtime=8.11)  [W0 red, now green]
-;;   3. real lock + 9.3   -> accept  (exit 0, lock-ok runtime=9.3)   [v1.02.00 W1]
-;;   4. 8.10-only lock + 8.11/9.3 -> reject (no lock entry; no cross-runtime fallback)
+;;   2. real lock + 9.3   -> accept  (exit 0, lock-ok runtime=9.3)
+;;   3. removed 8.11 entry -> reject (no lock entry; no cross-runtime fallback)
+;;   4. 8.10-only lock + 9.3 -> reject (no lock entry; no cross-runtime fallback)
 ;;   5. real lock + 8.12 (unlisted) -> reject
 ;;
 ;;   Plus: the two accepted selections emit DISTINCT lock digests, so no
@@ -62,26 +63,25 @@
 (define real-lock-path (build-path repo-root "ci" "racket-package-lock.rktd"))
 
 ;; ------------------------------------------------------------
-;; The real schema-revision-2 lock must carry all three reviewed runtimes
+;; The real schema-revision-2 lock must carry exactly the two retained runtimes
 ;; ------------------------------------------------------------
 
 (define real-lock (call-with-input-file real-lock-path read))
 
-(test-case "real lock is schema-revision 2 with reviewed 8.10, 8.11 and 9.3 entries"
+(test-case "real lock is schema-revision 2 with only 8.10 and 9.3 entries"
   (check-equal? (hash-ref real-lock 'schema-revision) 2)
   (define runtimes (hash-ref real-lock 'runtimes))
   (check-true (hash? runtimes) "runtimes must be a hash")
+  (check-equal? (sort (hash-keys runtimes) string<?) '("8.10" "9.3"))
   (for ([(v e) (in-hash runtimes)])
     (check-pred hash? e)
     (check-equal? (hash-ref e 'racket-version) v)
     (check-pred hash? (hash-ref e 'packages))
     (check > (hash-count (hash-ref e 'packages)) 0)
     ;; Separate reviewed ENTRY per runtime — never a shared permissive lock.
-    ;; The package tables themselves MAY be identical: the same reviewed
-    ;; sources resolve under both runtimes (see the lock header), and
-    ;; cross-runtime separation comes from the per-entry racket-version
+    ;; Cross-runtime separation comes from the per-entry racket-version
     ;; binding plus the version-bound lock digest (asserted by I3 below).
-    (for ([other '("8.10" "8.11" "9.3")]
+    (for ([other '("8.10" "9.3")]
           #:unless (string=? other v))
       (check-not-equal? e
                         (hash-ref runtimes other #f)
@@ -135,8 +135,9 @@
   (make-raco-stub! stub-dir
                    (or packages
                        (hash-ref (hash-ref (hash-ref lock-sexpr 'runtimes) version) 'packages)))
-  (define racket-bin
-    (or (find-executable-path "racket") (error 'verify-lock-selection-test "racket not on PATH")))
+  ;; Use the SAME Racket executable as the test runner: a compiled .zo made
+  ;; by the 9.3 gate cannot be loaded by an unrelated 8.10 `racket` on PATH.
+  (define racket-bin (find-system-path 'exec-file))
   (define saved-path (getenv "PATH"))
   (begin0 (with-lock-root
            lock-sexpr
@@ -167,10 +168,10 @@
     [(list _ d) d]
     [_ #f]))
 
-;; The runtime the CI cross-version gate runs under.
-(define ci-cross-runtime "8.11")
+;; A runtime removed from the retained lock (the former CI cross-version lane).
+(define removed-runtime "8.11")
 
-;; The v1.02.00 primary runtime.
+;; The primary runtime.
 (define primary-runtime "9.3")
 
 (let ([result (run-verifier real-lock "8.10")])
@@ -179,53 +180,40 @@
     (check-regexp-match #px"lock-ok runtime=8\\.10 schema-revision=2 lock-digest=[0-9a-f]{64}"
                         (second result))))
 
-(let ([result (run-verifier real-lock ci-cross-runtime)])
-  (test-case "matrix 2 (W0 known-red, now required-green): real lock, requested 8.11 -> accepted"
-    (check-equal? (first result) 0)
-    (check-regexp-match #px"lock-ok runtime=8\\.11 schema-revision=2 lock-digest=[0-9a-f]{64}"
-                        (second result))))
+(let ([result (run-verifier real-lock removed-runtime #:packages (hash-ref lock-8.10 'packages))])
+  (test-case "matrix 2: removed 8.11 entry is not promoted from a retained entry"
+    (check-equal? (first result) 1)
+    (check-regexp-match #px"no lock entry for Racket version 8\\.11" (third result))
+    (check-regexp-match #px"8\\.10" (third result) "message lists the available entries")
+    (check-regexp-match #px"9\\.3" (third result) "message lists both retained entries")))
 
 (let* ([result-810 (run-verifier real-lock "8.10")]
-       [result-811 (run-verifier real-lock ci-cross-runtime)]
        [result-93 (run-verifier real-lock primary-runtime)])
-  (test-case "I3: accepted 8.10, 8.11 and 9.3 selections emit distinct lock digests"
+  (test-case "I3: accepted 8.10 and 9.3 selections emit distinct lock digests"
     (check-equal? (first result-810) 0)
-    (check-equal? (first result-811) 0)
     (check-equal? (first result-93) 0)
     (define d810 (lock-digest-of (second result-810)))
-    (define d811 (lock-digest-of (second result-811)))
     (define d93 (lock-digest-of (second result-93)))
     (check-pred string? d810)
-    (check-pred string? d811)
     (check-pred string? d93)
-    (check-not-equal? d810 d811)
-    (check-not-equal? d810 d93)
-    (check-not-equal? d811 d93)))
+    (check-not-equal? d810 d93)))
 
 (let ([result (run-verifier real-lock primary-runtime)])
-  (test-case "matrix 3 (v1.02.00): real lock, requested 9.3 -> accepted"
+  (test-case "matrix 3: real lock, requested 9.3 -> accepted"
     (check-equal? (first result) 0)
     (check-regexp-match #px"lock-ok runtime=9\\.3 schema-revision=2 lock-digest=[0-9a-f]{64}"
                         (second result))))
 
 (let ([only-lock (hash 'schema-revision 2 'runtimes (hash "8.10" lock-8.10))]
       [entry lock-8.10])
-  (let ([result (run-verifier only-lock ci-cross-runtime #:packages (hash-ref entry 'packages))])
-    (test-case "matrix 4: lock with only an 8.10 entry, requested 8.11 -> rejected (no cross-runtime fallback)"
-      (check-equal? (first result) 1)
-      (check-regexp-match #px"no lock entry for Racket version 8\\.11" (third result))
-      (check-regexp-match #px"8\\.10" (third result) "message lists the available entries"))))
-
-(let ([only-lock (hash 'schema-revision 2 'runtimes (hash "8.10" lock-8.10))]
-      [entry lock-8.10])
   (let ([result (run-verifier only-lock primary-runtime #:packages (hash-ref entry 'packages))])
-    (test-case "matrix 5: lock with only an 8.10 entry, requested 9.3 -> rejected (no cross-runtime fallback)"
+    (test-case "matrix 4: lock with only an 8.10 entry, requested 9.3 -> rejected (no cross-runtime fallback)"
       (check-equal? (first result) 1)
       (check-regexp-match #px"no lock entry for Racket version 9\\.3" (third result))
       (check-regexp-match #px"8\\.10" (third result) "message lists the available entries"))))
 
 (let ([result (run-verifier real-lock unlisted-runtime #:packages (hash-ref lock-8.10 'packages))])
-  (test-case "matrix 6: unlisted runtime 8.12 -> rejected"
+  (test-case "matrix 5: unlisted runtime 8.12 -> rejected"
     (check-equal? (first result) 1)
     (check-regexp-match #px"no lock entry for Racket version 8\\.12" (third result))))
 

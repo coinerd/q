@@ -24,6 +24,16 @@
 (define wf (file->string wf-path))
 (define setup-path (build-path project-root ".github" "actions" "setup-racket" "action.yml"))
 (define setup-action (file->string setup-path))
+(define ci-wf-path (build-path project-root ".github" "workflows" "ci.yml"))
+(define ci-wf (file->string ci-wf-path))
+(define workflows-dir (build-path project-root ".github" "workflows"))
+(define workflow-paths
+  (for/list ([p (in-list (directory-list workflows-dir))]
+             #:when (and (file-exists? (build-path workflows-dir p))
+                         (regexp-match? #rx"\\.ya?ml$" (path->string p))))
+    (build-path workflows-dir p)))
+(define (setup-racket-caller? p)
+  (string-contains? (file->string p) "./.github/actions/setup-racket"))
 
 ;; ---------------------------------------------------------------------------
 ;; Triggers: scheduled (nightly cron) + manual dispatch with suite/profile
@@ -80,11 +90,22 @@
                     (string-contains? setup-action "q-racket-addon")
                     (string-contains? setup-action "steps.racket-store.outputs.addon_path"))
                "the addon store must be explicit and cacheable on macOS"))
- (test-case "cache key is exact, versioned, and dependency-lock based"
-   (check-true (and (string-contains? setup-action "racket-addon-v2-")
-                    (string-contains? setup-action "x64-cs-full")
-                    (string-contains? setup-action "ci/racket-package-lock.rktd"))
-               "cache key must identify the exact Racket distribution and lock"))
+ (test-case "cache key is exact, versioned, and selected-lock/installer bound"
+   (check-true
+    (and (string-contains? setup-action "racket-addon-v3-")
+         (string-contains? setup-action "x64-cs-full")
+         (string-contains? setup-action "steps.lock-digest.outputs.lock-digest")
+         (string-contains? setup-action "inputs.prepared-installer-sha256"))
+    "cache key must identify the exact Racket distribution, selected lock entry, and installer"))
+ (test-case "CI workflow cache keys bind selected lock digest and installer without prefix restore"
+   (check-false (regexp-match? #px"(?m:^\\s*restore-keys:)" ci-wf)
+                "no workflow-level Racket cache may restore by prefix")
+   (check-true (and (string-contains? ci-wf "RACKET_LOCK_DIGEST_9_3:")
+                    (string-contains? ci-wf "INSTALLER_SHA_LINUX_9_3:")
+                    (regexp-match?
+                     #px"key: racket-pkgs-v5-[a-z]+-.*RACKET_LOCK_DIGEST_9_3.*INSTALLER_SHA_LINUX_9_3"
+                     ci-wf))
+               "every CI package cache key must be exact for 9.3"))
  (test-case "cache excludes obsolete and unsafe workspace bytecode paths"
    (check-false (or (string-contains? setup-action "~/.racket")
                     (string-contains? setup-action "./compiled")
@@ -97,6 +118,26 @@
                     (string-contains? setup-action "raco fmt --help >/dev/null")
                     (string-contains? setup-action "verify-racket-package-lock.rkt"))
                "cache hits must be locked, relinked, and compile q plus `raco fmt`"))
+ (test-case "setup action derives the pre-install lock digest from caller env"
+   (check-true (string-contains? setup-action
+                                 "RACKET_LOCK_DIGEST_9_3: ${{ env.RACKET_LOCK_DIGEST_9_3 }}")
+               "the 9.3 digest must be available before Racket is installed")
+   (check-true (string-contains? setup-action
+                                 "RACKET_LOCK_DIGEST_8_10: ${{ env.RACKET_LOCK_DIGEST_8_10 }}")
+               "the 8.10 digest must be available before Racket is installed")
+   (check-true (string-contains? setup-action "case \"$RACKET_VERSION\" in")
+               "runtime selection must be an exact case match")
+   (check-false (regexp-match?
+                 #px"(?m:^\\s*lock_digest=\\$\\(racket ci/prepared-environment/manifest\\.rkt digest)"
+                 setup-action)
+                "the pre-install step must not invoke racket"))
+ (test-case "every setup-racket caller publishes exact selected-entry digests"
+   (for ([p (in-list workflow-paths)]
+         #:when (setup-racket-caller? p))
+     (define s (file->string p))
+     (check-true (and (string-contains? s "RACKET_LOCK_DIGEST_9_3:")
+                      (string-contains? s "RACKET_LOCK_DIGEST_8_10:"))
+                 (format "~a must publish both exact Racket lock digests" p))))
  (test-case "full regression has no duplicate outer Racket package cache"
    (check-false (string-contains? wf "Cache Racket packages")
                 "the reusable setup action must be the sole package-cache owner")))

@@ -1,5 +1,9 @@
 name: CI recovery benchmark (v1.00.32 W2)
 
+env:
+  RACKET_LOCK_DIGEST_9_3: '9cac5105e7ec92b25039d6adb5046121b528a076b6565759c07e77ef31840248'
+  RACKET_LOCK_DIGEST_8_10: '4234d8bfde74883a689ab7086f40f8a96c7a972c94dbca9dba1e0b07ccd844d2'
+
 # Trusted, manual, ISOLATED A/B/C experiment entry for the measured PR-CI
 # recovery question (plan .planning/PLAN-v1.00.32-MEASURED-PR-CI-RECOVERY.md,
 # wave W2; contract docs/reports/CI-RECOVERY-EVIDENCE.md).
@@ -91,7 +95,7 @@ jobs:
       # every other lane uses instead of relying on a runner interpreter.
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: '8.10'
+          racket-version: '9.3'
 
       - name: Bind and validate the trusted trial identity
         id: gate
@@ -210,7 +214,7 @@ jobs:
 
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: '8.10'
+          racket-version: '9.3'
 
       - name: Fetch Actions run and jobs metadata (actions read only)
         env:

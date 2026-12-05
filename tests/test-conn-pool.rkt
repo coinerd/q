@@ -424,7 +424,7 @@
      (pool-shutdown! pool))
    (lambda () (stop-test-server! alive? cust close!))))
 
-;; v1.02.00 W2 perf: a server that accepts a request and never answers. The
+;; W2 perf: a server that accepts a request and never answers. The
 ;; ports stay open so only the client-side head deadline can end the exchange.
 (define (make-silent-head-server)
   (define-values (port-no l)
@@ -448,7 +448,7 @@
                     (accept-loop)))))))
   (values port-no alive? srv-cust (lambda () (tcp-close l))))
 
-(test-case "v1.02.00 W2 perf: one head deadline bounds a silent response head"
+(test-case "W2 perf: one head deadline bounds a silent response head"
   (define-values (pno alive? cust close!) (make-silent-head-server))
   (dynamic-wind void
                 (lambda ()
@@ -491,7 +491,7 @@
                   (pool-send-request! e "/" #:method "GET" #:head-timeout 5))
                 (void))))))
 
-(test-case "v1.02.00 W2 perf: cancellation terminates the head worker"
+(test-case "W2 perf: cancellation terminates the head worker"
   (define-values (pno alive? cust close!) (make-silent-head-server))
   (dynamic-wind void
                 (lambda ()
@@ -1125,13 +1125,13 @@
                   (pool-shutdown! pool))
                 (lambda () (stop-test-server! alive? cust close!))))
 
-;; ---- v1.02.00 W2: built-in http-conn, no implicit replay -------------------
+;; ---- W2: built-in http-conn, no implicit replay ----------------------------
 ;;
 ;; The pool now opens plain/TLS sockets through net/http-client's http-conn.
 ;; Its automatic reconnection is explicitly disabled: once a pooled
 ;; connection dies, q must surface a fault rather than let net/http-client
 ;; silently reopen it and resend an already-dispatched provider request.
-(test-case "v1.02.00 W2: pooled http-conn has auto-reconnect off and never silently replays"
+(test-case "W2: pooled http-conn has auto-reconnect off and never silently replays"
   (define requests (box 0))
   (define-values (pno alive? cust close!)
     (make-raw-server (lambda (cin cout)

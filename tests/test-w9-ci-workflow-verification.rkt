@@ -389,7 +389,7 @@
     (define contract (hash-ref cp 'fast_env_verification_contract))
     (check-equal?
      (hash-ref contract 'prepare_action_sha256)
-     "170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692"
+     "130dcc1c0d986042da0bb50e62ca35ce0c5e88c62fbcc220271a25435a892d2f"
      (string-append
       "manifest/OS/Racket/lockfile verification steps must stay byte-identical"
       " (re-stamped by v1.00.30 W0 BUG-0073: pipefail added before the step-summary tee;"
@@ -416,7 +416,7 @@
       " names in the first PR run's fast-env)"))
     (check-equal?
      (hash-ref contract 'setup_action_sha256)
-     "8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8"
+     "90ddebd3fccc88e72291dd103c461b9fc9fc4576f3174ff333114a240bdb95db"
      (format
       (string-append "the guarded restore action must stay byte-identical (re-stamped by v~a W6, "
                      "re-stamped by v1.00.30 W2 #9688: containment telemetry outputs added; "

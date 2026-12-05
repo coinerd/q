@@ -12,16 +12,18 @@ name: full-regression
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  RACKET_LOCK_DIGEST_9_3: '9cac5105e7ec92b25039d6adb5046121b528a076b6565759c07e77ef31840248'
+  RACKET_LOCK_DIGEST_8_10: '4234d8bfde74883a689ab7086f40f8a96c7a972c94dbca9dba1e0b07ccd844d2'
 
 on:
   schedule:
     - cron: "30 2 * * *" # nightly, 02:30 UTC — full regression (heavy jobs)
-    # W1 (#9949): the Racket 8.11 compatibility lane below fires on THIS
-    # weekly cron only. `github.event.schedule` carries the exact cron
-    # string, so the nightly run leaves the compat lane skipped and the
-    # compatibility verification runs once a week (plus every manual
-    # dispatch). Per-push full-suite 8.11 execution was removed from ci.yml.
-    - cron: "40 2 * * 6" # weekly, Saturday 02:40 UTC — Racket 8.11 compatibility
+    # The Racket 8.10 compatibility lane below fires on THIS weekly cron
+    # only. `github.event.schedule` carries the exact cron string, so the
+    # nightly run leaves the compat lane skipped and the compatibility
+    # verification runs once a week (plus every manual dispatch). Racket
+    # 9.3 CS is the primary tuple in every required lane below.
+    - cron: "40 2 * * 6" # weekly, Saturday 02:40 UTC — Racket 8.10 compatibility
   workflow_dispatch:
     inputs:
       suite:
@@ -76,7 +78,7 @@ jobs:
 
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: "8.10"
+          racket-version: "9.3"
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -exec rm -rf {} + 2>/dev/null
@@ -155,7 +157,7 @@ jobs:
 
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: "8.10"
+          racket-version: "9.3"
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -exec rm -rf {} + 2>/dev/null
@@ -201,7 +203,7 @@ jobs:
       # locked, explicit PLTADDONDIR store and never caches workspace bytecode.
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: "8.10"
+          racket-version: "9.3"
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -exec rm -rf {} + 2>/dev/null
@@ -229,31 +231,28 @@ jobs:
           retention-days: 30
 
   # ────────────────────────────────────────────────────────────
-  # Racket 8.11 cross-version compatibility (W1, #9949).
-  # The former ci.yml `test-cross-version` job re-ran the whole 1329-file
-  # fast suite on Racket 8.11 on EVERY main push (~61 min — the largest
-  # single main-CI job, docs/reports/TEST-WORK-MASS-v1.00.32.md). The
-  # compatibility verification itself is retained here: same version
-  # identity (8.11), a real fast-lane invocation, retained log/JSON
-  # evidence — on the weekly schedule above and on every manual dispatch.
-  # It is deliberately NOT a `summarize` required lane: the definitive
-  # full-regression status (run-summary.json) remains exactly the six
-  # Linux shards + workflows + platform lanes, so this job cannot weaken
-  # or substitute for that evidence. The version-indexed package lock
-  # (ci/racket-package-lock.rktd, schema-revision 2) accepts 8.11 —
-  # pinned by tests/ci/verify-lock-selection-test.rkt.
+  # Racket 8.10 cross-version compatibility (v1.02.00 W4-A).
+  # Racket 9.3 CS is the primary tuple for every required lane; this is the
+  # sole retained 8.10 compatibility lane. It re-runs the fast suite on the
+  # weekly schedule above and on every manual dispatch with a real
+  # fast-lane invocation and retained log/JSON evidence. It is deliberately
+  # NOT a `summarize` required lane: the definitive full-regression status
+  # (run-summary.json) remains exactly the six Linux shards + workflows +
+  # platform lanes, so this job cannot weaken or substitute for that
+  # evidence. The version-indexed package lock (ci/racket-package-lock.rktd,
+  # schema-revision 2) accepts 8.10 and 9.3 — never a cross-runtime fallback.
   # ────────────────────────────────────────────────────────────
   cross-version-compat:
     if: >-
       ${{ (github.event_name == 'schedule' && github.event.schedule == '40 2 * * 6') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90 # unsharded fast suite under 8.11 measured ~61 min wall at --jobs 4
+    timeout-minutes: 90 # unsharded fast suite budget (retained)
     steps:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: "8.11"
+          racket-version: "8.10"
 
       - name: Clear stale bytecode
         run: find . -name compiled -type d -exec rm -rf {} + 2>/dev/null
@@ -261,7 +260,7 @@ jobs:
       - name: Compile gate
         run: raco make main.rkt
 
-      - name: Run fast suite (Racket 8.11 compatibility)
+      - name: Run fast suite (Racket 8.10 compatibility)
         run: |
           set -euo pipefail
           mkdir -p shard-results
@@ -269,16 +268,16 @@ jobs:
           # the default PR lane refuses CI-surface flags). The lane names the
           # suite selection, so no --suite here.
           STRICT_TEST_RUNNER=1 ./qt full --lane fast --jobs 4 \
-            --json-out shard-results/cross-version-811.json \
+            --json-out shard-results/cross-version-810.json \
             2>&1 | tee test-output.log
 
       - name: Upload cross-version compatibility evidence
         if: always() # evidence retention: a red compat lane must keep its log + JSON
         uses: actions/upload-artifact@v7
         with:
-          name: results-cross-version-811
+          name: results-cross-version-810
           path: |
-            shard-results/cross-version-811.json
+            shard-results/cross-version-810.json
             test-output.log
           if-no-files-found: warn
           retention-days: 30
@@ -300,7 +299,7 @@ jobs:
 
       - uses: ./.github/actions/setup-racket
         with:
-          racket-version: "8.10"
+          racket-version: "9.3"
 
       # Keep lane artifacts separate. A failed download remains observable to
       # the status helper as missing evidence, which becomes timeout rather

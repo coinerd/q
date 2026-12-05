@@ -114,7 +114,8 @@
                    [current-error-port out])
       (system/exit-code (string-append ambient-scrub
                                        (env-prefix envs)
-                                       "racket "
+                                       (path->string (find-system-path 'exec-file))
+                                       " "
                                        (path->string script-path)
                                        " "
                                        args))))
@@ -239,6 +240,8 @@
           "x64"
           'racket-version
           "8.10"
+          'installer-sha256
+          digest-e
           'racket-executable-digest
           digest-a
           'lock-digest
@@ -264,7 +267,7 @@
   ;; are NOT emitted by --emit-restore-record: the workflow adapter
   ;; attaches them when it builds the envelope. `identity` is the shard's
   ;; ACTUAL observed environment identity (the ten fields of a
-  ;; prepared-env-identity@1 manifest as measured on this shard).
+  ;; prepared-env-identity@2 manifest as measured on this shard).
   (hasheq 'schema
           "prepared-env-restore-record"
           'trial-id
@@ -454,12 +457,14 @@
 (define digest-b "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 (define digest-c "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
 (define digest-d "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+(define digest-e "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
 
 (define (identity-args out
                        #:os [os "Linux"]
                        #:os-image [os-image "ubuntu-24.04:20260901.1"]
                        #:arch [arch "x64"]
                        #:racket-version [racket-version "8.10"]
+                       #:installer-digest [installer digest-e]
                        #:exec-digest [exec digest-a]
                        #:lock-digest [lock digest-b]
                        #:resolved [resolved digest-c]
@@ -469,14 +474,15 @@
                        #:base [base "prepared-env-fast"])
   (format
    (string-append "--identity-emit --out ~a --os ~a --os-image ~a --arch ~a --racket-version ~a"
-                  " --racket-executable-digest ~a --lock-digest ~a --resolved-set-digest ~a"
-                  " --precompile-recipe-revision ~a --policy-fingerprint ~a"
+                  " --installer-sha256 ~a --racket-executable-digest ~a --lock-digest ~a"
+                  " --resolved-set-digest ~a --precompile-recipe-revision ~a --policy-fingerprint ~a"
                   " --artifact-digest ~a --artifact-name-base ~a")
    (path->string out)
    os
    os-image
    arch
    racket-version
+   installer
    exec
    lock
    resolved
@@ -970,16 +976,17 @@
     ;; compare-and-verdict are defined at module level, below)
     ;; ---------------------------------------------------------------
 
-    (test-case "identity: emit is deterministic and nine-dimension bound"
+    (test-case "identity: emit is deterministic and ten-dimension bound"
       (define out (tmp-path "id-base.json"))
       (script-succeeds (identity-args out))
       (define manifest (read-jsexpr out))
-      (check-equal? (hash-ref manifest 'schema) "prepared-env-identity@1")
+      (check-equal? (hash-ref manifest 'schema) "prepared-env-identity@2")
       (define fields (hash-ref manifest 'fields))
       (for ([dim (in-list (list "os"
                                 "os-image"
                                 "arch"
                                 "racket-version"
+                                "installer-sha256"
                                 "racket-executable-digest"
                                 "lock-digest"
                                 "resolved-set-digest"
@@ -1004,8 +1011,8 @@
       (define out-base (tmp-path "id-nx-base.json"))
       (script-succeeds (identity-args out-base))
       (define base-identity (hash-ref (read-jsexpr out-base) 'artifact-identity))
-      ;; One mutation per profile dimension: nine distinct environments,
-      ;; nine distinct artifact identities — cross-environment reuse of an
+      ;; One mutation per profile dimension: ten distinct environments,
+      ;; ten distinct artifact identities — cross-environment reuse of an
       ;; artifact name is structurally impossible.
       (define mutations
         (list
@@ -1013,6 +1020,7 @@
          (cons "os-image" (lambda (out) (identity-args out #:os-image "ubuntu-24.04:20261001.1")))
          (cons "arch" (lambda (out) (identity-args out #:arch "arm64")))
          (cons "racket-version" (lambda (out) (identity-args out #:racket-version "8.11")))
+         (cons "installer-sha256" (lambda (out) (identity-args out #:installer-digest digest-d)))
          (cons "racket-executable-digest" (lambda (out) (identity-args out #:exec-digest digest-b)))
          (cons "lock-digest" (lambda (out) (identity-args out #:lock-digest digest-c)))
          (cons "resolved-set-digest" (lambda (out) (identity-args out #:resolved digest-d)))
@@ -1187,7 +1195,7 @@
                 "gh variable set X --body off"))
       (define (fixture row)
         (hasheq 'schema
-                "prepared-env-consumers@1"
+                "prepared-env-consumers@2"
                 'wave
                 "v1.00.29-w6"
                 'identity-dimensions
@@ -1940,7 +1948,7 @@
         (trial-assess-verdict p (format " --expected-identity ~a" (path->string manifest))))
       (check-equal? code 0 "the flag-supplied identity satisfies the expected-identity requirement")
       (check-equal? (hash-ref verdict 'ready?) #t)
-      ;; A file that is not a valid prepared-env-identity@1 manifest fails closed.
+      ;; A file that is not a valid prepared-env-identity@2 manifest fails closed.
       (define not-manifest (tmp-path "trial-not-manifest.json"))
       (write-jsexpr not-manifest (hasheq 'schema "nope"))
       (define p-2 (tmp-path "trial-flag-identity-2.json"))
