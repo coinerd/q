@@ -45,9 +45,9 @@
  },
  "fast_env_verification_contract": {
   "prepare_action": ".github/actions/prepare-racket-environment/action.yml",
-  "prepare_action_sha256": "ec609681f1790b61017662f9fb71f5e30be67ee6b923a539d432461dae73a536",
+  "prepare_action_sha256": "170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692",
   "setup_action": ".github/actions/setup-racket/action.yml",
-  "setup_action_sha256": "4873bec295c1bc47964f71304e027ece91a5a003b1db6dcdb477c87ebec51fb0",
+  "setup_action_sha256": "8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8",
   "pinned_dimensions": [
    "manifest.rkt emit",
    "manifest.rkt verify",
@@ -61,6 +61,10 @@
    "needs.fast-env.result"
   ],
   "note": "re-stamped by v1.00.30 W0 (BUG-0073): set -o pipefail added before the step-summary tee in the pack-size step; manifest/OS/Racket/lockfile verification steps and the guarded restore action unchanged",
+  "v102_restamp": {
+   "wave": "v1.02.00-w1",
+   "note": "v1.02.00 W1 changed only the default racket-version input in the prepare and setup actions from 8.10 to 9.3 CS. The manifest emit/verify, lock-digest, error, exit, purge, and guarded-restore steps are unchanged; the action SHA256 pins are re-stamped from ec609681f1790b61017662f9fb71f5e30be67ee6b923a539d432461dae73a536 to 170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692 and from 4873bec295c1bc47964f71304e027ece91a5a003b1db6dcdb477c87ebec51fb0 to 8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8. The checkpoint hash and SHA256SUMS are re-recorded in the same wave."
+  },
   "w6_restamp": {
    "wave": "v1.00.29-w6",
    "note": "v1.00.29 W6 extended the shared setup-racket action with the prepared-environment identity-manifest steps (compare at restore + save-side manifest + loud counted cold fallback, spec \u00a76 W4) and re-stamped setup_action_sha256 from the W4-era value 4d93721474c14f9e396ce1ea4fd7e4c08732c8de9870d7cf6ac4662f2d6c396c to a8532d7cfa683fe3e9ed3426dfcf11dd43531acec166ee14f7e802e016062784. The W4 BUG-0065 purge step and the guarded restore step are byte-identical (pinned by tests/test-workflow-purge-contract.rkt and tests/test-release-workflow-contract.rkt); the literal pins moved with this re-stamp are tests/test-ci-runtime-contract.rkt (checkpoint file hash, re-recorded in SHA256SUMS) and tests/test-w9-ci-workflow-verification.rkt (setup_action_sha256)."
