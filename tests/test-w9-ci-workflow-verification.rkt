@@ -312,7 +312,7 @@
     (check-true (string-contains? lint-section "uses: ./.github/actions/setup-racket"))
     (check-true (string-contains?
                  lint-section
-                 "racket-version: ${{ github.event.inputs.racket-version || '8.10' }}"))
+                 "racket-version: ${{ github.event.inputs.racket-version || '9.3' }}"))
     (check-false (string-contains? lint-section "raco make"))
     (check-false (string-contains? lint-section "raco setup"))
     (check-false (string-contains? ci-yml "pip install"))
@@ -389,7 +389,7 @@
     (define contract (hash-ref cp 'fast_env_verification_contract))
     (check-equal?
      (hash-ref contract 'prepare_action_sha256)
-     "ec609681f1790b61017662f9fb71f5e30be67ee6b923a539d432461dae73a536"
+     "170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692"
      (string-append
       "manifest/OS/Racket/lockfile verification steps must stay byte-identical"
       " (re-stamped by v1.00.30 W0 BUG-0073: pipefail added before the step-summary tee;"
@@ -416,7 +416,7 @@
       " names in the first PR run's fast-env)"))
     (check-equal?
      (hash-ref contract 'setup_action_sha256)
-     "4873bec295c1bc47964f71304e027ece91a5a003b1db6dcdb477c87ebec51fb0"
+     "8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8"
      (format
       (string-append "the guarded restore action must stay byte-identical (re-stamped by v~a W6, "
                      "re-stamped by v1.00.30 W2 #9688: containment telemetry outputs added; "

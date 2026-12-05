@@ -180,6 +180,24 @@
                        (check-true saw-data? "expected at least one chunk before the clean EOF"))))
 
 ;; ---------------------------------------------------------------
+;; Row 2b — plain-pipe EOF after partial data stays clean (v1.02.00 W1)
+;; ---------------------------------------------------------------
+
+(test-case "W1 row 2b: plain-pipe EOF after partial SSE data is not peer-closed"
+  (define partial
+    (string-append "data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"content\":\"par\"}}]}" "\n\n"))
+  (define in (open-input-bytes (string->bytes/utf-8 partial)))
+  (define gen
+    (stream-sse-events in
+                       fake-event->chunks
+                       #:initial-timeout 5
+                       #:stream-timeout 5
+                       #:thinking-timeout 5
+                       #:max-total-timeout 60
+                       #:peer-close-probe-secs 5))
+  (check-equal? (drain-generator! gen) 'clean-end))
+
+;; ---------------------------------------------------------------
 ;; Row 3 — heartbeat-alive connection is never killed by the watchdog
 ;; ---------------------------------------------------------------
 

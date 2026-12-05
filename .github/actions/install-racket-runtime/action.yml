@@ -9,7 +9,7 @@ inputs:
   racket-version:
     description: 'Racket version to install'
     required: false
-    default: '8.10'
+    default: '9.3'
   architecture:
     description: 'Racket architecture'
     required: false

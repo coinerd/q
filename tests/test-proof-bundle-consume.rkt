@@ -760,7 +760,7 @@
       (check-true (string-contains? section "workflow:nightly.yml:test")
                   "allowed_consumers must name exactly the nightly consumer")
       (check-true (string-contains? section "release_reusable\": false"))
-      (check-true (string-contains? section "linux-racket-8.10-fast")
+      (check-true (string-contains? section "linux-racket-9.3-fast")
                   "environment_class must be pinned to the REAL producer env")
       (check-true (string-contains? section "test-results-fast-*"))
       (check-true (string-contains? section "fast-suite-results-summary.json"))

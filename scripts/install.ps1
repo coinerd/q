@@ -4,7 +4,8 @@
 
 param(
     [string]$QDir = "$env:USERPROFILE\.q",
-    [string]$RacketVersion = "8.10"
+    [string]$RacketVersion = "9.3",
+    [string]$InstallerSha256 = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,10 +19,39 @@ if ($racket) {
     Write-Host "✓ Racket $v found"
 } else {
     Write-Host "Installing Racket ${RacketVersion}..."
-    $arch = if ([Environment]::Is64BitOperatingSystem) { "x86_64" } else { "i386" }
+
+    $procArch = $env:PROCESSOR_ARCHITECTURE
+    if ($procArch -eq "ARM64") {
+        $arch = "arm64"
+        $expected = "15cd4ace652427465c7c576bad4aede2b8519cb6b59b190c9a22862cf57e7924"
+    } elseif ($procArch -eq "AMD64" -or $procArch -eq "x86_64") {
+        $arch = "x86_64"
+        $expected = "5bea9560f8bc6c9d31d55b52a2f83fb5947e57cf625e1865e6091a428c13fe60"
+    } else {
+        Write-Error "Unsupported Windows architecture: $procArch"
+        exit 1
+    }
+
+    # An explicit published hash may override the reviewed table; an
+    # unverified installer is never executed.
+    if ($InstallerSha256 -ne "") {
+        $expected = $InstallerSha256.ToLowerInvariant()
+    }
+    if ($RacketVersion -ne "9.3" -and $InstallerSha256 -eq "") {
+        Write-Error "No reviewed SHA-256 for Racket ${RacketVersion}/${arch}. Set -InstallerSha256 to the published value."
+        exit 1
+    }
+
     $url = "https://download.racket-lang.org/installers/${RacketVersion}/racket-${RacketVersion}-${arch}-win32-cs.exe"
-    $out = "$env:TEMP\racket-install.exe"
+    $out = Join-Path $env:TEMP "racket-${RacketVersion}-${arch}-install.exe"
     Invoke-WebRequest -Uri $url -OutFile $out
+    $actual = (Get-FileHash -Algorithm SHA256 -Path $out).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) {
+        Write-Error "Installer checksum mismatch for $url`nexpected: $expected`nactual:   $actual"
+        Remove-Item $out -ErrorAction SilentlyContinue
+        exit 1
+    }
+
     Start-Process -FilePath $out -ArgumentList "/S" -Wait
     Remove-Item $out -ErrorAction SilentlyContinue
 

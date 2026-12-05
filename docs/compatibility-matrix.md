@@ -8,6 +8,7 @@ extension API versions.
 
 | q Version | Min Racket | Tested Racket | Notes |
 |-----------|-----------|---------------|-------|
+| 1.02.x | 8.10 | 8.10, 9.3 CS | Racket 9.3 CS target; native `http-conn` networking; 8.10 compatibility lane retained |
 | 0.20.x | 8.10 | 8.10 | pi→q parity: file refs, cost tracking, tree browser, print mode, hot-reload, permission gates |
 | 0.19.x | 8.10 | 8.10 | Edit hardening, budget counter, `/plan` exploration cap, context usage visibility, benchmark suite |
 | 0.18.x | 8.10 | 8.10 | Exploration steering config, dogfooding infrastructure |
