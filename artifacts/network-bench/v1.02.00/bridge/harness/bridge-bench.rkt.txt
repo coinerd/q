@@ -1,0 +1,1493 @@
+#lang racket/base
+
+;; Diagnostics-only staged network bridge harness (isolated from q source).
+;;
+;; Reuses the exact local mock-server behavior from ../bench-paired.rkt and
+;; walks increasingly complete client stages:
+;;   legacy  per-request http-sendrecv (paired harness baseline)
+;;   a       minimal http-conn prototype, scenario auto-reconnect, one conn/worker
+;;   b       auto-reconnect? #f + q-owned one-shot zero-response-byte stale retry
+;;   c       connection ownership/reuse/fault eviction via http-conn-open! +
+;;           http-conn-send! + PLAIN read-bytes-line status/header reads
+;;           (diagnostic only: no timeout, no framing)
+;;   d       stage c + request-policy timeout (sync/timeout + read-line-evt)
+;;           and custodian cleanup for /cancel
+;;   e       stage d + framing validation, body-port lifecycle wrappers,
+;;           malformed rejection, and SSE completion
+;;   f       exact production PR3 head llm/conn-pool.rkt loaded via
+;;           dynamic-require and driven through its q-pool API
+;;   g       complete e-equivalent candidate: ONE watchdog deadline per request
+;;           (break-thread on the reader thread), blocking read-bytes-line
+;;           status/header reads, same timeout/fault behavior as stage d
+;;   h       complete e-equivalent candidate: ONE head-reading worker thread
+;;           and ONE channel sync/timeout per request; timeout kills the worker
+;;           and closes/evicts the connection
+;;
+;; Only stages e, f, g and h with --counterfactual none are "complete" stages
+;; for workload-equivalence assertions. g and h are diagnostic candidates,
+;; not accepted production changes; no counterfactual variants exist for them.
+;; Every counterfactual is diagnostic-only and explicitly labeled as such in
+;; every output row.
+;;
+;; No provider traffic, no network egress, no edits outside this bridge/
+;; directory. Run directly with `racket bridge-bench.rkt ...`.
+
+(require json
+         net/http-client
+         racket/file
+         racket/list
+         racket/match
+         racket/path
+         racket/port
+         racket/runtime-path
+         racket/string
+         racket/unsafe/ops
+         "mock-server.rkt")
+
+(provide bytes->hex
+         body-sha256-hex
+         canonical-body
+         complete-row?
+         check-workload-equivalence!
+         counterfactual-symbols
+         stage-symbols)
+
+;; ---------------------------------------------------------------------------
+;; Paths and parameters
+
+(define-runtime-path bridge-dir ".")
+
+(define pr3-pool-path
+  (string->path "/home/user/src/q-agent/tmp/worktrees/wt-v102-pr3/llm/conn-pool.rkt"))
+(define pr3-policy-path
+  (string->path "/home/user/src/q-agent/tmp/worktrees/wt-v102-pr3/llm/request-policy.rkt"))
+
+(define current-server-port (make-parameter 22000))
+(define current-counterfactual (make-parameter 'none))
+(define current-policy (make-parameter #f))
+(define current-head-timeout (make-parameter 5.0))
+(define cancel-after-ms 30)
+
+(define stage-symbols '(legacy a b c d e f g h))
+;; Stages that preserve the complete workload contract when the counterfactual
+;; is 'none. g/h are diagnostic candidates under evaluation, not accepted code.
+(define complete-stage-symbols '(e f g h))
+(define assert-scenarios '(echo ttfb sse close malformed))
+(define counterfactual-symbols '(none no-timeout no-framing no-adapter no-parsing))
+
+;; ---------------------------------------------------------------------------
+;; CLI
+
+(struct config (stages concurrencies iterations warmup repeat leg out counterfactual) #:transparent)
+
+(define (nonempty-string? s)
+  (and (string? s) (not (string=? (string-trim s) ""))))
+
+(define (csv-split s)
+  (filter nonempty-string? (regexp-split #rx"," s)))
+
+(define (csv-symbols s)
+  (map string->symbol (csv-split s)))
+
+(define (csv-numbers s)
+  (map string->number (csv-split s)))
+
+(define (dedupe xs)
+  (let loop ([xs xs]
+             [seen '()]
+             [acc '()])
+    (cond
+      [(null? xs) (reverse acc)]
+      [(memv (car xs) seen) (loop (cdr xs) seen acc)]
+      [else (loop (cdr xs) (cons (car xs) seen) (cons (car xs) acc))])))
+
+(define (option-value argv name default)
+  (let loop ([xs argv])
+    (cond
+      [(null? xs) default]
+      [(string=? (car xs) name)
+       (if (null? (cdr xs))
+           default
+           (cadr xs))]
+      [else (loop (cdr xs))])))
+
+(define (repeated-values argv name)
+  (let loop ([xs argv]
+             [acc '()])
+    (cond
+      [(null? xs) acc]
+      [(string=? (car xs) name)
+       (if (null? (cdr xs))
+           (append acc '(""))
+           (loop (cddr xs) (append acc (csv-split (cadr xs)))))]
+      [else (loop (cdr xs) acc)])))
+
+(define (parse-natural who s)
+  (define n (string->number s))
+  (unless (and (exact-integer? n) (>= n 0))
+    (error who "~a must be a non-negative integer, got ~s" who s))
+  n)
+
+(define (parse-args argv)
+  (define stage-values (repeated-values argv "--stage"))
+  (define stages
+    (dedupe (if (null? stage-values)
+                '(legacy)
+                (map string->symbol stage-values))))
+  (for ([s (in-list stages)])
+    (unless (memq s stage-symbols)
+      (error 'parse-args
+             "unknown --stage ~s (expected one of ~a)"
+             s
+             (string-join (map symbol->string stage-symbols) ", "))))
+  (define concurrencies (csv-numbers (option-value argv "--concurrency" "16")))
+  (when (or (null? concurrencies)
+            (not (andmap (lambda (n) (and (exact-integer? n) (positive? n))) concurrencies)))
+    (error 'parse-args "--concurrency must be a list of positive integers"))
+  (define iterations (parse-natural "--iterations" (option-value argv "--iterations" "12")))
+  (define warmup (parse-natural "--warmup" (option-value argv "--warmup" "2")))
+  (define repeat (parse-natural "--repeat" (option-value argv "--repeat" "0")))
+  (define cf (string->symbol (option-value argv "--counterfactual" "none")))
+  (unless (memq cf counterfactual-symbols)
+    (error 'parse-args
+           "unknown --counterfactual ~s (expected one of ~a)"
+           cf
+           (string-join (map symbol->string counterfactual-symbols) ", ")))
+  ;; g/h are complete-stage candidates only; they have no counterfactual mode.
+  (for ([s (in-list stages)]
+        #:when (memq s '(g h)))
+    (unless (eq? cf 'none)
+      (error 'parse-args "counterfactual ~a is not supported for stage ~a" cf s)))
+  (config stages
+          (dedupe concurrencies)
+          iterations
+          warmup
+          repeat
+          (option-value argv "--leg" "unknown")
+          (option-value argv "--out" (path->string (build-path bridge-dir "diagnostic.json")))
+          cf))
+
+;; ---------------------------------------------------------------------------
+;; Hashes and canonical workload bodies
+
+(define (bytes->hex bs)
+  (apply string-append
+         (for/list ([b (in-bytes bs)])
+           (format "~x~x" (quotient b 16) (remainder b 16)))))
+
+(define (body-sha256-hex bs)
+  (bytes->hex (sha256-bytes bs)))
+
+(define (canonical-body scenario)
+  (case scenario
+    [(echo) echo-body]
+    [(ttfb) ttfb-body]
+    [(sse) (sse-complete-body)]
+    ;; All complete stages reject /malformed and see no response bytes on
+    ;; /close, so their canonical accepted body is empty.
+    [(close malformed) #""]
+    [else #""]))
+
+(define (hash-summary hashes)
+  (define unique (sort (remove-duplicates hashes) string<?))
+  (cond
+    [(null? unique) #f]
+    [(null? (cdr unique)) (car unique)]
+    [else unique]))
+
+;; ---------------------------------------------------------------------------
+;; Diagnostic counters
+;;
+;; sync-attempts/sync-results/sync-timeouts are per REQUEST for stages g/h:
+;; one watchdog deadline (g) or one channel wait (h) covers the whole head.
+;; Stage d/e still count one sync per line, which is the behavior under test.
+;; The strategy-specific keys below make the one-per-request accounting
+;; explicit; the /cancel shell adds its own one sync-attempt per request.
+
+(define counter-keys
+  '(requests-started requests-ok
+                     requests-error
+                     pool-hits
+                     pool-misses
+                     pool-evictions
+                     pool-faults
+                     pool-stale-retries
+                     connections-opened
+                     connections-closed
+                     connections-reused
+                     retry-attempts
+                     retry-successes
+                     faults-marked
+                     status-reads
+                     status-reads-eof
+                     status-lines-parsed
+                     header-reads
+                     header-lines-parsed
+                     sync-attempts
+                     sync-results
+                     sync-timeouts
+                     deadline-attempts
+                     deadline-timeouts
+                     deadline-caught-breaks
+                     head-worker-attempts
+                     head-worker-timeouts
+                     head-worker-kills
+                     parse-framing
+                     parse-sse-events
+                     parse-rejections
+                     adapter-wrappers
+                     adapter-wrappers-closed
+                     body-wrappers-content-length
+                     body-wrappers-chunked
+                     threads-started
+                     custodians-created
+                     custodians-shutdown
+                     cancel-issued
+                     cancel-cleaned
+                     malformed-rejected
+                     warmup-requests))
+
+(struct diag-counter (lock table) #:transparent)
+
+(define (make-diag-counter)
+  (define tbl (make-hash))
+  (for ([k (in-list counter-keys)])
+    (hash-set! tbl k 0))
+  (diag-counter (make-semaphore 1) tbl))
+
+(define (bump-diag! c key [n 1])
+  (call-with-semaphore (diag-counter-lock c)
+                       (lambda () (hash-update! (diag-counter-table c) key (lambda (v) (+ v n)) 0))))
+
+(define (diag-ref c key)
+  (hash-ref (diag-counter-table c) key 0))
+
+(define (diag-snapshot c)
+  (hash-copy (diag-counter-table c)))
+
+(define (start-thread! c thunk)
+  (bump-diag! c 'threads-started)
+  (thread thunk))
+
+(define (start-custodian! c)
+  (bump-diag! c 'custodians-created)
+  (make-custodian))
+
+(define (shutdown-custodian! cust c)
+  (bump-diag! c 'custodians-shutdown)
+  (with-handlers ([exn:fail? void])
+    (custodian-shutdown-all cust)))
+
+;; ---------------------------------------------------------------------------
+;; Production PR3 module loading
+
+(define pool-api-cache #f)
+(define policy-cache #f)
+
+(define (require-file-exists! path who)
+  (unless (file-exists? path)
+    (error who "required diagnostics source not found: ~a" path)))
+
+(define (ensure-policy!)
+  (unless policy-cache
+    (require-file-exists! pr3-policy-path 'ensure-policy!)
+    (define resolve (dynamic-require pr3-policy-path 'resolve-request-network-policy))
+    (define policy
+      (resolve #:request-timeout 5.0 #:body-read-fallback 5.0 #:peer-close-probe-secs 1.0))
+    (define (accessor name)
+      (dynamic-require pr3-policy-path name))
+    (set! policy-cache
+          (hash 'head-timeout
+                ((accessor 'request-network-policy-connect-ttfb-secs) policy)
+                'body-timeout
+                ((accessor 'request-network-policy-body-read-budget-secs) policy)
+                'probe
+                ((accessor 'request-network-policy-peer-close-probe-secs) policy))))
+  policy-cache)
+
+(define (ensure-pool-api!)
+  (unless pool-api-cache
+    (require-file-exists! pr3-pool-path 'ensure-pool-api!)
+    (define (get name)
+      (dynamic-require pr3-pool-path name))
+    (set! pool-api-cache
+          (hash 'make
+                (get 'make-conn-pool)
+                'acquire
+                (get 'pool-acquire!)
+                'release
+                (get 'pool-release!)
+                'send
+                (get 'pool-send-request!)
+                'shutdown
+                (get 'pool-shutdown!)
+                'stats
+                (get 'pool-stats-for)
+                'stats-hits
+                (get 'pool-stats-hits)
+                'stats-misses
+                (get 'pool-stats-misses)
+                'stats-evictions
+                (get 'pool-stats-evictions)
+                'stats-faults
+                (get 'pool-stats-fault-closes)
+                'stats-retries
+                (get 'pool-stats-stale-reuse-retries)
+                'pooled-in
+                (get 'pooled-connection-in))))
+  pool-api-cache)
+
+(define (pool-stats-snapshot pool)
+  (if pool
+      (let* ([api (ensure-pool-api!)]
+             [s ((hash-ref api 'stats) pool)])
+        (hash 'hits
+              ((hash-ref api 'stats-hits) s)
+              'misses
+              ((hash-ref api 'stats-misses) s)
+              'evictions
+              ((hash-ref api 'stats-evictions) s)
+              'fault-closes
+              ((hash-ref api 'stats-faults) s)
+              'stale-reuse-retries
+              ((hash-ref api 'stats-retries) s)))
+      #f))
+
+(define (pool-stats-delta before after)
+  (if (and before after)
+      (for/fold ([acc (hash)])
+                ([k (in-list '(hits misses evictions fault-closes stale-reuse-retries))])
+        (hash-set acc k (- (hash-ref after k) (hash-ref before k))))
+      #f))
+
+(define (make-production-pool! c concurrency)
+  (define api (ensure-pool-api!))
+  ;; PR3 creates one pool custodian plus one custodian per dialed entry;
+  ;; the latter is inferred from the miss delta at row construction time.
+  (bump-diag! c 'custodians-created)
+  ((hash-ref api 'make) #:idle-ttl-secs 55
+                        #:max-per-host (max 8 (* 2 concurrency))
+                        #:connect-timeout-secs 2))
+
+(define (shutdown-production-pool! pool)
+  (when pool
+    (with-handlers ([exn:fail? void])
+      ((hash-ref (ensure-pool-api!) 'shutdown) pool))))
+
+;; ---------------------------------------------------------------------------
+;; Worker connection state
+
+(struct worker-state (hc reused?) #:mutable)
+
+(define (make-worker-state! stage)
+  (define state (worker-state #f (box #f)))
+  (when (eq? stage 'a)
+    (set-worker-state-hc!
+     state
+     (http-conn-open "127.0.0.1" #:port (current-server-port) #:auto-reconnect? #t)))
+  state)
+
+(define (prototype-auto-reconnect? scenario)
+  (and (memq scenario '(sse cancel)) #t))
+
+(define (raw-in hc)
+  (define in (unsafe-struct-ref hc 4))
+  (unless (input-port? in)
+    (error 'raw-in "unexpected http-conn input port layout"))
+  in)
+
+(define (open-diag-conn! c #:auto-reconnect? [auto-reconnect? #f])
+  (define hc (http-conn))
+  (http-conn-open! hc "127.0.0.1" #:port (current-server-port) #:auto-reconnect? auto-reconnect?)
+  (bump-diag! c 'connections-opened)
+  hc)
+
+(define (close-diag-conn! hc c)
+  (when hc
+    (with-handlers ([exn:fail? void])
+      (http-conn-close! hc))
+    (bump-diag! c 'connections-closed)))
+
+(define (ensure-worker-conn! state c)
+  (unless (worker-state-hc state)
+    (set-worker-state-hc! state (open-diag-conn! c #:auto-reconnect? #f))
+    (bump-diag! c 'pool-misses))
+  (when (unbox (worker-state-reused? state))
+    (bump-diag! c 'pool-hits))
+  (worker-state-hc state))
+
+(define (mark-worker-reused! state c)
+  (set-box! (worker-state-reused? state) #t)
+  (bump-diag! c 'connections-reused))
+
+(define (evict-worker-conn! state c fault?)
+  (when (worker-state-hc state)
+    (bump-diag! c (if fault? 'pool-faults 'pool-evictions))
+    (close-diag-conn! (worker-state-hc state) c)
+    (set-worker-state-hc! state #f)
+    (set-box! (worker-state-reused? state) #f)))
+
+(define (send-raw! hc scenario)
+  (http-conn-send! hc
+                   (path-for-scenario scenario)
+                   #:version #"1.1"
+                   #:method "GET"
+                   #:headers '("Connection: keep-alive")
+                   #:content-decode '()
+                   #:data #""))
+
+;; ---------------------------------------------------------------------------
+;; Response-head reads (plain and timeout-integrated)
+
+(define (note-response-bytes! b line-b)
+  (set-box! b (+ (unbox b) 2 (bytes-length line-b))))
+
+(define (read-status-plain! in c response-bytes)
+  (bump-diag! c 'status-reads)
+  (define b (read-bytes-line in 'return-linefeed))
+  (cond
+    [(eof-object? b)
+     (bump-diag! c 'status-reads-eof)
+     'eof]
+    [else
+     (note-response-bytes! response-bytes b)
+     (bump-diag! c 'status-lines-parsed)
+     (bytes->string/utf-8 b)]))
+
+(define (read-headers-plain! in c response-bytes)
+  (let loop ([acc '()])
+    (bump-diag! c 'header-reads)
+    (define b (read-bytes-line in 'return-linefeed))
+    (cond
+      [(eof-object? b)
+       (bump-diag! c 'status-reads-eof)
+       (reverse acc)]
+      [else
+       (note-response-bytes! response-bytes b)
+       (bump-diag! c 'header-lines-parsed)
+       (if (zero? (bytes-length b))
+           (reverse acc)
+           (loop (cons (bytes->string/utf-8 b) acc)))])))
+
+(define (sync-read-line! in timeout c kind)
+  (bump-diag! c 'sync-attempts)
+  (define r (sync/timeout timeout (read-line-evt in 'return-linefeed)))
+  (cond
+    [(not r)
+     (bump-diag! c 'sync-timeouts)
+     (if (eq? kind 'status) 'timeout #f)]
+    [(eof-object? r)
+     (bump-diag! c 'status-reads-eof)
+     'eof]
+    [else
+     (bump-diag! c 'sync-results)
+     r]))
+
+(define (read-status-timeout! in c response-bytes)
+  (define timeout (current-head-timeout))
+  (bump-diag! c 'status-reads)
+  (define r (sync-read-line! in timeout c 'status))
+  (cond
+    [(eq? r 'timeout) 'timeout]
+    [(eq? r 'eof) 'eof]
+    [else
+     (note-response-bytes! response-bytes (string->bytes/utf-8 r))
+     (bump-diag! c 'status-lines-parsed)
+     r]))
+
+(define (read-headers-timeout! in c response-bytes)
+  (let loop ([acc '()])
+    (define timeout (current-head-timeout))
+    (bump-diag! c 'header-reads)
+    (define r (sync-read-line! in timeout c 'header))
+    (cond
+      [(eq? r 'timeout) (error 'bridge-bench "header read timeout after ~as" timeout)]
+      [(eq? r 'eof) (reverse acc)]
+      [else
+       (note-response-bytes! response-bytes (string->bytes/utf-8 r))
+       (bump-diag! c 'header-lines-parsed)
+       (if (string=? r "")
+           (reverse acc)
+           (loop (cons r acc)))])))
+
+(define (read-head! in c response-bytes #:use-timeout? [use-timeout? #f])
+  (define status
+    (if use-timeout?
+        (read-status-timeout! in c response-bytes)
+        (read-status-plain! in c response-bytes)))
+  (cond
+    [(eq? status 'eof) (values 'eof '())]
+    [(eq? status 'timeout) (values 'timeout '())]
+    [else
+     (define headers
+       (if use-timeout?
+           (read-headers-timeout! in c response-bytes)
+           (read-headers-plain! in c response-bytes)))
+     (values status headers)]))
+
+;; One value carrying the head read result, so break handlers can return the
+;; same shape as a successful read (with-handlers handlers return one value).
+(struct head-read (status headers) #:transparent)
+
+;; Stage g: one deadline for the whole head, enforced by a watchdog thread.
+;; The watchdog is the only breaker of this reader thread. It sets a private
+;; flag under a lock before breaking, so an unrelated break is re-raised and
+;; a late break after head completion cannot escape (cleanup takes the same
+;; lock first). No custom break tags are used. The watchdog is killed and
+;; joined in dynamic-wind.
+(define (call-with-head-deadline c reader-thunk)
+  (define lock (make-semaphore 1))
+  (define done? (box #f))
+  (define cleaned? (box #f))
+  (define timed-out? (box #f))
+  (define reader (current-thread))
+  (bump-diag! c 'sync-attempts)
+  (bump-diag! c 'deadline-attempts)
+  (define watchdog
+    (start-thread! c
+                   (lambda ()
+                     (with-handlers ([exn:break? void])
+                       (sleep (current-head-timeout))
+                       (call-with-semaphore lock
+                                            (lambda ()
+                                              (unless (unbox done?)
+                                                (set-box! timed-out? #t)
+                                                (bump-diag! c 'deadline-timeouts)
+                                                (bump-diag! c 'sync-timeouts)
+                                                (break-thread reader))))))))
+  (define (cleanup!)
+    (unless (unbox cleaned?)
+      ;; break-enabled is a setter procedure in this Racket, not a parameter.
+      (define previous (break-enabled #f))
+      (dynamic-wind void
+                    (lambda ()
+                      (call-with-semaphore lock
+                                           (lambda ()
+                                             (set-box! done? #t)
+                                             (set-box! cleaned? #t)))
+                      (with-handlers ([(lambda (_) #t) void])
+                        (break-thread watchdog)
+                        (thread-wait watchdog)))
+                    (lambda () (break-enabled previous)))))
+  ;; Outer handler also catches a watchdog break delivered while cleanup
+  ;; re-enables breaks; it is still this request's timeout.
+  (with-handlers ([exn:break? (lambda (e)
+                                (if (unbox timed-out?)
+                                    (begin
+                                      (bump-diag! c 'deadline-caught-breaks)
+                                      ;; Same status/timeout behavior as stage d's status read.
+                                      (head-read 'timeout '()))
+                                    (raise e)))])
+    (dynamic-wind void
+                  (lambda ()
+                    (define result
+                      (with-handlers ([exn:break? (lambda (e)
+                                                    (if (unbox timed-out?)
+                                                        (begin
+                                                          (bump-diag! c 'deadline-caught-breaks)
+                                                          (head-read 'timeout '()))
+                                                        (raise e)))])
+                        (define-values (status headers) (reader-thunk))
+                        (head-read status headers)))
+                    (cleanup!)
+                    (bump-diag! c 'sync-results)
+                    result)
+                  (lambda () (cleanup!)))))
+(define (fail-on-head! status scenario)
+  (cond
+    [(eq? status 'timeout)
+     (error 'bridge-bench "~a: response head timed out" (path-for-scenario scenario))]
+    [(eq? status 'eof)
+     (error 'bridge-bench "~a: peer closed before status line" (path-for-scenario scenario))]
+    [else (void)]))
+
+;; ---------------------------------------------------------------------------
+;; Body reads without framing validation (stages c/d and counterfactuals)
+
+(define (content-length-values headers)
+  (for/list ([h (in-list headers)]
+             #:when (regexp-match? #rx"(?i:^content-length:)" h))
+    (define m (regexp-match #rx"(?i:^content-length:[ \t]*(.*?)[ \t\r]*$)" h))
+    (string-trim (if m
+                     (cadr m)
+                     ""))))
+
+(define (chunked-header? headers)
+  (for/or ([h (in-list headers)])
+    (regexp-match? #rx"(?i:^transfer-encoding:[^\r\n]*chunked)" h)))
+
+(define (naive-content-length headers)
+  (define vals (content-length-values headers))
+  (define v (and (pair? vals) (car vals)))
+  (and v (regexp-match? #rx"^[0-9]+$" v) (string->number v)))
+
+(define (read-naive-body! in headers scenario c)
+  (define cl (naive-content-length headers))
+  (cond
+    [cl
+     (define bs (read-bytes cl in))
+     (if (eof-object? bs) #"" bs)]
+    [else (port->bytes in)]))
+
+;; ---------------------------------------------------------------------------
+;; Framing validation and body-port lifecycle wrappers (stage e/f)
+
+(define (classify-headers! headers c #:validate? [validate? #t])
+  (bump-diag! c 'parse-framing)
+  (define chunked? (chunked-header? headers))
+  (define vals (content-length-values headers))
+  (define valid?
+    (or (null? vals)
+        (and (andmap (lambda (v) (equal? v (car vals))) vals)
+             (regexp-match? #rx"^[0-9]+$" (car vals)))))
+  (when (and validate? (not valid?))
+    (bump-diag! c 'parse-rejections)
+    (error 'bridge-bench "ambiguous framing: content-length values ~s" vals))
+  (values chunked? (and (not chunked?) (naive-content-length headers))))
+
+(define (make-content-length-body-port! in n c)
+  (bump-diag! c 'adapter-wrappers)
+  (bump-diag! c 'body-wrappers-content-length)
+  (define remaining (box n))
+  (define closed? (box #f))
+  (define (read! dest)
+    (cond
+      [(zero? (unbox remaining)) eof]
+      [else
+       (define got (read-bytes-avail! dest in 0 (min (unbox remaining) (bytes-length dest))))
+       (cond
+         [(eof-object? got)
+          (bump-diag! c 'faults-marked)
+          eof]
+         [(or (not got) (zero? got)) #f]
+         [else
+          (set-box! remaining (- (unbox remaining) got))
+          (when (zero? (unbox remaining))
+            (bump-diag! c 'adapter-wrappers-closed))
+          got])]))
+  (make-input-port (format "bridge-cl:~a" n)
+                   read!
+                   #f
+                   (lambda ()
+                     (unless (unbox closed?)
+                       (set-box! closed? #t)
+                       (when (positive? (unbox remaining))
+                         (bump-diag! c 'faults-marked))))))
+
+(define (make-chunked-body-port! in c)
+  (bump-diag! c 'adapter-wrappers)
+  (bump-diag! c 'body-wrappers-chunked)
+  (define state (box 'size))
+  (define left (box 0))
+  (define clean? (box #f))
+  (define closed? (box #f))
+  (define (fault!)
+    (bump-diag! c 'faults-marked)
+    (set-box! state 'done))
+  (define (size-line!)
+    (define line (read-line in 'return-linefeed))
+    (cond
+      [(eof-object? line)
+       (fault!)
+       'done]
+      [(string=? line "") 'again]
+      [else
+       (define n (string->number (string-trim (car (regexp-split #rx";" line))) 16))
+       (cond
+         [(not n)
+          (fault!)
+          'done]
+         [(zero? n)
+          (set-box! state 'trailer)
+          'again]
+         [else
+          (set-box! left n)
+          (set-box! state 'data)
+          'proceed])]))
+  (define (read! dest)
+    (let loop ()
+      (case (unbox state)
+        [(done) eof]
+        [(size)
+         (define r (size-line!))
+         (if (eq? r 'done)
+             eof
+             (loop))]
+        [(data)
+         (define got (read-bytes-avail! dest in 0 (min (unbox left) (bytes-length dest))))
+         (cond
+           [(or (eof-object? got) (not got) (zero? got))
+            (fault!)
+            eof]
+           [else
+            (set-box! left (- (unbox left) got))
+            (when (zero? (unbox left))
+              (set-box! state 'crlf))
+            got])]
+        [(crlf)
+         (define b1 (read-byte in))
+         (define b2 (read-byte in))
+         (if (and (equal? b1 13) (equal? b2 10))
+             (begin
+               (set-box! state 'size)
+               (loop))
+             (begin
+               (fault!)
+               eof))]
+        [(trailer)
+         (define line (read-line in 'return-linefeed))
+         (cond
+           [(eof-object? line)
+            (fault!)
+            eof]
+           [(string=? line "")
+            (set-box! clean? #t)
+            (bump-diag! c 'adapter-wrappers-closed)
+            (set-box! state 'done)
+            eof]
+           [else (loop)])])))
+  (values (make-input-port "bridge-chunked"
+                           read!
+                           #f
+                           (lambda ()
+                             (unless (unbox closed?)
+                               (set-box! closed? #t)
+                               (set-box! state 'done))))
+          clean?))
+
+(define (count-sse-data-lines bs)
+  (with-handlers ([exn:fail? (lambda (_) 0)])
+    (length (regexp-match* #rx"(?m:^data:)" (bytes->string/utf-8 bs)))))
+
+(define (check-sse-completion! bs clean? c #:parse? [parse? #t])
+  (when parse?
+    (define n (count-sse-data-lines bs))
+    (bump-diag! c 'parse-sse-events n)
+    (unless clean?
+      (error 'bridge-bench "SSE response did not reach terminating chunk"))
+    (unless (= n sse-chunk-count)
+      (error 'bridge-bench "SSE completion expected ~a data events, got ~a" sse-chunk-count n))))
+
+;; Shared by complete stages e/g/h: framing validation, body-port lifecycle,
+;; SSE completion, and connection reuse/eviction. Used in three places so the
+;; candidates cannot silently diverge from stage e's workload contract.
+
+(define (read-complete-body! in
+                             headers
+                             scenario
+                             c
+                             #:validate? [validate? #t]
+                             #:wrapped? [wrapped? #t]
+                             #:parse? [parse? #t])
+  (define-values (chunked? cl) (classify-headers! headers c #:validate? validate?))
+  (define-values (bs clean?)
+    (cond
+      [(and wrapped? cl)
+       (define p (make-content-length-body-port! in cl c))
+       (define bs (port->bytes p))
+       (close-input-port p)
+       (values bs #t)]
+      [(and wrapped? chunked?)
+       (define-values (p clean-box) (make-chunked-body-port! in c))
+       (define bs (port->bytes p))
+       (close-input-port p)
+       (values bs (unbox clean-box))]
+      [else (values (read-naive-body! in headers scenario c) #f)]))
+  (when (and (eq? scenario 'sse) parse?)
+    (check-sse-completion! bs clean? c))
+  (values bs clean?))
+
+(define (finish-complete-conn! state scenario clean? c)
+  (cond
+    [(memq scenario '(sse cancel)) (evict-worker-conn! state c #f)]
+    [clean? (mark-worker-reused! state c)]
+    [else (evict-worker-conn! state c #f)]))
+
+;; ---------------------------------------------------------------------------
+;; Stage implementations
+
+(define (perform-legacy! scenario c)
+  (define-values (status headers body)
+    (http-sendrecv "127.0.0.1"
+                   (path-for-scenario scenario)
+                   #:port (current-server-port)
+                   #:method "GET"
+                   #:content-decode '()))
+  (dynamic-wind void
+                (lambda () (port->bytes body))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (close-input-port body)))))
+
+(define (perform-a! state scenario c)
+  (define hc (worker-state-hc state))
+  (unless hc
+    (error 'bridge-bench "stage a worker connection is missing"))
+  (define-values (status headers body)
+    (http-conn-sendrecv! hc (path-for-scenario scenario) #:method "GET" #:content-decode '()))
+  (dynamic-wind void
+                (lambda () (port->bytes body))
+                (lambda ()
+                  (with-handlers ([exn:fail? void])
+                    (close-input-port body)))))
+
+(define (perform-b! state scenario c)
+  (define response-bytes (box 0))
+  (define (attempt! allow-retry?)
+    (define hc
+      (or (worker-state-hc state)
+          (begin
+            (set-worker-state-hc! state (open-diag-conn! c #:auto-reconnect? #f))
+            (worker-state-hc state))))
+    (send-raw! hc scenario)
+    (define-values (status headers) (read-head! (raw-in hc) c response-bytes #:use-timeout? #f))
+    (cond
+      [(and (eq? status 'eof)
+            (zero? (unbox response-bytes))
+            (unbox (worker-state-reused? state))
+            allow-retry?)
+       (bump-diag! c 'retry-attempts)
+       (evict-worker-conn! state c #t)
+       (set-worker-state-hc! state (open-diag-conn! c #:auto-reconnect? #f))
+       (set-box! (worker-state-reused? state) #f)
+       (define bs (attempt! #f))
+       (bump-diag! c 'retry-successes)
+       bs]
+      [else
+       (fail-on-head! status scenario)
+       (define bs (read-naive-body! (raw-in hc) headers scenario c))
+       (mark-worker-reused! state c)
+       bs]))
+  (attempt! #t))
+
+(define (perform-c! state scenario c #:use-timeout? [use-timeout? #f])
+  (define hc (ensure-worker-conn! state c))
+  (define response-bytes (box 0))
+  (send-raw! hc scenario)
+  (define-values (status headers)
+    (read-head! (raw-in hc) c response-bytes #:use-timeout? use-timeout?))
+  (fail-on-head! status scenario)
+  (define bs (read-naive-body! (raw-in hc) headers scenario c))
+  (if (memq scenario '(sse cancel))
+      ;; EOF-delimited response: the peer has closed, so the entry cannot be
+      ;; safely reused even though the exchange produced body bytes.
+      (evict-worker-conn! state c #f)
+      (mark-worker-reused! state c))
+  bs)
+
+(define (perform-d! state scenario c)
+  (perform-c! state scenario c #:use-timeout? (not (eq? (current-counterfactual) 'no-timeout))))
+
+(define (perform-e! state scenario c)
+  (define cf (current-counterfactual))
+  (define use-timeout? (not (eq? cf 'no-timeout)))
+  (define validate? (not (eq? cf 'no-framing)))
+  (define wrapped? (not (or (eq? cf 'no-framing) (eq? cf 'no-adapter))))
+  (define parse? (not (eq? cf 'no-parsing)))
+  (define hc (ensure-worker-conn! state c))
+  (define response-bytes (box 0))
+  (send-raw! hc scenario)
+  (define-values (status headers)
+    (read-head! (raw-in hc) c response-bytes #:use-timeout? use-timeout?))
+  (fail-on-head! status scenario)
+  (define-values (bs clean?)
+    (read-complete-body! (raw-in hc)
+                         headers
+                         scenario
+                         c
+                         #:validate? validate?
+                         #:wrapped? wrapped?
+                         #:parse? parse?))
+  (finish-complete-conn! state scenario clean? c)
+  bs)
+
+;; Stage g: complete e-equivalent with ONE watchdog deadline per request.
+;; Blocking read-bytes-line head reads run in the reader thread; the watchdog
+;; only breaks that thread when the single deadline expires.
+(define (perform-g! state scenario c)
+  (define hc (ensure-worker-conn! state c))
+  (define response-bytes (box 0))
+  (send-raw! hc scenario)
+  (define head
+    (call-with-head-deadline c
+                             (lambda () (read-head! (raw-in hc) c response-bytes #:use-timeout? #f))))
+  (define status (head-read-status head))
+  (define headers (head-read-headers head))
+  (fail-on-head! status scenario)
+  (define-values (bs clean?) (read-complete-body! (raw-in hc) headers scenario c))
+  (finish-complete-conn! state scenario clean? c)
+  bs)
+
+;; Stage h: complete e-equivalent with the whole head read in ONE worker
+;; thread and ONE channel sync/timeout in the requester thread. On timeout
+;; the worker's custodian is shut down, the worker is broken, and the
+;; connection is closed/evicted as faulty. No stale-reuse retry is attempted.
+(struct head-worker-result (status headers fault) #:transparent)
+
+(define (perform-h! state scenario c)
+  (define hc (ensure-worker-conn! state c))
+  (define response-bytes (box 0))
+  (send-raw! hc scenario)
+  (define worker-cust (start-custodian! c))
+  (define ch (make-channel))
+  (define worker
+    (parameterize ([current-custodian worker-cust])
+      (start-thread! c
+                     (lambda ()
+                       (with-handlers ([(lambda (e) (or (exn:fail? e) (exn:break? e)))
+                                        (lambda (e) (channel-put ch (head-worker-result #f #f e)))])
+                         (define-values (status headers)
+                           (read-head! (raw-in hc) c response-bytes #:use-timeout? #f))
+                         (channel-put ch (head-worker-result status headers #f)))))))
+  (bump-diag! c 'sync-attempts)
+  (bump-diag! c 'head-worker-attempts)
+  (define result (sync/timeout (current-head-timeout) ch))
+  (cond
+    [(not result)
+     (bump-diag! c 'sync-timeouts)
+     (bump-diag! c 'head-worker-timeouts)
+     (shutdown-custodian! worker-cust c)
+     (with-handlers ([(lambda (_) #t) void])
+       (break-thread worker)
+       (thread-wait worker))
+     (bump-diag! c 'head-worker-kills)
+     (evict-worker-conn! state c #t)
+     (fail-on-head! 'timeout scenario)]
+    [else
+     (bump-diag! c 'sync-results)
+     (shutdown-custodian! worker-cust c)
+     (when (head-worker-result-fault result)
+       (raise (head-worker-result-fault result)))
+     (define status (head-worker-result-status result))
+     (define headers (head-worker-result-headers result))
+     (fail-on-head! status scenario)
+     (define-values (bs clean?) (read-complete-body! (raw-in hc) headers scenario c))
+     (finish-complete-conn! state scenario clean? c)
+     bs]))
+
+(define (perform-f! state pool scenario c)
+  (define api (ensure-pool-api!))
+  (define cf (current-counterfactual))
+  (define policy (or (current-policy) (ensure-policy!)))
+  (define head-timeout
+    (if (eq? cf 'no-timeout)
+        3600.0
+        (hash-ref policy 'head-timeout)))
+  (define wrapped? (not (or (eq? cf 'no-framing) (eq? cf 'no-adapter))))
+  (define parse? (not (eq? cf 'no-parsing)))
+  (define entry ((hash-ref api 'acquire) pool "127.0.0.1" (current-server-port) #f))
+  (define outcome (box 'ok))
+  (dynamic-wind
+   void
+   (lambda ()
+     (with-handlers ([exn:fail? (lambda (e)
+                                  (set-box! outcome 'fault)
+                                  (bump-diag! c 'faults-marked)
+                                  (raise e))])
+       ;; The production module owns these reads; counts here are inferred
+       ;; from the returned status/header values, not injected probes.
+       (bump-diag! c 'status-reads)
+       (bump-diag! c 'sync-attempts)
+       (define-values (status headers body)
+         ((hash-ref api 'send) entry
+                               (path-for-scenario scenario)
+                               #:method "GET"
+                               #:head-timeout head-timeout))
+       (bump-diag! c 'status-lines-parsed)
+       (bump-diag! c 'sync-results)
+       (bump-diag! c 'header-reads (+ 1 (length headers)))
+       (bump-diag! c 'header-lines-parsed (length headers))
+       (bump-diag! c 'sync-attempts (+ 1 (length headers)))
+       (bump-diag! c 'sync-results (+ 1 (length headers)))
+       (define-values (chunked? cl)
+         (classify-headers! headers c #:validate? (not (eq? cf 'no-framing))))
+       (define-values (bs clean?)
+         (cond
+           [(or (and wrapped? cl) (and wrapped? chunked?))
+            (define bs (port->bytes body))
+            (with-handlers ([exn:fail? void])
+              (close-input-port body))
+            (values bs #t)]
+           [else
+            (with-handlers ([exn:fail? void])
+              (close-input-port body))
+            (values (read-naive-body! ((hash-ref api 'pooled-in) entry) headers scenario c) #f)]))
+       (when (and (eq? scenario 'sse) parse?)
+         (check-sse-completion! bs clean? c))
+       bs))
+   (lambda ()
+     (with-handlers ([exn:fail? void])
+       ((hash-ref api 'release) pool entry #:outcome (unbox outcome))))))
+
+(define (perform-stage! stage state pool scenario c)
+  (case stage
+    [(legacy) (perform-legacy! scenario c)]
+    [(a) (perform-a! state scenario c)]
+    [(b) (perform-b! state scenario c)]
+    [(c) (perform-c! state scenario c #:use-timeout? #f)]
+    [(d) (perform-d! state scenario c)]
+    [(e) (perform-e! state scenario c)]
+    [(f) (perform-f! state pool scenario c)]
+    [(g) (perform-g! state scenario c)]
+    [(h) (perform-h! state scenario c)]))
+
+;; ---------------------------------------------------------------------------
+;; Cancellation shell (stages d/e/f/g/h; /cancel workload)
+
+(struct cancel-result (bytes error) #:transparent)
+
+(define (run-cancel-shell! c thunk)
+  (define cust (start-custodian! c))
+  (define ch (make-channel))
+  (define wt
+    (parameterize ([current-custodian cust])
+      (start-thread!
+       c
+       (lambda ()
+         (with-handlers ([exn:fail? (lambda (e)
+                                      (channel-put ch (cancel-result #"" (exn-message e))))])
+           (define bs (thunk))
+           (channel-put ch (cancel-result bs #f)))))))
+  (sleep (/ cancel-after-ms 1000.0))
+  (shutdown-custodian! cust c)
+  (bump-diag! c 'sync-attempts)
+  (define done (sync/timeout 1.0 wt))
+  (unless done
+    (bump-diag! c 'sync-timeouts))
+  (bump-diag! c 'cancel-issued)
+  (when done
+    (bump-diag! c 'cancel-cleaned))
+  (define r (sync/timeout 0 ch))
+  (cond
+    [(and r (cancel-result? r) (cancel-result-error r))
+     (error 'bridge-bench "cancelled request failed: ~a" (cancel-result-error r))]
+    [(and r (cancel-result? r)) (cancel-result-bytes r)]
+    [else #""]))
+
+(define (close-worker-state! state c)
+  (close-diag-conn! (worker-state-hc state) c)
+  (set-worker-state-hc! state #f)
+  (set-box! (worker-state-reused? state) #f))
+
+(define (run-cancel-iteration! stage state pool scenario c)
+  (unless (eq? stage 'f)
+    ;; Bench-paired used one fresh connection per cancel iteration.
+    (close-worker-state! state c)
+    (set-worker-state-hc! state (open-diag-conn! c #:auto-reconnect? (eq? stage 'a)))
+    (bump-diag! c 'pool-misses))
+  (define bs (run-cancel-shell! c (lambda () (perform-stage! stage state pool scenario c))))
+  (unless (eq? stage 'f)
+    (close-worker-state! state c))
+  bs)
+
+;; ---------------------------------------------------------------------------
+;; Benchmark driver
+
+(define (percentile xs p)
+  (cond
+    [(null? xs) 0]
+    [else
+     (define sorted (sort xs <))
+     (define idx
+       (min (sub1 (length sorted)) (max 0 (inexact->exact (ceiling (* p (length sorted)))))))
+     (list-ref sorted idx)]))
+
+(define (malformed-body-accepted? bs)
+  (not (regexp-match? #rx#"not-valid-length" bs)))
+
+(define (run-batch! server stage scenario concurrency n warmup leg repeat cf)
+  (define warmup-counters (make-diag-counter))
+  (define warmup-count (if (eq? scenario 'cancel) 0 warmup))
+  (define warmup-pool (and (eq? stage 'f) (make-production-pool! warmup-counters concurrency)))
+  (define warmup-ch (make-channel))
+  (define warmup-workers
+    (for/list ([i (in-range concurrency)])
+      (start-thread!
+       warmup-counters
+       (lambda ()
+         (define state (make-worker-state! stage))
+         (dynamic-wind void
+                       (lambda ()
+                         (for ([j (in-range warmup-count)])
+                           (bump-diag! warmup-counters 'warmup-requests)
+                           (with-handlers ([exn:fail? void])
+                             (perform-stage! stage state warmup-pool scenario warmup-counters))))
+                       (lambda () (close-worker-state! state warmup-counters)))
+         (channel-put warmup-ch 'done)))))
+  (for ([_ (in-range concurrency)])
+    (channel-get warmup-ch))
+  (shutdown-production-pool! warmup-pool)
+
+  (define c (make-diag-counter))
+  (define pool (and (eq? stage 'f) (make-production-pool! c concurrency)))
+  (define stats-before (pool-stats-snapshot pool))
+  (mock-server-reset-accepts! server)
+  (define start-ms (current-inexact-milliseconds))
+  (define start-cpu (current-process-milliseconds))
+  (define ch (make-channel))
+  (define workers
+    (for/list ([i (in-range concurrency)])
+      (start-thread!
+       c
+       (lambda ()
+         (define state (make-worker-state! stage))
+         (define times '())
+         (define errors '())
+         (define sizes '())
+         (define hashes '())
+         (define (record-error! e)
+           (define msg (exn-message e))
+           (set! errors (cons msg errors))
+           (bump-diag! c 'requests-error)
+           (when (and (eq? scenario 'malformed) (regexp-match? #rx"ambiguous framing" msg))
+             (bump-diag! c 'malformed-rejected))
+           (when (memq stage '(b c d e g h))
+             (when (eq? stage 'b)
+               (evict-worker-conn! state c #t))
+             (when (memq stage '(c d e g h))
+               (evict-worker-conn! state c #t))))
+         (dynamic-wind
+          void
+          (lambda ()
+            (for ([j (in-range n)])
+              (define t0 (current-inexact-milliseconds))
+              (bump-diag! c 'requests-started)
+              (with-handlers ([exn:fail?
+                               (lambda (e)
+                                 (record-error! e)
+                                 (set! times (cons (- (current-inexact-milliseconds) t0) times)))])
+                (define bs
+                  (if (eq? scenario 'cancel)
+                      (run-cancel-iteration! stage state pool scenario c)
+                      (perform-stage! stage state pool scenario c)))
+                (bump-diag! c 'requests-ok)
+                (set! sizes (cons (bytes-length bs) sizes))
+                (set! hashes (cons (body-sha256-hex bs) hashes))
+                (when (and (eq? scenario 'malformed) (malformed-body-accepted? bs))
+                  (bump-diag! c 'malformed-rejected))
+                (set! times (cons (- (current-inexact-milliseconds) t0) times)))))
+          (lambda () (close-worker-state! state c)))
+         (channel-put ch (list (reverse times) (reverse errors) (reverse sizes) (reverse hashes)))))))
+  (define results
+    (for/list ([_ (in-range concurrency)])
+      (channel-get ch)))
+  (define elapsed (- (current-inexact-milliseconds) start-ms))
+  (define cpu (- (current-process-milliseconds) start-cpu))
+  (define stats-after (pool-stats-snapshot pool))
+  (shutdown-production-pool! pool)
+  (define times (apply append (map car results)))
+  (define errors (apply append (map cadr results)))
+  (define sizes (apply append (map caddr results)))
+  (define hashes (apply append (map cadddr results)))
+  (define delta (pool-stats-delta stats-before stats-after))
+  (when (eq? stage 'f)
+    (define misses
+      (if delta
+          (hash-ref delta 'misses)
+          0))
+    (bump-diag! c
+                'pool-hits
+                (if delta
+                    (hash-ref delta 'hits)
+                    0))
+    (bump-diag! c
+                'pool-faults
+                (if delta
+                    (hash-ref delta 'fault-closes)
+                    0))
+    (bump-diag! c
+                'pool-evictions
+                (if delta
+                    (hash-ref delta 'evictions)
+                    0))
+    (bump-diag! c
+                'pool-stale-retries
+                (if delta
+                    (hash-ref delta 'stale-reuse-retries)
+                    0))
+    (bump-diag! c 'connections-opened misses)
+    (bump-diag! c 'connections-closed misses)
+    (bump-diag! c
+                'connections-reused
+                (if delta
+                    (hash-ref delta 'hits)
+                    0))
+    ;; One pool custodian + one per dialed entry (inferred, not injected).
+    (bump-diag! c 'custodians-created misses)
+    (bump-diag! c 'custodians-shutdown misses))
+  (define complete? (and (eq? cf 'none) (not (not (memq stage complete-stage-symbols)))))
+  (define notes
+    (append
+     (if (eq? cf 'none)
+         '()
+         (list (format "counterfactual ~a is diagnostic-only and not a complete stage" cf)
+               "counterfactual disabled a production feature"
+               "workload-equivalence assertions exclude this row"))
+     (if complete?
+         '()
+         (list "diagnostic stage: not a complete implementation"))
+     (if (eq? stage 'f)
+         (list
+          "stage f status/header/sync/thread/custodian counts are inferred from the q-pool API, not injected probes")
+         '())
+     (if (memq stage '(b c d e g h))
+         (list "status/header reads use raw PLAIN http-conn socket ports")
+         '())
+     (cond
+       [(eq? stage 'g)
+        (list "stage g candidate: one watchdog deadline/sync attempt per request"
+              "stage g candidate is not an accepted production change")]
+       [(eq? stage 'h)
+        (list "stage h candidate: one head-worker channel sync attempt per request"
+              "stage h candidate is not an accepted production change")]
+       [else '()])))
+  (hasheq 'stage
+          (symbol->string stage)
+          'scenario
+          (symbol->string scenario)
+          'concurrency
+          concurrency
+          'iterations
+          n
+          'warmup
+          warmup-count
+          'repeat
+          repeat
+          'leg
+          leg
+          'racket
+          (version)
+          'counterfactual
+          (symbol->string cf)
+          'complete?
+          complete?
+          'diagnostic-only?
+          (not complete?)
+          'elapsed-ms
+          (round elapsed)
+          'cpu-ms
+          (- (current-process-milliseconds) start-cpu)
+          'cpu-delta-ms
+          cpu
+          'rate-per-sec
+          (if (zero? elapsed)
+              0.0
+              (/ (* 1000.0 (length times)) elapsed))
+          'requests
+          (length times)
+          'latencies-ms
+          times
+          'p50-ms
+          (round (percentile times 0.5))
+          'p95-ms
+          (round (percentile times 0.95))
+          'body-bytes-total
+          (apply + 0 sizes)
+          'body-bytes-avg
+          (if (null? sizes)
+              0
+              (/ (apply + sizes) (length sizes)))
+          'body-sha256
+          (hash-summary hashes)
+          'body-hashes
+          (sort (remove-duplicates hashes) string<?)
+          'errors
+          (length errors)
+          'error-messages
+          (take errors (min 8 (length errors)))
+          'counters
+          (diag-snapshot c)
+          'pool-stats-delta
+          delta
+          'status-header-reads
+          (hash 'status-reads
+                (diag-ref c 'status-reads)
+                'status-reads-eof
+                (diag-ref c 'status-reads-eof)
+                'status-lines-parsed
+                (diag-ref c 'status-lines-parsed)
+                'header-reads
+                (diag-ref c 'header-reads)
+                'header-lines-parsed
+                (diag-ref c 'header-lines-parsed))
+          'sync-events
+          (hash 'sync-attempts
+                (diag-ref c 'sync-attempts)
+                'sync-results
+                (diag-ref c 'sync-results)
+                'sync-timeouts
+                (diag-ref c 'sync-timeouts)
+                'deadline-attempts
+                (diag-ref c 'deadline-attempts)
+                'deadline-timeouts
+                (diag-ref c 'deadline-timeouts)
+                'deadline-caught-breaks
+                (diag-ref c 'deadline-caught-breaks)
+                'head-worker-attempts
+                (diag-ref c 'head-worker-attempts)
+                'head-worker-timeouts
+                (diag-ref c 'head-worker-timeouts)
+                'head-worker-kills
+                (diag-ref c 'head-worker-kills))
+          'parse-counts
+          (hash 'parse-framing
+                (diag-ref c 'parse-framing)
+                'parse-sse-events
+                (diag-ref c 'parse-sse-events)
+                'parse-rejections
+                (diag-ref c 'parse-rejections))
+          'adapter-wrappers
+          (hash 'created
+                (diag-ref c 'adapter-wrappers)
+                'closed
+                (diag-ref c 'adapter-wrappers-closed)
+                'content-length
+                (diag-ref c 'body-wrappers-content-length)
+                'chunked
+                (diag-ref c 'body-wrappers-chunked))
+          'thread-custodian-counts
+          (hash 'threads-started
+                (diag-ref c 'threads-started)
+                'custodians-created
+                (diag-ref c 'custodians-created)
+                'custodians-shutdown
+                (diag-ref c 'custodians-shutdown))
+          'connections-accepted
+          (mock-server-accepts server)
+          'notes
+          (filter values notes)))
+
+;; ---------------------------------------------------------------------------
+;; Workload-equivalence assertions
+
+(define (complete-row? row)
+  (eq? (hash-ref row 'complete?) #t))
+
+(define (check-workload-equivalence! rows)
+  (define complete (filter complete-row? rows))
+  (if (null? complete)
+      (begin
+        (eprintf "WORKLOAD-EQUIVALENCE SKIPPED (no complete stage rows)\n")
+        #f)
+      (begin
+        (for* ([stage (in-list complete-stage-symbols)]
+               [scenario (in-list assert-scenarios)])
+          ;; /close and /malformed produce no accepted body in a complete
+          ;; stage, so no body SHA-256 is applicable; assert zero bytes only.
+          (define expected
+            (if (memq scenario '(close malformed))
+                #f
+                (body-sha256-hex (canonical-body scenario))))
+          (define expected-len (bytes-length (canonical-body scenario)))
+          (for ([row (in-list complete)]
+                #:when (and (equal? (hash-ref row 'stage) (symbol->string stage))
+                            (equal? (hash-ref row 'scenario) (symbol->string scenario))))
+            (unless (equal? (hash-ref row 'body-sha256) expected)
+              (error 'check-workload-equivalence!
+                     "~a/~a body hash ~s != canonical ~s"
+                     stage
+                     scenario
+                     (hash-ref row 'body-sha256)
+                     expected))
+            (define expected-total
+              (* expected-len (hash-ref row 'concurrency) (hash-ref row 'iterations)))
+            (unless (= (hash-ref row 'body-bytes-total) expected-total)
+              (error 'check-workload-equivalence!
+                     "~a/~a body bytes ~a != canonical ~a"
+                     stage
+                     scenario
+                     (hash-ref row 'body-bytes-total)
+                     expected-total))))
+        ;; Cross-stage comparison on matching concurrency/repeat for every
+        ;; pair of complete stages actually present in this run.
+        (for* ([concurrency (in-list (remove-duplicates (map (lambda (r) (hash-ref r 'concurrency))
+                                                             complete)))]
+               [repeat (in-list (remove-duplicates (map (lambda (r) (hash-ref r 'repeat)) complete)))]
+               [scenario (in-list assert-scenarios)])
+          (define (find-row stage)
+            (findf (lambda (r)
+                     (and (equal? (hash-ref r 'stage) (symbol->string stage))
+                          (equal? (hash-ref r 'scenario) (symbol->string scenario))
+                          (= (hash-ref r 'concurrency) concurrency)
+                          (= (hash-ref r 'repeat) repeat)))
+                   complete))
+          (define present
+            (filter values
+                    (for/list ([stage (in-list complete-stage-symbols)])
+                      (find-row stage))))
+          (for* ([i (in-range (length present))]
+                 [j (in-range (add1 i) (length present))])
+            (define a (list-ref present i))
+            (define b (list-ref present j))
+            (unless (equal? (hash-ref a 'body-sha256) (hash-ref b 'body-sha256))
+              (error 'check-workload-equivalence!
+                     "~a/~a body hash mismatch for ~a c=~a repeat=~a"
+                     (hash-ref a 'stage)
+                     (hash-ref b 'stage)
+                     scenario
+                     concurrency
+                     repeat))
+            (unless (= (hash-ref a 'body-bytes-total) (hash-ref b 'body-bytes-total))
+              (error 'check-workload-equivalence!
+                     "~a/~a body byte mismatch for ~a c=~a repeat=~a"
+                     (hash-ref a 'stage)
+                     (hash-ref b 'stage)
+                     scenario
+                     concurrency
+                     repeat))))
+        (printf "WORKLOAD-EQUIVALENCE OK: ~a complete rows (e/f/g/h, counterfactual none)\n"
+                (length complete))
+        #t)))
+
+;; ---------------------------------------------------------------------------
+;; Entry point
+
+(module+ main
+  (define cfg (parse-args (vector->list (current-command-line-arguments))))
+  (define stages (config-stages cfg))
+  (define need-policy?
+    (for/or ([s (in-list stages)])
+      (memq s '(d e f g h))))
+  (define resolved (and need-policy? (ensure-policy!)))
+  (define head-timeout
+    (if resolved
+        (hash-ref resolved 'head-timeout)
+        5.0))
+  (parameterize ([current-counterfactual (config-counterfactual cfg)]
+                 [current-policy resolved]
+                 [current-head-timeout head-timeout])
+    (define server (start-mock-server!))
+    (current-server-port (mock-server-port server))
+    (define rows
+      (for*/list ([stage (in-list stages)]
+                  [concurrency (in-list (config-concurrencies cfg))]
+                  [scenario (in-list scenario-list)])
+        (eprintf "RUN leg=~a stage=~a scenario=~a c=~a n=~a repeat=~a cf=~a\n"
+                 (config-leg cfg)
+                 stage
+                 scenario
+                 concurrency
+                 (config-iterations cfg)
+                 (config-repeat cfg)
+                 (config-counterfactual cfg))
+        (run-batch! server
+                    stage
+                    scenario
+                    concurrency
+                    (config-iterations cfg)
+                    (config-warmup cfg)
+                    (config-leg cfg)
+                    (config-repeat cfg)
+                    (config-counterfactual cfg))))
+    (define out-path (string->path (config-out cfg)))
+    (define dir (path-only out-path))
+    (when dir
+      (make-directory* dir))
+    (call-with-output-file out-path
+                           (lambda (o)
+                             (write-json rows o)
+                             (newline o))
+                           #:exists 'replace)
+    (printf "wrote ~a diagnostic rows to ~a\n" (length rows) out-path)
+    (check-workload-equivalence! rows)
+    (mock-server-close! server)))

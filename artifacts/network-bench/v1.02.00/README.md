@@ -1,5 +1,10 @@
 # v1.02.00 integrated networking benchmark evidence
 
+**Post-`8f0fa768d` correction:** see `PERFORMANCE-RECOVERY-FINAL.md` for the staged bridge,
+first loss mechanism, production correction, and the three-round full-matrix results that
+meet the frozen gate. The historical `results-racket93-v102.json` disposition below remains
+the record of the earlier uncorrected transport.
+
 This directory records the local-mock benchmark evidence for the integrated
 `net/http-client`/`http-conn`-backed q connection pool. It is prototype/local evidence,
 **not** live-provider evidence and **not** a claim that the frozen benchmark gate passed.
