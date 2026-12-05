@@ -1,0 +1,6 @@
+#lang racket/base
+
+;; Canonical driver filename. Requiring this module instantiates the full
+;; sequential 800-request phase-timing driver in phase-stats-driver.rkt.
+
+(require "phase-stats-driver.rkt")

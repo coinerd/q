@@ -1,0 +1,496 @@
+#lang racket/base
+
+;; Reproducible transport benchmark harness for q v1.02.00 research.
+;; Local mock server only: no provider traffic, no network egress.
+;;
+;; Racket 9.3 CS (with http123-lib installed):
+;;   PLTUSERHOME=/tmp/rkt93-user /tmp/rkt93/bin/racket -y bench.rkt --all --out results-racket93.json
+;;
+;; Racket 8.10 baseline (sendrecv + q-pool only):
+;;   /home/user/.racket/bin/racket -y bench.rkt --baseline --out results-racket810.json
+
+(require racket/list
+         racket/port
+         racket/string
+         racket/tcp
+         json
+         net/http-client
+         net/url
+         racket/class
+         racket/runtime-path)
+
+(define-runtime-path q-conn-pool-path "../../q/llm/conn-pool.rkt")
+
+(define concurrencies '(1 4 8 16 32))
+(define scenarios '(echo ttfb sse close malformed cancel))
+
+;; ---------------------------------------------------------------------------
+;; Command line
+
+(define args (vector->list (current-command-line-arguments)))
+(define (arg-value name default)
+  (let loop ([xs args])
+    (cond
+      [(null? xs) default]
+      [(string=? (car xs) name)
+       (if (null? (cdr xs))
+           default
+           (cadr xs))]
+      [else (loop (cdr xs))])))
+(define baseline-mode? (member "--baseline" args))
+(define all-mode? (member "--all" args))
+(define mode (arg-value "--mode" "all"))
+(define iterations (string->number (arg-value "--iterations" "12")))
+(define delay-ms (string->number (arg-value "--delay-ms" "30")))
+(define cancel-after-ms (string->number (arg-value "--cancel-after-ms" "30")))
+(define sse-gap-ms (string->number (arg-value "--sse-gap-ms" "20")))
+(define out-path (arg-value "--out" "results.json"))
+(define only-scenario (arg-value "--only-scenario" "all"))
+(define implementation-label (arg-value "--label" "prototype"))
+
+;; The integrated label applies only to q's pool. The other transports in the
+;; same run remain prototype research legs, even when the harness is invoked
+;; with --label integrated.
+(define (row-implementation transport)
+  (if (and (eq? transport 'q-pool) (string=? implementation-label "integrated"))
+      "integrated-q-pool"
+      implementation-label))
+
+(define (memory-mb)
+  (round (/ (current-memory-use) 1048576.0)))
+
+;; ---------------------------------------------------------------------------
+;; Local mock HTTP/1.1 server
+
+(define server-cust (make-custodian))
+(define accepts-box (box 0))
+(define requests-box (box 0))
+
+;; Keep the bound port beside the listener.
+(define listener-info
+  (let loop ([port 21000])
+    (cond
+      [(> port 21500) (error 'bench "no free listener port")]
+      [else
+       (with-handlers ([exn:fail? (lambda (_) (loop (add1 port)))])
+         (cons (tcp-listen port 128 #t) port))])))
+(define listener (car listener-info))
+(define server-port (cdr listener-info))
+
+(define (send! out s)
+  (write-bytes (string->bytes/utf-8 s) out))
+
+(define (response-head status extra)
+  (string-append "HTTP/1.1 " status "\r\n" "Server: q-net-bench\r\n" extra))
+
+(define (send-fixed! out body [keep? #t])
+  (define b (string->bytes/utf-8 body))
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: application/json\r\n"
+                                       "Content-Length: "
+                                       (number->string (bytes-length b))
+                                       "\r\n"
+                                       "Connection: "
+                                       (if keep? "keep-alive" "close")
+                                       "\r\n"
+                                       "\r\n")))
+  (write-bytes b out)
+  (flush-output out))
+
+(define (send-chunk! out s)
+  (define b (string->bytes/utf-8 s))
+  (send! out (format "~x\r\n" (bytes-length b)))
+  (write-bytes b out)
+  (send! out "\r\n")
+  (flush-output out))
+
+(define (send-sse! out chunks gap-ms infinite?)
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: text/event-stream\r\n"
+                                       "Transfer-Encoding: chunked\r\n"
+                                       "Connection: close\r\n\r\n")))
+  (flush-output out)
+  (let loop ([i 0])
+    (when (or infinite? (< i chunks))
+      (send-chunk! out (format "data: {\"i\":~a}\n\n" i))
+      (sleep (/ gap-ms 1000.0))
+      (loop (add1 i))))
+  (unless infinite?
+    (send! out "0\r\n\r\n"))
+  (flush-output out))
+
+(define (send-malformed! out)
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: application/json\r\n"
+                                       "Content-Length: abc\r\n"
+                                       "Connection: close\r\n\r\n")))
+  (send! out "not-valid-length")
+  (flush-output out))
+
+(define (parse-request-line line)
+  (define parts (string-split line " "))
+  (if (>= (length parts) 2)
+      (cadr parts)
+      "/"))
+
+(define (serve-connection in out)
+  (let loop ()
+    (define line-b (read-bytes-line in 'return-linefeed))
+    (unless (eof-object? line-b)
+      (set-box! requests-box (add1 (unbox requests-box)))
+      (define path (parse-request-line (bytes->string/utf-8 line-b)))
+      (let header-loop ()
+        (define h (read-bytes-line in 'return-linefeed))
+        (unless (or (eof-object? h) (zero? (bytes-length h)))
+          (header-loop)))
+      (with-handlers ([exn:fail? void])
+        (cond
+          [(regexp-match? #rx"/ttfb" path)
+           (sleep (/ delay-ms 1000.0))
+           (send-fixed! out "{\"latency\":\"simulated\"}" #t)
+           (loop)]
+          [(regexp-match? #rx"/sse" path) (send-sse! out 4 sse-gap-ms #f)]
+          [(regexp-match? #rx"/cancel" path) (send-sse! out 0 sse-gap-ms #t)]
+          [(regexp-match? #rx"/close" path) (void)]
+          [(regexp-match? #rx"/malformed" path) (send-malformed! out)]
+          [else
+           (send-fixed! out "{\"ok\":true}" #t)
+           (loop)]))
+      (with-handlers ([exn:fail? void])
+        (close-input-port in)
+        (close-output-port out)))))
+
+(define server-thread
+  (thread (lambda ()
+            (let loop ()
+              (with-handlers ([exn:fail? void])
+                (define-values (in out) (tcp-accept listener))
+                (set-box! accepts-box (add1 (unbox accepts-box)))
+                (thread (lambda () (serve-connection in out))))
+              (loop)))))
+
+;; ---------------------------------------------------------------------------
+;; Transport clients
+
+(define (path-for scenario)
+  (case scenario
+    [(ttfb) "/ttfb"]
+    [(sse) "/sse"]
+    [(cancel) "/cancel"]
+    [(close) "/close"]
+    [(malformed) "/malformed"]
+    [else "/echo"]))
+
+(define (url-for scenario)
+  (string-append "http://127.0.0.1:" (number->string server-port) (path-for scenario)))
+
+(define (do-sendrecv scenario)
+  (define-values (status headers body)
+    (http-sendrecv "127.0.0.1" (path-for scenario) #:port server-port #:method "GET"))
+  (define bs (port->bytes body))
+  (close-input-port body)
+  bs)
+
+(define (make-http-conn-worker scenario)
+  (http-conn-open "127.0.0.1"
+                  #:port server-port
+                  #:auto-reconnect? (and (memq scenario '(sse cancel)) #t)))
+
+(define (close-http-conn-worker hc)
+  (when hc
+    (with-handlers ([exn:fail? void])
+      (http-conn-close! hc))))
+
+(define (do-http-conn hc scenario)
+  (define-values (status headers body) (http-conn-sendrecv! hc (path-for scenario) #:method "GET"))
+  (define bs (port->bytes body))
+  (close-input-port body)
+  bs)
+
+(define http123-client #f)
+(define http123-request #f)
+(define http123-cust #f)
+(define (init-http123!)
+  (unless http123-client
+    (set! http123-cust (make-custodian))
+    (set! http123-client
+          (parameterize ([current-custodian http123-cust])
+            ((dynamic-require 'http123 'http-client))))
+    (set! http123-request (dynamic-require 'http123 'request))))
+(define (close-http123!)
+  (when http123-cust
+    (with-handlers ([exn:fail? void])
+      (custodian-shutdown-all http123-cust)))
+  (set! http123-cust #f)
+  (set! http123-client #f))
+
+(define (do-http123 scenario)
+  (init-http123!)
+  (define resp
+    (send http123-client sync-request (http123-request 'GET (string->url (url-for scenario)))))
+  (define in (send resp get-content-in #t))
+  (port->bytes in))
+
+(define q-pool #f)
+(define q-make-conn-pool #f)
+(define q-pool-acquire! #f)
+(define q-pool-release! #f)
+(define q-pool-send-request! #f)
+(define (init-q-pool! concurrency)
+  (unless q-pool
+    (set! q-make-conn-pool (dynamic-require q-conn-pool-path 'make-conn-pool))
+    (set! q-pool-acquire! (dynamic-require q-conn-pool-path 'pool-acquire!))
+    (set! q-pool-release! (dynamic-require q-conn-pool-path 'pool-release!))
+    (set! q-pool-send-request! (dynamic-require q-conn-pool-path 'pool-send-request!))
+    (set! q-pool (q-make-conn-pool #:idle-ttl-secs 55 #:max-per-host (max 8 (* 2 concurrency))))))
+
+(define (do-q-pool scenario #:outcome [outcome 'ok])
+  (define entry #f)
+  (dynamic-wind void
+                (lambda ()
+                  (set! entry (q-pool-acquire! q-pool "127.0.0.1" server-port #f))
+                  (define-values (status headers body)
+                    (q-pool-send-request! entry (path-for scenario) #:method "GET"))
+                  (define bs (port->bytes body))
+                  (close-input-port body)
+                  bs)
+                (lambda ()
+                  (when entry
+                    (with-handlers ([exn:fail? void])
+                      (q-pool-release! q-pool entry #:outcome outcome))))))
+
+(define (perform transport scenario worker-conn)
+  (case transport
+    [(sendrecv) (do-sendrecv scenario)]
+    [(http-conn) (do-http-conn worker-conn scenario)]
+    [(http123) (do-http123 scenario)]
+    [(q-pool) (do-q-pool scenario)]))
+
+(define (perform-cancel transport worker-conn)
+  (if (eq? transport 'q-pool)
+      (do-q-pool 'cancel #:outcome 'fault)
+      (perform transport 'cancel worker-conn)))
+
+(define (make-worker-conn transport scenario)
+  (and (eq? transport 'http-conn) (make-http-conn-worker scenario)))
+
+;; ---------------------------------------------------------------------------
+;; Benchmark driver
+
+(define (percentile xs p)
+  (cond
+    [(null? xs) 0]
+    [else
+     (define sorted (sort xs <))
+     (define idx
+       (min (sub1 (length sorted)) (max 0 (inexact->exact (ceiling (* p (length sorted)))))))
+     (list-ref sorted idx)]))
+
+(define (malformed-detected? bs)
+  (not (regexp-match? #rx"not-valid-length" (bytes->string/utf-8 bs))))
+
+(define (run-batch transport scenario concurrency n)
+  (when (eq? transport 'http123)
+    (init-http123!))
+  (when (eq? transport 'q-pool)
+    (init-q-pool! concurrency))
+  (define start-connects (unbox accepts-box))
+  (define start-ms (current-inexact-milliseconds))
+  (define start-cpu (current-process-milliseconds))
+  (define peak-mem-box (box (memory-mb)))
+  (define detected-box (box 0))
+  (define ch (make-channel))
+  (define workers
+    (for/list ([i (in-range concurrency)])
+      (thread (lambda ()
+                (define worker-conn (make-worker-conn transport scenario))
+                (define times '())
+                (define errors '())
+                (define sizes '())
+                (dynamic-wind
+                 void
+                 (lambda ()
+                   (for ([j (in-range n)])
+                     (define t0 (current-inexact-milliseconds))
+                     (with-handlers ([exn:fail?
+                                      (lambda (e)
+                                        (set! errors (cons (exn-message e) errors))
+                                        (when (eq? scenario 'malformed)
+                                          (set-box! detected-box (add1 (unbox detected-box))))
+                                        (set! times
+                                              (cons (- (current-inexact-milliseconds) t0) times)))])
+                       (define bs (perform transport scenario worker-conn))
+                       (when (and (eq? scenario 'malformed) (malformed-detected? bs))
+                         (set-box! detected-box (add1 (unbox detected-box))))
+                       (set! sizes (cons (bytes-length bs) sizes))
+                       (set! times (cons (- (current-inexact-milliseconds) t0) times))
+                       (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb))))))
+                 (lambda () (close-http-conn-worker worker-conn)))
+                (channel-put ch (list (reverse times) (reverse errors) (reverse sizes)))))))
+  (define results
+    (for/list ([_ (in-range concurrency)])
+      (define r (channel-get ch))
+      (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+      r))
+  (when (eq? transport 'http123)
+    (close-http123!))
+  (define elapsed (- (current-inexact-milliseconds) start-ms))
+  (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+  (define times (apply append (map car results)))
+  (define errors (apply append (map cadr results)))
+  (define sizes (apply append (map caddr results)))
+  (hasheq 'transport
+          (symbol->string transport)
+          'implementation
+          (row-implementation transport)
+          'scenario
+          (symbol->string scenario)
+          'racket
+          (version)
+          'concurrency
+          concurrency
+          'iterations
+          n
+          'delay-ms
+          delay-ms
+          'requests
+          (length times)
+          'successes
+          (- (length times) (length errors))
+          'errors
+          (length errors)
+          'malformed-detected
+          (and (eq? scenario 'malformed) (unbox detected-box))
+          'body-bytes
+          (if (null? sizes)
+              0
+              (round (/ (apply + sizes) (length sizes))))
+          'elapsed-ms
+          (round elapsed)
+          'cpu-ms
+          (- (current-process-milliseconds) start-cpu)
+          'peak-memory-mb
+          (unbox peak-mem-box)
+          'rate-per-sec
+          (if (zero? elapsed)
+              0.0
+              (/ (* 1000.0 (length times)) elapsed))
+          'p50-ms
+          (round (percentile times 0.5))
+          'p95-ms
+          (round (percentile times 0.95))
+          'connections-accepted
+          (- (unbox accepts-box) start-connects)
+          'first-error
+          (and (pair? errors) (car errors))))
+
+(define (run-cancel transport concurrency n)
+  (when (eq? transport 'http123)
+    (init-http123!))
+  (when (eq? transport 'q-pool)
+    (init-q-pool! concurrency))
+  (define start-ms (current-inexact-milliseconds))
+  (define start-cpu (current-process-milliseconds))
+  (define peak-mem-box (box (memory-mb)))
+  (define ch (make-channel))
+  (define workers
+    (for/list ([i (in-range concurrency)])
+      (thread (lambda ()
+                (define outcomes '())
+                (for ([j (in-range n)])
+                  (define worker-conn (make-worker-conn transport 'cancel))
+                  (define cust (make-custodian))
+                  (define t0 (current-inexact-milliseconds))
+                  (define wt
+                    (parameterize ([current-custodian cust])
+                      (thread (lambda ()
+                                (dynamic-wind void
+                                              (lambda ()
+                                                (with-handlers ([exn:fail? void])
+                                                  (perform-cancel transport worker-conn)))
+                                              (lambda () (close-http-conn-worker worker-conn)))))))
+                  (sleep (/ cancel-after-ms 1000.0))
+                  (with-handlers ([exn:fail? void])
+                    (custodian-shutdown-all cust))
+                  (with-handlers ([exn:fail? void])
+                    (break-thread wt))
+                  (define sync-result (sync/timeout 1.0 wt))
+                  (set! outcomes
+                        (cons (if sync-result
+                                  (round (- (current-inexact-milliseconds) t0))
+                                  -1)
+                              outcomes)))
+                (channel-put ch (reverse outcomes))))))
+  (define outcomes
+    (apply append
+           (for/list ([_ (in-range concurrency)])
+             (define r (channel-get ch))
+             (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+             r)))
+  (when (eq? transport 'http123)
+    (close-http123!))
+  (define elapsed (- (current-inexact-milliseconds) start-ms))
+  (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+  (define clean (filter (lambda (x) (and (number? x) (>= x 0))) outcomes))
+  (hasheq 'transport
+          (symbol->string transport)
+          'implementation
+          (row-implementation transport)
+          'scenario
+          "cancel"
+          'racket
+          (version)
+          'concurrency
+          concurrency
+          'iterations
+          n
+          'cancelled
+          (length outcomes)
+          'clean-cancels
+          (length clean)
+          'stuck-cancels
+          (length (filter (lambda (x) (eq? x -1)) outcomes))
+          'p50-cleanup-ms
+          (round (percentile clean 0.5))
+          'elapsed-ms
+          (round elapsed)
+          'cpu-ms
+          (- (current-process-milliseconds) start-cpu)
+          'peak-memory-mb
+          (unbox peak-mem-box)))
+
+(define transports
+  (if baseline-mode?
+      '(sendrecv q-pool)
+      '(sendrecv http-conn http123 q-pool)))
+
+(define results
+  (for*/list ([transport (in-list transports)]
+              [concurrency (in-list concurrencies)]
+              [scenario (in-list scenarios)]
+              #:when (and (or (string=? only-scenario "all")
+                              (string=? (symbol->string scenario) only-scenario))
+                          (or all-mode?
+                              (string=? mode "all")
+                              (and (string=? mode (symbol->string transport)))
+                              (and (string=? mode "smoke") (eq? scenario 'echo) (= concurrency 1)))))
+    (define n
+      (case scenario
+        [(sse cancel close malformed) 8]
+        [else iterations]))
+    (eprintf "RUN ~a ~a c=~a n=~a\n" transport scenario concurrency n)
+    (if (eq? scenario 'cancel)
+        (run-cancel transport concurrency n)
+        (run-batch transport scenario concurrency n))))
+
+(call-with-output-file out-path
+                       (lambda (o)
+                         (write-json results o)
+                         (newline o))
+                       #:exists 'replace)
+
+(displayln (format "wrote ~a result rows to ~a" (length results) out-path))
+(custodian-shutdown-all server-cust)

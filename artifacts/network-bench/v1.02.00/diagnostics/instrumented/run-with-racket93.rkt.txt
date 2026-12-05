@@ -1,0 +1,19 @@
+#lang racket/base
+
+;; Local diagnostics-only launcher: default `racket` on this host is 8.10,
+;; while the bench evidence uses /tmp/rkt93 with PLTUSERHOME=/tmp/rkt93-user.
+;; Run via: timeout N racket run-with-racket93.rkt <args...>
+
+(require racket/system)
+
+(define racket93 "/tmp/rkt93/bin/racket")
+(define plt-user-home "/tmp/rkt93-user")
+
+(define env (current-environment-variables))
+(environment-variables-set! env #"PLTUSERHOME" (string->bytes/utf-8 plt-user-home))
+
+(parameterize ([current-environment-variables env])
+  ;; -y ignores 8.10 .zo files left by the local raco make gate.
+  (define code
+    (apply system*/exit-code racket93 "-y" (vector->list (current-command-line-arguments))))
+  (exit code))

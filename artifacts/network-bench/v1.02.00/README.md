@@ -12,7 +12,12 @@ This directory records the local-mock benchmark evidence for the integrated
 - Harness: `.planning/v102-network-bench/bench.rkt`, local mock HTTP/1.1 server only, no provider traffic and no network egress.
 - Command: `env PLTUSERHOME=/tmp/rkt93-user /tmp/rkt93/bin/racket -y bench.rkt --all --iterations 12 --delay-ms 30 --cancel-after-ms 30 --label integrated --out results-racket93-v102.json`.
 - Matrix: echo, ttfb, sse, close, malformed, cancel × q-pool, sendrecv, http-conn, http123 × concurrency 1/4/8/16/32 = 120 rows.
-- Row label `integrated-q-pool` identifies the q pool under test; other rows remain prototype research legs.
+- The corrected JSON uses `"prototype"` for every non-q-pool row and `"integrated-q-pool"` only for the 30 q-pool rows.
+
+Provenance: this artifact carries committed, byte-identical harness copies at
+`bench.rkt.txt` and `diagnostics/bench-paired.rkt.txt` (rename to `.rkt` before running), with paired and diagnostic results
+under `diagnostics/results/`. The disposition of those diagnostics is recorded in
+the `PERFORMANCE-RECOVERY.md` file.
 
 ## Frozen threshold comparison
 
@@ -85,7 +90,7 @@ Cancellation rows record `clean-cancels`/`stuck-cancels` instead of request late
 
 - SSE: 100% completion at every concurrency; 60 body bytes per response, zero errors.
 - Malformed responses: 100% detected at every concurrency; zero malformed bodies accepted.
-- Cancellation: 100% clean cancels, zero stuck operations at every concurrency.
+- Cancellation: 100% clean worker-thread cancels with zero stuck workers at every concurrency; connection retirement was not instrumented in this harness.
 - Peer close and stale-reuse retry are covered by focused q unit tests, not by provider traffic.
 - Integrated pool uses `#:auto-reconnect? #f`; q retains sole request-replay authority.
 
