@@ -1,0 +1,187 @@
+#lang racket/base
+
+;; Diagnostics-only bridge harness: local mock HTTP/1.1 server.
+;;
+;; Behavior, paths, bodies, and delays are copied from
+;; ../bench-paired.rkt. No provider traffic and no network egress: the
+;; listener binds only 127.0.0.1 on a locally allocated port.
+;;
+;; This file lives under .planning/v102-network-bench/diagnostics/bridge/
+;; and is intentionally isolated from q source, tests, and PR worktrees.
+
+(require racket/port
+         racket/string
+         racket/tcp)
+
+(provide (struct-out mock-server)
+         scenario-list
+         path-for-scenario
+         echo-body
+         ttfb-body
+         sse-chunk-count
+         sse-chunk-body
+         sse-complete-body
+         malformed-body
+         start-mock-server!
+         mock-server-close!
+         mock-server-reset-accepts!
+         mock-server-accepts)
+
+;; ---------------------------------------------------------------------------
+;; Frozen workload constants (identical to bench-paired.rkt)
+
+(define scenario-list '(echo ttfb sse close malformed cancel))
+
+(define echo-body #"{\"ok\":true}")
+(define ttfb-body #"{\"latency\":\"simulated\"}")
+(define sse-chunk-count 4)
+(define malformed-body #"not-valid-length")
+
+(define (sse-chunk-body i)
+  (string->bytes/utf-8 (format "data: {\"i\":~a}\n\n" i)))
+
+(define (sse-complete-body)
+  (apply bytes-append
+         (for/list ([i (in-range sse-chunk-count)])
+           (sse-chunk-body i))))
+
+(define (path-for-scenario scenario)
+  (case scenario
+    [(ttfb) "/ttfb"]
+    [(sse) "/sse"]
+    [(cancel) "/cancel"]
+    [(close) "/close"]
+    [(malformed) "/malformed"]
+    [else "/echo"]))
+
+(struct mock-server (listener port custodian accepts-box closed-box))
+
+;; ---------------------------------------------------------------------------
+;; Server helpers
+
+(define (send! out s)
+  (write-bytes (string->bytes/utf-8 s) out))
+
+(define (response-head status extra)
+  (string-append "HTTP/1.1 " status "\r\n" "Server: q-net-bench\r\n" extra))
+
+(define (send-fixed! out b keep?)
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: application/json\r\n"
+                                       "Content-Length: "
+                                       (number->string (bytes-length b))
+                                       "\r\n"
+                                       "Connection: "
+                                       (if keep? "keep-alive" "close")
+                                       "\r\n\r\n")))
+  (write-bytes b out)
+  (flush-output out))
+
+(define (send-chunk! out b)
+  (send! out (format "~x\r\n" (bytes-length b)))
+  (write-bytes b out)
+  (send! out "\r\n")
+  (flush-output out))
+
+(define (send-sse! out chunks gap-ms infinite?)
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: text/event-stream\r\n"
+                                       "Transfer-Encoding: chunked\r\n"
+                                       "Connection: close\r\n\r\n")))
+  (flush-output out)
+  (let loop ([i 0])
+    (when (or infinite? (< i chunks))
+      (send-chunk! out (sse-chunk-body i))
+      (sleep (/ gap-ms 1000.0))
+      (loop (add1 i))))
+  (unless infinite?
+    (send! out "0\r\n\r\n"))
+  (flush-output out))
+
+(define (send-malformed! out)
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: application/json\r\n"
+                                       "Content-Length: abc\r\n"
+                                       "Connection: close\r\n\r\n")))
+  (send! out "not-valid-length")
+  (flush-output out))
+
+(define (parse-request-line line)
+  (define parts (string-split line " "))
+  (if (>= (length parts) 2)
+      (cadr parts)
+      "/"))
+
+(define (serve-connection! in out delay-ms sse-gap-ms)
+  (let loop ()
+    (define line-b (read-bytes-line in 'return-linefeed))
+    (unless (eof-object? line-b)
+      (define path (parse-request-line (bytes->string/utf-8 line-b)))
+      (let header-loop ()
+        (define h (read-bytes-line in 'return-linefeed))
+        (unless (or (eof-object? h) (zero? (bytes-length h)))
+          (header-loop)))
+      (with-handlers ([exn:fail? void])
+        (cond
+          [(regexp-match? #rx"/ttfb" path)
+           (sleep (/ delay-ms 1000.0))
+           (send-fixed! out ttfb-body #t)
+           (loop)]
+          [(regexp-match? #rx"/sse" path) (send-sse! out sse-chunk-count sse-gap-ms #f)]
+          [(regexp-match? #rx"/cancel" path) (send-sse! out 0 sse-gap-ms #t)]
+          [(regexp-match? #rx"/close" path) (void)]
+          [(regexp-match? #rx"/malformed" path) (send-malformed! out)]
+          [else
+           (send-fixed! out echo-body #t)
+           (loop)]))
+      (with-handlers ([exn:fail? void])
+        (close-input-port in)
+        (close-output-port out)))))
+
+;; ---------------------------------------------------------------------------
+;; Lifecycle
+
+(define (start-mock-server! #:start-port [start-port 22000]
+                            #:delay-ms [delay-ms 30]
+                            #:sse-gap-ms [sse-gap-ms 20])
+  (define cust (make-custodian))
+  (define accepts-box (box 0))
+  (define closed-box (box #f))
+  (define-values (listener port)
+    (let loop ([candidate start-port])
+      (cond
+        [(> candidate (+ start-port 500)) (error 'start-mock-server! "no free listener port")]
+        [else
+         (with-handlers ([exn:fail? (lambda (_) (loop (add1 candidate)))])
+           (define l
+             (parameterize ([current-custodian cust])
+               (tcp-listen candidate 128 #t)))
+           (values l candidate))])))
+  (parameterize ([current-custodian cust])
+    (void (thread (lambda ()
+                    (let loop ()
+                      (cond
+                        [(unbox closed-box) (void)]
+                        [else
+                         (with-handlers ([exn:fail? void])
+                           (define-values (in out) (tcp-accept listener))
+                           (set-box! accepts-box (add1 (unbox accepts-box)))
+                           (thread (lambda () (serve-connection! in out delay-ms sse-gap-ms))))
+                         (loop)]))))))
+  (mock-server listener port cust accepts-box closed-box))
+
+(define (mock-server-close! server)
+  (set-box! (mock-server-closed-box server) #t)
+  (with-handlers ([exn:fail? void])
+    (tcp-close (mock-server-listener server)))
+  (with-handlers ([exn:fail? void])
+    (custodian-shutdown-all (mock-server-custodian server))))
+
+(define (mock-server-reset-accepts! server)
+  (set-box! (mock-server-accepts-box server) 0))
+
+(define (mock-server-accepts server)
+  (unbox (mock-server-accepts-box server)))

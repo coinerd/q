@@ -1,0 +1,589 @@
+#lang racket/base
+
+;; Bounded, paired diagnostic harness for v1.02.00 networking recovery.
+;; Local mock server only: no provider traffic and no network egress.
+;;
+;; This harness deliberately accepts an explicit q pool source path so the
+;; legacy and integrated implementations can be measured with one identical
+;; harness and one identical server implementation.
+
+(require racket/list
+         racket/port
+         racket/string
+         racket/tcp
+         racket/path
+         json
+         net/http-client
+         profile
+         (prefix-in an: profile/analyzer)
+         (prefix-in text: profile/render-text))
+
+;; ---------------------------------------------------------------------------
+;; Command line
+
+(define args (vector->list (current-command-line-arguments)))
+(define (arg-value name default)
+  (let loop ([xs args])
+    (cond
+      [(null? xs) default]
+      [(string=? (car xs) name)
+       (if (null? (cdr xs))
+           default
+           (cadr xs))]
+      [else (loop (cdr xs))])))
+
+(define (csv-numbers s)
+  (map string->number (filter (lambda (x) (nonempty-string? x)) (regexp-split #rx"," s))))
+(define (csv-symbols s)
+  (map string->symbol (filter (lambda (x) (nonempty-string? x)) (regexp-split #rx"," s))))
+(define (nonempty-string? s)
+  (and (string? s) (not (string=? (string-trim s) ""))))
+
+(define leg-label (arg-value "--leg" "unknown"))
+(define racket-label (arg-value "--racket-label" (version)))
+(define implementation (arg-value "--implementation" leg-label))
+(define pool-path-arg (arg-value "--pool-path" ""))
+(define pool-path
+  (and (nonempty-string? pool-path-arg) (simple-form-path (string->path pool-path-arg))))
+(define transports (csv-symbols (arg-value "--transports" "q-pool")))
+(define concurrencies (csv-numbers (arg-value "--concurrency" "16,32")))
+(define scenarios (csv-symbols (arg-value "--scenarios" "echo")))
+(define iterations (string->number (arg-value "--iterations" "12")))
+(define cancel-iterations (string->number (arg-value "--cancel-iterations" "8")))
+(define warmup (string->number (arg-value "--warmup" "2")))
+(define delay-ms (string->number (arg-value "--delay-ms" "30")))
+(define cancel-after-ms (string->number (arg-value "--cancel-after-ms" "30")))
+(define sse-gap-ms (string->number (arg-value "--sse-gap-ms" "20")))
+(define auto-mode (arg-value "--auto-reconnect" "scenario"))
+(define repeat-index (string->number (arg-value "--repeat" "0")))
+(define out-path (arg-value "--out" "diagnostic.json"))
+(define profile-out (arg-value "--profile-out" ""))
+(define fresh-pool? (member "--fresh-pool" args))
+
+(define (memory-mb)
+  (round (/ (current-memory-use) 1048576.0)))
+
+;; ---------------------------------------------------------------------------
+;; Local mock HTTP/1.1 server (same behavior/payloads as the frozen harness)
+
+(define server-cust (make-custodian))
+(define accepts-box (box 0))
+
+(define listener-info
+  (let loop ([port 22000])
+    (cond
+      [(> port 22500) (error 'bench-paired "no free listener port")]
+      [else
+       (with-handlers ([exn:fail? (lambda (_) (loop (add1 port)))])
+         (cons (tcp-listen port 128 #t) port))])))
+(define listener (car listener-info))
+(define server-port (cdr listener-info))
+
+(define (send! out s)
+  (write-bytes (string->bytes/utf-8 s) out))
+
+(define (response-head status extra)
+  (string-append "HTTP/1.1 " status "\r\n" "Server: q-net-bench\r\n" extra))
+
+(define (send-fixed! out body [keep? #t])
+  (define b (string->bytes/utf-8 body))
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: application/json\r\n"
+                                       "Content-Length: "
+                                       (number->string (bytes-length b))
+                                       "\r\n"
+                                       "Connection: "
+                                       (if keep? "keep-alive" "close")
+                                       "\r\n\r\n")))
+  (write-bytes b out)
+  (flush-output out))
+
+(define (send-chunk! out s)
+  (define b (string->bytes/utf-8 s))
+  (send! out (format "~x\r\n" (bytes-length b)))
+  (write-bytes b out)
+  (send! out "\r\n")
+  (flush-output out))
+
+(define (send-sse! out chunks gap-ms infinite?)
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: text/event-stream\r\n"
+                                       "Transfer-Encoding: chunked\r\n"
+                                       "Connection: close\r\n\r\n")))
+  (flush-output out)
+  (let loop ([i 0])
+    (when (or infinite? (< i chunks))
+      (send-chunk! out (format "data: {\"i\":~a}\n\n" i))
+      (sleep (/ gap-ms 1000.0))
+      (loop (add1 i))))
+  (unless infinite?
+    (send! out "0\r\n\r\n"))
+  (flush-output out))
+
+(define (send-malformed! out)
+  (send! out
+         (response-head "200 OK"
+                        (string-append "Content-Type: application/json\r\n"
+                                       "Content-Length: abc\r\n"
+                                       "Connection: close\r\n\r\n")))
+  (send! out "not-valid-length")
+  (flush-output out))
+
+(define (parse-request-line line)
+  (define parts (string-split line " "))
+  (if (>= (length parts) 2)
+      (cadr parts)
+      "/"))
+
+(define (serve-connection in out)
+  (let loop ()
+    (define line-b (read-bytes-line in 'return-linefeed))
+    (unless (eof-object? line-b)
+      (define path (parse-request-line (bytes->string/utf-8 line-b)))
+      (let header-loop ()
+        (define h (read-bytes-line in 'return-linefeed))
+        (unless (or (eof-object? h) (zero? (bytes-length h)))
+          (header-loop)))
+      (with-handlers ([exn:fail? void])
+        (cond
+          [(regexp-match? #rx"/ttfb" path)
+           (sleep (/ delay-ms 1000.0))
+           (send-fixed! out "{\"latency\":\"simulated\"}" #t)
+           (loop)]
+          [(regexp-match? #rx"/sse" path) (send-sse! out 4 sse-gap-ms #f)]
+          [(regexp-match? #rx"/cancel" path) (send-sse! out 0 sse-gap-ms #t)]
+          [(regexp-match? #rx"/close" path) (void)]
+          [(regexp-match? #rx"/malformed" path) (send-malformed! out)]
+          [else
+           (send-fixed! out "{\"ok\":true}" #t)
+           (loop)]))
+      (with-handlers ([exn:fail? void])
+        (close-input-port in)
+        (close-output-port out)))))
+
+(define server-thread
+  (thread (lambda ()
+            (let loop ()
+              (with-handlers ([exn:fail? void])
+                (define-values (in out) (tcp-accept listener))
+                (set-box! accepts-box (add1 (unbox accepts-box)))
+                (thread (lambda () (serve-connection in out))))
+              (loop)))))
+
+;; ---------------------------------------------------------------------------
+;; Transport clients
+
+(define (path-for scenario)
+  (case scenario
+    [(ttfb) "/ttfb"]
+    [(sse) "/sse"]
+    [(cancel) "/cancel"]
+    [(close) "/close"]
+    [(malformed) "/malformed"]
+    [else "/echo"]))
+
+(define (do-sendrecv scenario)
+  (define-values (status headers body)
+    (http-sendrecv "127.0.0.1" (path-for scenario) #:port server-port #:method "GET"))
+  (define bs (port->bytes body))
+  (close-input-port body)
+  bs)
+
+(define (auto-reconnect? scenario)
+  (cond
+    [(string=? auto-mode "always") #t]
+    [(string=? auto-mode "never") #f]
+    [else (and (memq scenario '(sse cancel)) #t)]))
+
+(define (make-http-conn-worker scenario)
+  (http-conn-open "127.0.0.1" #:port server-port #:auto-reconnect? (auto-reconnect? scenario)))
+
+(define (close-http-conn-worker hc)
+  (when hc
+    (with-handlers ([exn:fail? void])
+      (http-conn-close! hc))))
+
+(define (do-http-conn hc scenario)
+  (define-values (status headers body)
+    (http-conn-sendrecv! hc (path-for scenario) #:method "GET" #:content-decode '()))
+  (define bs (port->bytes body))
+  (close-input-port body)
+  bs)
+
+;; q pool API and per-batch pool instance.
+(define q-api #f)
+(define (ensure-q-api!)
+  (unless q-api
+    (unless pool-path
+      (error 'bench-paired "--pool-path is required for q-pool transport"))
+    (define (get name)
+      (dynamic-require pool-path name))
+    (set! q-api
+          (hash 'make
+                (get 'make-conn-pool)
+                'acquire
+                (get 'pool-acquire!)
+                'release
+                (get 'pool-release!)
+                'send
+                (get 'pool-send-request!)
+                'stats
+                (get 'pool-stats-for)
+                'stats-hits
+                (get 'pool-stats-hits)
+                'stats-misses
+                (get 'pool-stats-misses)
+                'stats-evictions
+                (get 'pool-stats-evictions)
+                'stats-faults
+                (get 'pool-stats-fault-closes)
+                'stats-retries
+                (get 'pool-stats-stale-reuse-retries)
+                'shutdown
+                (get 'pool-shutdown!))))
+  q-api)
+
+(define (make-q-pool concurrency)
+  (define api (ensure-q-api!))
+  ((hash-ref api 'make) #:idle-ttl-secs 55 #:max-per-host (max 8 (* 2 concurrency))))
+
+(define persistent-q-pool #f)
+(define (current-q-pool! concurrency)
+  (cond
+    [fresh-pool? (make-q-pool concurrency)]
+    [(not persistent-q-pool)
+     (set! persistent-q-pool (make-q-pool concurrency))
+     persistent-q-pool]
+    [else persistent-q-pool]))
+
+(define (q-stats-snapshot pool)
+  (if pool
+      (let* ([api (ensure-q-api!)]
+             [s ((hash-ref api 'stats) pool)])
+        (hash 'hits
+              ((hash-ref api 'stats-hits) s)
+              'misses
+              ((hash-ref api 'stats-misses) s)
+              'evictions
+              ((hash-ref api 'stats-evictions) s)
+              'fault-closes
+              ((hash-ref api 'stats-faults) s)
+              'stale-reuse-retries
+              ((hash-ref api 'stats-retries) s)))
+      #f))
+
+(define (q-stats-delta before after)
+  (if (and before after)
+      (for/fold ([acc (hash)])
+                ([k (in-list '(hits misses evictions fault-closes stale-reuse-retries))])
+        (hash-set acc k (- (hash-ref after k) (hash-ref before k))))
+      #f))
+
+(define (do-q-pool pool scenario #:outcome [outcome 'ok])
+  (define api (ensure-q-api!))
+  (define entry #f)
+  (dynamic-wind void
+                (lambda ()
+                  (set! entry ((hash-ref api 'acquire) pool "127.0.0.1" server-port #f))
+                  (define-values (status headers body)
+                    ((hash-ref api 'send) entry (path-for scenario) #:method "GET"))
+                  (define bs (port->bytes body))
+                  (close-input-port body)
+                  bs)
+                (lambda ()
+                  (when entry
+                    (with-handlers ([exn:fail? void])
+                      ((hash-ref api 'release) pool entry #:outcome outcome))))))
+
+(define (perform transport ctx scenario)
+  (case transport
+    [(sendrecv) (do-sendrecv scenario)]
+    [(http-conn) (do-http-conn ctx scenario)]
+    [(q-pool) (do-q-pool ctx scenario)]))
+
+(define (perform-cancel transport ctx)
+  (if (eq? transport 'q-pool)
+      (do-q-pool ctx 'cancel #:outcome 'fault)
+      (perform transport ctx 'cancel)))
+
+(define (make-worker-conn transport scenario)
+  (and (eq? transport 'http-conn) (make-http-conn-worker scenario)))
+
+;; ---------------------------------------------------------------------------
+;; Benchmark driver
+
+(define (percentile xs p)
+  (cond
+    [(null? xs) 0]
+    [else
+     (define sorted (sort xs <))
+     (define idx
+       (min (sub1 (length sorted)) (max 0 (inexact->exact (ceiling (* p (length sorted)))))))
+     (list-ref sorted idx)]))
+
+(define (malformed-detected? bs)
+  (not (regexp-match? #rx"not-valid-length" (bytes->string/utf-8 bs))))
+
+(define (run-batch transport scenario concurrency n)
+  (define pool (and (eq? transport 'q-pool) (current-q-pool! concurrency)))
+  (define api (and pool (ensure-q-api!)))
+  (define warmup-ch (make-channel))
+  (define warmup-workers
+    (for/list ([i (in-range concurrency)])
+      (thread (lambda ()
+                (define wc (make-worker-conn transport scenario))
+                (for ([j (in-range warmup)])
+                  (with-handlers ([exn:fail? void])
+                    (perform transport (or pool wc) scenario)))
+                (close-http-conn-worker wc)
+                (channel-put warmup-ch 'done)))))
+  (for ([_ (in-range concurrency)])
+    (channel-get warmup-ch)
+    (void))
+  (define stats-before (q-stats-snapshot pool))
+  (set-box! accepts-box 0)
+  (define start-ms (current-inexact-milliseconds))
+  (define start-cpu (current-process-milliseconds))
+  (define peak-mem-box (box (memory-mb)))
+  (define detected-box (box 0))
+  (define ch (make-channel))
+  (define workers
+    (for/list ([i (in-range concurrency)])
+      (thread (lambda ()
+                (define wc (make-worker-conn transport scenario))
+                (define times '())
+                (define errors '())
+                (define sizes '())
+                (dynamic-wind
+                 void
+                 (lambda ()
+                   (for ([j (in-range n)])
+                     (define t0 (current-inexact-milliseconds))
+                     (with-handlers ([exn:fail?
+                                      (lambda (e)
+                                        (set! errors (cons (exn-message e) errors))
+                                        (when (eq? scenario 'malformed)
+                                          (set-box! detected-box (add1 (unbox detected-box))))
+                                        (set! times
+                                              (cons (- (current-inexact-milliseconds) t0) times)))])
+                       (define bs (perform transport (or pool wc) scenario))
+                       (when (and (eq? scenario 'malformed) (malformed-detected? bs))
+                         (set-box! detected-box (add1 (unbox detected-box))))
+                       (set! sizes (cons (bytes-length bs) sizes))
+                       (set! times (cons (- (current-inexact-milliseconds) t0) times))
+                       (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb))))))
+                 (lambda () (close-http-conn-worker wc)))
+                (channel-put ch (list (reverse times) (reverse errors) (reverse sizes)))))))
+  (define results
+    (for/list ([_ (in-range concurrency)])
+      (define r (channel-get ch))
+      (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+      r))
+  (define elapsed (- (current-inexact-milliseconds) start-ms))
+  (define stats-after (q-stats-snapshot pool))
+  (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+  (define times (apply append (map car results)))
+  (define errors (apply append (map cadr results)))
+  (define sizes (apply append (map caddr results)))
+  (when (and fresh-pool? pool api)
+    (with-handlers ([exn:fail? void])
+      ((hash-ref api 'shutdown) pool)))
+  (hasheq 'transport
+          (symbol->string transport)
+          'implementation
+          implementation
+          'leg
+          leg-label
+          'racket
+          racket-label
+          'repeat
+          repeat-index
+          'scenario
+          (symbol->string scenario)
+          'concurrency
+          concurrency
+          'iterations
+          n
+          'warmup
+          warmup
+          'delay-ms
+          delay-ms
+          'auto-reconnect-mode
+          auto-mode
+          'requests
+          (length times)
+          'successes
+          (- (length times) (length errors))
+          'errors
+          (length errors)
+          'malformed-detected
+          (and (eq? scenario 'malformed) (unbox detected-box))
+          'body-bytes
+          (if (null? sizes)
+              0
+              (round (/ (apply + sizes) (length sizes))))
+          'elapsed-ms
+          (round elapsed)
+          'cpu-ms
+          (- (current-process-milliseconds) start-cpu)
+          'peak-memory-mb
+          (unbox peak-mem-box)
+          'rate-per-sec
+          (if (zero? elapsed)
+              0.0
+              (/ (* 1000.0 (length times)) elapsed))
+          'p50-ms
+          (round (percentile times 0.5))
+          'p95-ms
+          (round (percentile times 0.95))
+          'latencies-ms
+          times
+          'connections-accepted
+          (unbox accepts-box)
+          'pool-stats-delta
+          (q-stats-delta stats-before stats-after)
+          'first-error
+          (and (pair? errors) (car errors))))
+
+(define (run-cancel transport concurrency n)
+  (define pool (and (eq? transport 'q-pool) (current-q-pool! concurrency)))
+  (define api (and pool (ensure-q-api!)))
+  (define stats-before (q-stats-snapshot pool))
+  (define start-ms (current-inexact-milliseconds))
+  (define start-cpu (current-process-milliseconds))
+  (define peak-mem-box (box (memory-mb)))
+  (define ch (make-channel))
+  (define workers
+    (for/list ([i (in-range concurrency)])
+      (thread (lambda ()
+                (define outcomes '())
+                (for ([j (in-range n)])
+                  (define wc (make-worker-conn transport 'cancel))
+                  (define cust (make-custodian))
+                  (define t0 (current-inexact-milliseconds))
+                  (define wt
+                    (parameterize ([current-custodian cust])
+                      (thread (lambda ()
+                                (dynamic-wind void
+                                              (lambda ()
+                                                (with-handlers ([exn:fail? void])
+                                                  (perform-cancel transport (or pool wc))))
+                                              (lambda () (close-http-conn-worker wc)))))))
+                  (sleep (/ cancel-after-ms 1000.0))
+                  (with-handlers ([exn:fail? void])
+                    (custodian-shutdown-all cust))
+                  (with-handlers ([exn:fail? void])
+                    (break-thread wt))
+                  (define sync-result (sync/timeout 1.0 wt))
+                  (set! outcomes
+                        (cons (if sync-result
+                                  (round (- (current-inexact-milliseconds) t0))
+                                  -1)
+                              outcomes)))
+                (channel-put ch (reverse outcomes))))))
+  (define outcomes
+    (apply append
+           (for/list ([_ (in-range concurrency)])
+             (define r (channel-get ch))
+             (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+             r)))
+  (define elapsed (- (current-inexact-milliseconds) start-ms))
+  (define stats-after (q-stats-snapshot pool))
+  (set-box! peak-mem-box (max (unbox peak-mem-box) (memory-mb)))
+  (define clean (filter (lambda (x) (and (number? x) (>= x 0))) outcomes))
+  (when (and fresh-pool? pool api)
+    (with-handlers ([exn:fail? void])
+      ((hash-ref api 'shutdown) pool)))
+  (hasheq 'transport
+          (symbol->string transport)
+          'implementation
+          implementation
+          'leg
+          leg-label
+          'racket
+          racket-label
+          'repeat
+          repeat-index
+          'scenario
+          "cancel"
+          'concurrency
+          concurrency
+          'iterations
+          n
+          'cancelled
+          (length outcomes)
+          'clean-cancels
+          (length clean)
+          'stuck-cancels
+          (length (filter (lambda (x) (eq? x -1)) outcomes))
+          'p50-cleanup-ms
+          (round (percentile clean 0.5))
+          'cleanup-times-ms
+          outcomes
+          'elapsed-ms
+          (round elapsed)
+          'cpu-ms
+          (- (current-process-milliseconds) start-cpu)
+          'peak-memory-mb
+          (unbox peak-mem-box)
+          'auto-reconnect-mode
+          auto-mode
+          'pool-stats-delta
+          (q-stats-delta stats-before stats-after)))
+
+(define (profile-run! thunk)
+  (define result
+    (parameterize ([current-output-port (open-output-string)])
+      (define value
+        (profile-thunk thunk
+                       #:delay 0.002
+                       #:threads #t
+                       #:use-errortrace? #t
+                       #:render
+                       (lambda (p order)
+                         (printf "node\tself-ms\ttotal-ms\tsrc\n")
+                         (define nodes (an:profile-nodes p))
+                         (define top (take (sort nodes > #:key an:node-self) (min 80 (length nodes))))
+                         (for ([n (in-list top)])
+                           (printf "~a\t~a\t~a\t~a\n"
+                                   (an:node-id n)
+                                   (round (an:node-self n))
+                                   (round (an:node-total n))
+                                   (an:node-src n))))))
+      (cons value (get-output-string (current-output-port)))))
+  (call-with-output-file profile-out (lambda (o) (display (cdr result) o)) #:exists 'replace)
+  (car result))
+
+(define results
+  (for*/list ([transport (in-list transports)]
+              [concurrency (in-list concurrencies)]
+              [scenario (in-list scenarios)])
+    (define n (if (eq? scenario 'cancel) cancel-iterations iterations))
+    (eprintf "RUN leg=~a racket=~a transport=~a scenario=~a c=~a n=~a repeat=~a\n"
+             leg-label
+             racket-label
+             transport
+             scenario
+             concurrency
+             n
+             repeat-index)
+    (define (go!)
+      (if (eq? scenario 'cancel)
+          (run-cancel transport concurrency n)
+          (run-batch transport scenario concurrency n)))
+    (if (and (nonempty-string? profile-out)
+             (= (length transports) 1)
+             (= (length concurrencies) 1)
+             (= (length scenarios) 1))
+        (profile-run! go!)
+        (go!))))
+
+(call-with-output-file out-path
+                       (lambda (o)
+                         (write-json results o)
+                         (newline o))
+                       #:exists 'replace)
+(displayln (format "wrote ~a diagnostic rows to ~a" (length results) out-path))
+(custodian-shutdown-all server-cust)

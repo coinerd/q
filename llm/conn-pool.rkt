@@ -459,12 +459,6 @@
 ;; Header names the pool owns itself; caller-supplied duplicates are dropped.
 (define reserved-header-rx #rx"(?i:^(host|connection|content-length|transfer-encoding):)")
 
-;; Read one CRLF/LF-terminated header line with a timeout. Returns the line
-;; without terminator, or #f on EOF/timeout.
-(define (read-head-line in timeout-secs)
-  (define r (sync/timeout timeout-secs (read-line-evt in 'return-linefeed)))
-  (and (string? r) r))
-
 ;; ── Chunked-transfer decoding (BUG-0021) ──────────────────────────────────
 
 ;; Wrap the raw socket of a chunked response in a decoding input port.
@@ -608,15 +602,50 @@
 ;; legacy adapter retry layers keep matching if it ever escapes to them.
 (struct exn:fail:network:stale-reuse exn:fail:network (origin-message))
 
-;; Timed status-line read distinguishing the stale-reuse signature from a
-;; timeout. Returns the line (string), 'eof (peer closed before ANY byte —
-;; the stale keep-alive signature), or 'timeout.
-(define (read-status-line in timeout-secs)
-  (define r (sync/timeout timeout-secs (read-line-evt in 'return-linefeed)))
+;; Read the COMPLETE response head in ONE worker thread and apply a single
+;; deadline to the worker's result channel. Per-line sync/timeout allocated a
+;; fresh read-line-evt for every header and collapsed under load.
+;; 'status-eof is reported distinctly so the caller keeps the stale-reuse
+;; retry contract; a header EOF remains a normal surfaced network failure.
+(define (read-response-head-with-deadline in timeout-secs)
+  (define result-ch (make-channel))
+  ;; Child of the request custodian: q cancellation reaches the blocking
+  ;; reader instead of leaving a thread stuck on the pooled socket.
+  (define worker-cust (make-custodian (current-custodian)))
+  (define worker
+    (parameterize ([current-custodian worker-cust])
+      (thread
+       (lambda ()
+         (with-handlers ([exn:fail? (lambda (e) (channel-put result-ch (vector 'exn e)))])
+           (define status-line (read-line in 'return-linefeed))
+           (cond
+             [(eof-object? status-line) (channel-put result-ch (vector 'status-eof))]
+             [else
+              (define header-lines
+                (let loop ([acc '()])
+                  (define line (read-line in 'return-linefeed))
+                  (cond
+                    [(eof-object? line)
+                     (raise (exn:fail:network "llm/conn-pool: peer closed during response headers"
+                                              (current-continuation-marks)))]
+                    [(string=? line "") (reverse acc)]
+                    [else (loop (cons line acc))])))
+              (channel-put result-ch (vector 'ok status-line header-lines))]))))))
+  (define result
+    (dynamic-wind void
+                  (lambda () (sync/timeout timeout-secs result-ch))
+                  (lambda ()
+                    ;; Success: the worker has exited. Timeout/exception: kill its read so
+                    ;; no thread or socket waiter survives the exchange.
+                    (custodian-shutdown-all worker-cust)
+                    (thread-wait worker))))
   (cond
-    [(not r) 'timeout]
-    [(eof-object? r) 'eof]
-    [else r]))
+    [(not result)
+     (raise (exn:fail:network "llm/conn-pool: no response status line from peer"
+                              (current-continuation-marks)))]
+    [(eq? (vector-ref result 0) 'status-eof) 'status-eof]
+    [(eq? (vector-ref result 0) 'exn) (raise (vector-ref result 1))]
+    [else (cons (vector-ref result 1) (vector-ref result 2))]))
 
 ;; Counter bump that takes the pool lock (pool-send-request! runs unlocked).
 (define (bump-stat-locked! pool idx)
@@ -721,15 +750,15 @@
                      #:content-decode '()
                      #:data data)
     ;; --- response head ---
-    ;; BUG-0022 W1B: 'eof here on a REUSED entry is the stale keep-alive
-    ;; signature — raise the marker so pool-send-request! can transparently
-    ;; retry once. Fresh entries (first use) and 'timeout keep the legacy
-    ;; surfaced error.
-    (define status-result (read-status-line in head-timeout))
+    ;; v1.02.00 W2 perf: one worker reads the complete head under ONE
+    ;; head-timeout deadline. 'status-eof is the only zero-response-byte
+    ;; signal eligible for the stale-reuse retry; timeouts and header EOFs
+    ;; keep their existing surfaced errors.
+    (define head-result (read-response-head-with-deadline in head-timeout))
     (define status-line
       (cond
-        [(string? status-result) status-result]
-        [(eq? status-result 'eof)
+        [(pair? head-result) (car head-result)]
+        [(eq? head-result 'status-eof)
          (if reused?
              (raise (exn:fail:network:stale-reuse
                      "llm/conn-pool: no response status line from peer"
@@ -737,18 +766,10 @@
                      "peer closed a pooled (reused) connection before any response byte"))
              (raise (exn:fail:network "llm/conn-pool: no response status line from peer"
                                       (current-continuation-marks))))]
-        [else ; 'timeout
+        [else ; defensive: helper already raises the timeout exn
          (raise (exn:fail:network "llm/conn-pool: no response status line from peer"
                                   (current-continuation-marks)))]))
-    (define header-lines
-      (let loop ([acc '()])
-        (define line (read-head-line in head-timeout))
-        (cond
-          [(not line)
-           (raise (exn:fail:network "llm/conn-pool: peer closed during response headers"
-                                    (current-continuation-marks)))]
-          [(string=? line "") (reverse acc)]
-          [else (loop (cons line acc))])))
+    (define header-lines (cdr head-result))
     ;; --- body framing / reuse decision ---
     (define chunked?
       (for/or ([h (in-list header-lines)])

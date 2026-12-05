@@ -46,6 +46,8 @@
                   pool-stats-fault-closes
                   pool-stats-stale-reuse-retries
                   pool-send-request!
+                  pooled-connection-reusable?
+                  pooled-connection-released?
                   mark-pool-fault!
                   mark-pool-reusable!
                   make-chunked-input-port
@@ -421,6 +423,94 @@
      (check-equal? (pool-stats-fault-closes (pool-stats-for pool)) 0)
      (pool-shutdown! pool))
    (lambda () (stop-test-server! alive? cust close!))))
+
+;; v1.02.00 W2 perf: a server that accepts a request and never answers. The
+;; ports stay open so only the client-side head deadline can end the exchange.
+(define (make-silent-head-server)
+  (define-values (port-no l)
+    (let retry ()
+      (define candidate (+ 20000 (random 40000)))
+      (with-handlers ([exn:fail:network? (lambda (_e) (retry))])
+        (values candidate (tcp-listen candidate 16 #f "127.0.0.1")))))
+  (define alive? (box #t))
+  (define srv-cust (make-custodian))
+  (parameterize ([current-custodian srv-cust])
+    (thread (lambda ()
+              (let accept-loop ()
+                (with-handlers ([exn:fail? void])
+                  (define-values (cin cout) (tcp-accept l))
+                  (drain-request! cin)
+                  (sleep 5)
+                  (with-handlers ([exn:fail? void])
+                    (close-input-port cin)
+                    (close-output-port cout))
+                  (when (unbox alive?)
+                    (accept-loop)))))))
+  (values port-no alive? srv-cust (lambda () (tcp-close l))))
+
+(test-case "v1.02.00 W2 perf: one head deadline bounds a silent response head"
+  (define-values (pno alive? cust close!) (make-silent-head-server))
+  (dynamic-wind void
+                (lambda ()
+                  (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+                  (define e (pool-acquire! pool "127.0.0.1" pno #f))
+                  (define request-cust (make-custodian))
+                  (define start (current-inexact-milliseconds))
+                  (define msg
+                    (with-handlers ([exn:fail:network? exn-message])
+                      (parameterize ([current-custodian request-cust])
+                        (let-values ([(_status _headers _body)
+                                      (pool-send-request! e "/" #:method "GET" #:head-timeout 0.2)])
+                          #f))))
+                  (define elapsed (- (current-inexact-milliseconds) start))
+                  (check-true (and (string? msg) (string-contains? msg "no response status line")))
+                  (check-true (< elapsed 2000) "head deadline must bound the wait")
+                  (check-equal? (pool-stats-stale-reuse-retries (pool-stats-for pool))
+                                0
+                                "a head timeout is never replayed as stale reuse")
+                  (check-equal? (custodian-managed-list request-cust (current-custodian))
+                                '()
+                                "head worker and worker custodian must not survive timeout")
+                  (check-false (pooled-connection-reusable? e)
+                               "timed-out pooled entry is marked single-use")
+                  (pool-release! pool e #:outcome 'fault)
+                  (check-true (pooled-connection-released? e))
+                  (check-true (port-closed? (pooled-connection-in e))
+                              "timed-out socket must be closed on fault release")
+                  (check-equal? (pool-stats-fault-closes (pool-stats-for pool))
+                                1
+                                "timed-out entry is counted as a fault close")
+                  (pool-shutdown! pool))
+                (lambda () (stop-test-server! alive? cust close!))))
+
+(define (start-silent-head-request! e request-cust)
+  (parameterize ([current-custodian request-cust])
+    (thread (lambda ()
+              (with-handlers ([exn:fail? void])
+                (define-values (_status _headers _body)
+                  (pool-send-request! e "/" #:method "GET" #:head-timeout 5))
+                (void))))))
+
+(test-case "v1.02.00 W2 perf: cancellation terminates the head worker"
+  (define-values (pno alive? cust close!) (make-silent-head-server))
+  (dynamic-wind void
+                (lambda ()
+                  (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+                  (define e (pool-acquire! pool "127.0.0.1" pno #f))
+                  (define request-cust (make-custodian))
+                  (define requester (start-silent-head-request! e request-cust))
+                  (sleep 0.1)
+                  (custodian-shutdown-all request-cust)
+                  (check-true (and (sync/timeout 1 (thread-dead-evt requester)) #t)
+                              "cancelled requester thread must terminate")
+                  (check-equal? (custodian-managed-list request-cust (current-custodian))
+                                '()
+                                "cancelled head worker must not survive request shutdown")
+                  (pool-release! pool e #:outcome 'fault)
+                  (check-true (port-closed? (pooled-connection-in e))
+                              "cancelled socket must be closed on fault release")
+                  (pool-shutdown! pool))
+                (lambda () (stop-test-server! alive? cust close!))))
 
 ;; Server that drains each request head and closes the connection WITHOUT
 ;; answering — cleanly (no unread data ⇒ FIN, not RST), so the client's

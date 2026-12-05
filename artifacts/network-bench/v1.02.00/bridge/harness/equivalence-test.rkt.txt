@@ -1,0 +1,47 @@
+#lang racket/base
+
+;; Focused self-check for the bridge harness canonical workload hashes and
+;; workload-equivalence assertions.
+;; Run with: raco test .planning/v102-network-bench/diagnostics/bridge/equivalence-test.rkt
+
+(require rackunit
+         "bridge-bench.rkt"
+         "mock-server.rkt")
+
+(define (synthetic-row stage scenario #:bad? [bad? #f])
+  (hasheq 'stage
+          (symbol->string stage)
+          'scenario
+          (symbol->string scenario)
+          'concurrency
+          1
+          'iterations
+          1
+          'repeat
+          0
+          'complete?
+          #t
+          'body-sha256
+          (cond
+            [bad? "bad-hash"]
+            [(memq scenario '(close malformed)) #f]
+            [else (body-sha256-hex (canonical-body scenario))])
+          'body-bytes-total
+          (bytes-length (canonical-body scenario))))
+
+(module+ test
+  (check-equal? (bytes-length echo-body) 11)
+  (check-equal? (bytes-length (sse-complete-body)) 60)
+  (check-equal? (path-for-scenario 'malformed) "/malformed")
+  (check-equal? (bytes->hex (sha256-bytes #""))
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+  (check-true (complete-row? (synthetic-row 'e 'echo)))
+  (check-false (complete-row? (hasheq 'complete? #f)))
+  (check-true (check-workload-equivalence!
+               (for*/list ([stage (in-list '(e f))]
+                           [scenario (in-list '(echo ttfb sse close malformed))])
+                 (synthetic-row stage scenario))))
+  (check-exn exn:fail?
+             (lambda ()
+               (check-workload-equivalence! (list (synthetic-row 'e 'echo #:bad? #t)
+                                                  (synthetic-row 'f 'echo))))))

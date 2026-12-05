@@ -1,0 +1,145 @@
+#lang racket/base
+
+;; Sequential phase-timing driver for the diagnostics-only instrumented pool.
+;; Mirrors diagnostics/profile-sequential.rkt: one local mock echo server,
+;; one request at a time, no provider traffic and no network egress.
+;;
+;; Run on Racket 9.3 via the local launcher:
+;;   timeout 120 racket run-with-racket93.rkt phase-stats-driver.rkt
+
+(require racket/list
+         racket/port
+         racket/path
+         racket/string
+         racket/tcp
+         racket/runtime-path
+         json)
+
+(define-runtime-path pool-path "instrumented-conn-pool.rkt")
+(define-runtime-path results-dir "../results")
+
+(define iterations 800)
+(define warmup 10)
+(define out-path (build-path results-dir "phase-stats.json"))
+
+(unless (regexp-match? #rx"^9[.]3" (version))
+  (error 'phase-stats-driver "requires Racket 9.3, got ~a" (version)))
+
+;; ---------------------------------------------------------------------------
+;; Local mock HTTP/1.1 echo server (same payload/head as profile-sequential)
+
+(define listener-info
+  (let loop ([port 23000])
+    (cond
+      [(> port 23500) (error 'phase-stats-driver "no free listener port")]
+      [else
+       (with-handlers ([exn:fail? (lambda (_) (loop (add1 port)))])
+         (cons (tcp-listen port 128 #t) port))])))
+(define listener (car listener-info))
+(define listen-port (cdr listener-info))
+
+(define (serve-connection! in out)
+  (let loop ()
+    (define line-b (read-bytes-line in 'return-linefeed))
+    (unless (eof-object? line-b)
+      (let hloop ()
+        (define h (read-bytes-line in 'return-linefeed))
+        (unless (or (eof-object? h) (zero? (bytes-length h)))
+          (hloop)))
+      (define b #"{\"ok\":true}")
+      (display "HTTP/1.1 200 OK\r\nServer: q-net-bench\r\nContent-Type: application/json\r\n" out)
+      (display (format "Content-Length: ~a\r\nConnection: keep-alive\r\n\r\n" (bytes-length b)) out)
+      (write-bytes b out)
+      (flush-output out)
+      (loop))))
+
+(define server-thread
+  (thread (lambda ()
+            (let loop ()
+              (with-handlers ([exn:fail? void])
+                (define-values (in out) (tcp-accept listener))
+                (thread (lambda () (serve-connection! in out))))
+              (loop)))))
+
+;; ---------------------------------------------------------------------------
+;; Instrumented pool API
+
+(define (get name)
+  (dynamic-require pool-path name))
+(define make-pool (get 'make-conn-pool))
+(define pool-acquire! (get 'pool-acquire!))
+(define pool-release! (get 'pool-release!))
+(define pool-send-request! (get 'pool-send-request!))
+(define pool-stats-for (get 'pool-stats-for))
+(define pool-stats-hits (get 'pool-stats-hits))
+(define pool-stats-misses (get 'pool-stats-misses))
+(define pool-stats-fault-closes (get 'pool-stats-fault-closes))
+(define pool-stats-stale-reuse-retries (get 'pool-stats-stale-reuse-retries))
+(define pool-shutdown! (get 'pool-shutdown!))
+(define get-phase-stats! (get 'get-phase-stats!))
+
+(define pool (make-pool #:idle-ttl-secs 55 #:max-per-host 8))
+
+(define (one-request!)
+  (define entry (pool-acquire! pool "127.0.0.1" listen-port #f))
+  (dynamic-wind void
+                (lambda ()
+                  (define-values (status headers body)
+                    (pool-send-request! entry "/echo" #:method "GET"))
+                  (define bs (port->bytes body))
+                  (close-input-port body)
+                  bs)
+                (lambda () (pool-release! pool entry #:outcome 'ok))))
+
+;; Warm up the pooled connection, then reset phase counters so the JSON only
+;; describes the measured 800-request window.
+(for ([_ (in-range warmup)])
+  (one-request!))
+(void (get-phase-stats!))
+
+(define cpu-start (current-process-milliseconds))
+(define wall-start (current-inexact-milliseconds))
+(for ([_ (in-range iterations)])
+  (one-request!))
+(define elapsed (- (current-inexact-milliseconds) wall-start))
+(define cpu (- (current-process-milliseconds) cpu-start))
+(define phases (get-phase-stats!))
+(define stats (pool-stats-for pool))
+
+(with-handlers ([exn:fail? void])
+  (pool-shutdown! pool))
+(kill-thread server-thread)
+
+(call-with-output-file out-path
+                       (lambda (o)
+                         (write-json (hasheq 'racket
+                                             (version)
+                                             'scenario
+                                             "echo"
+                                             'transport
+                                             "instrumented-q-pool"
+                                             'iterations
+                                             iterations
+                                             'warmup
+                                             warmup
+                                             'elapsed-ms
+                                             (round elapsed)
+                                             'cpu-ms
+                                             cpu
+                                             'req-per-sec
+                                             (/ (* 1000.0 iterations) elapsed)
+                                             'pool-hits
+                                             (pool-stats-hits stats)
+                                             'pool-misses
+                                             (pool-stats-misses stats)
+                                             'pool-fault-closes
+                                             (pool-stats-fault-closes stats)
+                                             'pool-stale-reuse-retries
+                                             (pool-stats-stale-reuse-retries stats)
+                                             'phases
+                                             phases)
+                                     o)
+                         (newline o))
+                       #:exists 'replace)
+
+(displayln (format "wrote phase stats for ~a echo requests to ~a" iterations (path->string out-path)))

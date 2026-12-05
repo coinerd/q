@@ -1,0 +1,149 @@
+#lang racket/base
+
+;; Sequential, single-thread profiler for the q pool request path.
+;; Uses the same local mock echo server and payload as bench-paired.rkt.
+;; Profiling only the calling thread avoids the sampler's threaded-mode node loss.
+
+(require racket/list
+         racket/port
+         racket/path
+         racket/string
+         racket/tcp
+         json
+         profile
+         (except-in profile/analyzer profile))
+
+(define args (vector->list (current-command-line-arguments)))
+(define (arg-value name default)
+  (let loop ([xs args])
+    (cond
+      [(null? xs) default]
+      [(string=? (car xs) name)
+       (if (null? (cdr xs))
+           default
+           (cadr xs))]
+      [else (loop (cdr xs))])))
+
+(define leg (arg-value "--leg" "unknown"))
+(define pool-path (simple-form-path (string->path (arg-value "--pool-path" ""))))
+(define n (string->number (arg-value "--iterations" "500")))
+(define out-path (arg-value "--out" "profile-result.json"))
+(define profile-out (arg-value "--profile-out" "profile.txt"))
+
+(define listener-info
+  (let loop ([port 23000])
+    (cond
+      [(> port 23500) (error 'profile-sequential "no free listener port")]
+      [else
+       (with-handlers ([exn:fail? (lambda (_) (loop (add1 port)))])
+         (cons (tcp-listen port 128 #t) port))])))
+(define listener (car listener-info))
+(define listen-port (cdr listener-info))
+
+(define (serve-connection! in out)
+  (let loop ()
+    (define line-b (read-bytes-line in 'return-linefeed))
+    (unless (eof-object? line-b)
+      (let hloop ()
+        (define h (read-bytes-line in 'return-linefeed))
+        (unless (or (eof-object? h) (zero? (bytes-length h)))
+          (hloop)))
+      (define b #"{\"ok\":true}")
+      (display "HTTP/1.1 200 OK\r\nServer: q-net-bench\r\nContent-Type: application/json\r\n" out)
+      (display (format "Content-Length: ~a\r\nConnection: keep-alive\r\n\r\n" (bytes-length b)) out)
+      (write-bytes b out)
+      (flush-output out)
+      (loop))))
+
+(define server-thread
+  (thread (lambda ()
+            (let loop ()
+              (with-handlers ([exn:fail? void])
+                (define-values (in out) (tcp-accept listener))
+                (thread (lambda () (serve-connection! in out))))
+              (loop)))))
+
+(define (get name)
+  (dynamic-require pool-path name))
+(define make-pool (get 'make-conn-pool))
+(define pool-acquire! (get 'pool-acquire!))
+(define pool-release! (get 'pool-release!))
+(define pool-send-request! (get 'pool-send-request!))
+(define pool-stats-for (get 'pool-stats-for))
+(define pool-stats-hits (get 'pool-stats-hits))
+(define pool-stats-misses (get 'pool-stats-misses))
+(define pool-stats-fault-closes (get 'pool-stats-fault-closes))
+(define pool-stats-stale-reuse-retries (get 'pool-stats-stale-reuse-retries))
+(define pool-shutdown! (get 'pool-shutdown!))
+
+(define pool (make-pool #:idle-ttl-secs 55 #:max-per-host 8))
+
+(define (one-request!)
+  (define entry (pool-acquire! pool "127.0.0.1" listen-port #f))
+  (dynamic-wind void
+                (lambda ()
+                  (define-values (status headers body)
+                    (pool-send-request! entry "/echo" #:method "GET"))
+                  (define bs (port->bytes body))
+                  (close-input-port body)
+                  bs)
+                (lambda () (pool-release! pool entry #:outcome 'ok))))
+
+;; Warm up the pooled connection before profiling.
+(for ([_ (in-range 10)])
+  (one-request!))
+
+(define (render-nodes p order)
+  (printf "node\tself-ms\ttotal-ms\tsrc\n")
+  (define nodes (profile-nodes p))
+  (define top (take (sort nodes > #:key node-self) (min 80 (length nodes))))
+  (for ([node (in-list top)])
+    (printf "~a\t~a\t~a\t~a\n"
+            (node-id node)
+            (round (node-self node))
+            (round (node-total node))
+            (node-src node))))
+
+(define cpu-start (current-process-milliseconds))
+(define wall-start (current-inexact-milliseconds))
+(parameterize ([current-output-port (open-output-string)])
+  (profile-thunk (lambda ()
+                   (for ([_ (in-range n)])
+                     (one-request!)))
+                 #:delay 0.001
+                 #:use-errortrace? #t
+                 #:render render-nodes)
+  (call-with-output-file profile-out
+                         (lambda (o) (display (get-output-string (current-output-port)) o))
+                         #:exists 'replace))
+(define elapsed (- (current-inexact-milliseconds) wall-start))
+(define cpu (- (current-process-milliseconds) cpu-start))
+(define stats (pool-stats-for pool))
+(with-handlers ([exn:fail? void])
+  (pool-shutdown! pool))
+(kill-thread server-thread)
+
+(call-with-output-file out-path
+                       (lambda (o)
+                         (write-json (hasheq 'leg
+                                             leg
+                                             'iterations
+                                             n
+                                             'elapsed-ms
+                                             (round elapsed)
+                                             'cpu-ms
+                                             cpu
+                                             'req-per-sec
+                                             (/ (* 1000.0 n) elapsed)
+                                             'hits
+                                             (pool-stats-hits stats)
+                                             'misses
+                                             (pool-stats-misses stats)
+                                             'fault-closes
+                                             (pool-stats-fault-closes stats)
+                                             'stale-reuse-retries
+                                             (pool-stats-stale-reuse-retries stats))
+                                     o)
+                         (newline o))
+                       #:exists 'replace)
+(displayln (format "wrote sequential profile for ~a to ~a" leg out-path))
