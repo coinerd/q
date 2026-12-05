@@ -1,0 +1,9 @@
+#lang racket/base
+
+;; Canonical diagnostics filename for the instrumented integrated pool.
+;; The implementation (copied from the wt-v102-pr3 integrated pool with narrow
+;; phase timers) lives in instrumented-conn-pool.rkt; this module re-exports it
+;; so callers can use the expected conn-pool.rkt path.
+
+(require "instrumented-conn-pool.rkt")
+(provide (all-from-out "instrumented-conn-pool.rkt"))
