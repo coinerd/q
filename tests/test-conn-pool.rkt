@@ -50,7 +50,9 @@
                   mark-pool-reusable!
                   make-chunked-input-port
                   pooled-connection-in)
-         (only-in "../wiring/mode-helpers.rkt" wire-connection-pool!))
+         (only-in "../wiring/mode-helpers.rkt" wire-connection-pool!)
+         racket/unsafe/ops
+         net/http-client)
 
 ;; ---- tiny HTTP server standing in for a provider --------------------------
 ;; Serves up to `max-reqs-per-conn` keep-alive requests per accepted
@@ -1032,3 +1034,45 @@
                   (pool-release! pool e2)
                   (pool-shutdown! pool))
                 (lambda () (stop-test-server! alive? cust close!))))
+
+;; ---- v1.02.00 W2: built-in http-conn, no implicit replay -------------------
+;;
+;; The pool now opens plain/TLS sockets through net/http-client's http-conn.
+;; Its automatic reconnection is explicitly disabled: once a pooled
+;; connection dies, q must surface a fault rather than let net/http-client
+;; silently reopen it and resend an already-dispatched provider request.
+(test-case "v1.02.00 W2: pooled http-conn has auto-reconnect off and never silently replays"
+  (define requests (box 0))
+  (define-values (pno alive? cust close!)
+    (make-raw-server (lambda (cin cout)
+                       (let loop ()
+                         (define req-line (read-line cin 'return-linefeed))
+                         (unless (eof-object? req-line)
+                           (set-box! requests (add1 (unbox requests)))
+                           (drain-request! cin)
+                           (display "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" cout)
+                           (flush-output cout)
+                           (loop))))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (define pool (make-conn-pool #:idle-ttl-secs 30 #:max-per-host 4))
+     (define e1 (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-equal? (get-via e1) '("HTTP/1.1 200 OK" "ok"))
+     (pool-release! pool e1)
+     ;; Entry field 11 is the http-conn; http-conn field 6 is the
+     ;; auto-reconnect? flag. Both layouts are stable across 8.10/9.3.
+     (define hc (unsafe-struct-ref e1 11))
+     (check-true (http-conn? hc) "pool entries are backed by built-in http-conn")
+     (check-false (unsafe-struct-ref hc 6) "http-conn auto-reconnect must stay #f")
+     ;; Simulate a dead checked-in socket: closing the http-conn closes both
+     ;; ports. Reacquire is still a pool HIT, but the send must fault without
+     ;; ever reaching the server.
+     (http-conn-close! hc)
+     (define e2 (pool-acquire! pool "127.0.0.1" pno #f))
+     (check-eq? (unsafe-struct-ref e2 11) hc "dead http-conn is reacquired before the send faults")
+     (check-exn exn:fail? (lambda () (pool-send-request! e2 "/")))
+     (check-equal? (unbox requests) 1 "no silent http-conn replay/reconnect")
+     (pool-release! pool e2 #:outcome 'fault)
+     (pool-shutdown! pool))
+   (lambda () (stop-test-server! alive? cust close!))))

@@ -49,8 +49,8 @@
          racket/match
          racket/string
          racket/port
-         racket/tcp
-         openssl)
+         racket/unsafe/ops
+         net/http-client)
 
 (provide (contract-out
           (struct pool-stats
@@ -128,7 +128,11 @@
               ;; prior exchange and re-acquired from the pool (i.e. REUSED, not
               ;; freshly dialed). Only reused entries are transparently
               ;; retried on a no-response-byte status-line failure.
-              reused?)
+              reused?
+              ;; v1.02.00 W2: built-in net/http-client connection object. It
+              ;; owns the socket ports and is opened with auto-reconnect? #f
+              ;; so a dead connection can NEVER silently replay a request.
+              [http-conn #:mutable])
   #:transparent)
 
 ;; Internal pool record. `stats-vec` is (vector hits misses evictions
@@ -148,6 +152,24 @@
 
 ;; Disabled passthrough is the DEFAULT (flag off ⇒ behavior-neutral).
 (define current-conn-pool (make-parameter #f))
+
+;; net/http-client deliberately does not export its port accessors. v1.02.00
+;; uses the built-in http-conn for connect/close/abandon and request writing,
+;; but preserves q's response-head timeout, framing, and stale-reuse contracts
+;; by reading the connection's raw ports. The field indices are part of the
+;; struct layout in both supported runtimes (8.10 compatibility, 9.3 target);
+;; the port-type guards fail closed if a future layout changes.
+(define (http-conn-raw-in hc)
+  (define in (unsafe-struct-ref hc 4))
+  (unless (input-port? in)
+    (error 'llm/conn-pool "unexpected http-conn input port layout"))
+  in)
+
+(define (http-conn-raw-out hc)
+  (define out (unsafe-struct-ref hc 3))
+  (unless (output-port? out)
+    (error 'llm/conn-pool "unexpected http-conn output port layout"))
+  out)
 
 ;; Box-unwrapping predicates backing the contract exports.
 (define (pooled-connection-reusable? entry)
@@ -206,6 +228,12 @@
 
 ;; Close a single connection via its own custodian. Never raises.
 (define (discard-entry! entry)
+  (define hc (pooled-connection-http-conn entry))
+  (when hc
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log-warning (format "llm/conn-pool: http-conn close error: ~a"
+                                                      (exn-message e))))])
+      (http-conn-close! hc)))
   (with-handlers ([exn:fail? (lambda (e)
                                (log-warning (format "llm/conn-pool: discard error: ~a"
                                                     (exn-message e))))])
@@ -255,16 +283,20 @@
 (define (open-connection! pool host port tls?)
   (when (unbox (conn-pool-closed?-box pool))
     (raise (exn:fail "llm/conn-pool: pool already shut down" (current-continuation-marks))))
+  ;; v1.02.00 W2: the built-in http-conn owns the socket (plain and TLS) and
+  ;; owns close/abandon. auto-reconnect? is ALWAYS #f: http-conn must never
+  ;; silently reopen and replay an already-dispatched provider request. The
+  ;; only replay in q is the explicit zero-response-byte stale-reuse path in
+  ;; pool-send-request!, which preserves q's retry authority.
+  (define hc (http-conn))
   (define cust (make-custodian (conn-pool-custodian pool)))
   (define ch (make-channel))
   (parameterize ([current-custodian cust])
     (thread (lambda ()
               (with-handlers ([exn:fail? (lambda (e) (channel-put ch (cons 'exn e)))])
-                (define-values (in out)
-                  (if tls?
-                      (ssl-connect host port)
-                      (tcp-connect host port)))
-                (channel-put ch (cons 'val (cons in out)))))))
+                (http-conn-open! hc host #:ssl? (and tls? #t) #:port port #:auto-reconnect? #f)
+                (channel-put ch
+                             (cons 'val (list hc (http-conn-raw-in hc) (http-conn-raw-out hc))))))))
   (define result (sync/timeout (conn-pool-connect-timeout-secs pool) ch))
   (unless result
     ;; Connect attempt still running: tear down its whole subtree (kills the
@@ -279,7 +311,7 @@
     [(cons 'exn e)
      (custodian-shutdown-all cust)
      (raise e)]
-    [(cons 'val (cons in out))
+    [(cons 'val (list opened-hc in out))
      (pooled-connection host
                         port
                         tls?
@@ -295,7 +327,8 @@
                         ;; BUG-0022 W1B: freshly dialed — NOT a reused entry,
                         ;; so a no-response-byte failure is never transparently
                         ;; retried.
-                        #f)]))
+                        #f
+                        opened-hc)]))
 
 ;; ============================================================
 ;; Public API
@@ -597,6 +630,7 @@
   (set-pooled-connection-custodian! entry (pooled-connection-custodian fresh))
   (set-pooled-connection-in! entry (pooled-connection-in fresh))
   (set-pooled-connection-out! entry (pooled-connection-out fresh))
+  (set-pooled-connection-http-conn! entry (pooled-connection-http-conn fresh))
   (with-handlers ([exn:fail? void])
     (custodian-shutdown-all old-cust)))
 
@@ -645,7 +679,6 @@
                (attempt! #f)]
               [else (raise e)]))])
       (send-once! entry
-                  (pooled-connection-out entry)
                   (pooled-connection-in entry)
                   path-str
                   method
@@ -662,7 +695,7 @@
 ;; exn:fail:network:stale-reuse ONLY for a zero-byte status-line read on a
 ;; reused entry; every other failure raises the legacy exn:fail:network
 ;; errors (single-use-on-fault, surfaced to the caller).
-(define (send-once! entry out in path-str method headers data head-timeout reused?)
+(define (send-once! entry in path-str method headers data head-timeout reused?)
   (let ()
     ;; Audit-Fixture #10064 (PROV-F01 review F2): reusability is re-earned
     ;; per exchange — a reused entry checks in with the flag #t, so clear it
@@ -670,18 +703,23 @@
     ;; (CL wrapper at wire-drain, chunked at the terminating 0-chunk).
     (set-box! (pooled-connection-reusable?-box entry) #f)
     ;; --- request head + body ---
-    (fprintf out "~a ~a HTTP/1.1\r\n" method path-str)
-    (fprintf out "Host: ~a\r\n" (pooled-connection-host entry))
-    (fprintf out "Connection: keep-alive\r\n")
-    (fprintf out "Content-Length: ~a\r\n" (bytes-length data))
-    (for ([h (in-list headers)]
-          #:unless (regexp-match? reserved-header-rx (string-trim h)))
-      (display h out)
-      (display "\r\n" out))
-    (display "\r\n" out)
-    (unless (zero? (bytes-length data))
-      (write-bytes data out))
-    (flush-output out)
+    ;; v1.02.00 W2: the built-in http-conn serializes the request onto the
+    ;; socket it owns. auto-reconnect? is #f on every connection, so a dead
+    ;; socket raises here and q — not net/http-client — decides whether a
+    ;; retry is safe. q keeps ownership of response-head timeout/framing.
+    (http-conn-send! (pooled-connection-http-conn entry)
+                     path-str
+                     #:version #"1.1"
+                     #:method method
+                     #:headers
+                     (append (list (format "Host: ~a" (pooled-connection-host entry))
+                                   "Connection: keep-alive"
+                                   (format "Content-Length: ~a" (bytes-length data)))
+                             (for/list ([h (in-list headers)]
+                                        #:unless (regexp-match? reserved-header-rx (string-trim h)))
+                               h))
+                     #:content-decode '()
+                     #:data data)
     ;; --- response head ---
     ;; BUG-0022 W1B: 'eof here on a REUSED entry is the stale keep-alive
     ;; signature — raise the marker so pool-send-request! can transparently
