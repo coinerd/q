@@ -416,7 +416,7 @@
       " names in the first PR run's fast-env)"))
     (check-equal?
      (hash-ref contract 'setup_action_sha256)
-     "1977820096d9599ac790f88cece55d7c179670a0b8d2c9513b5bd5378d13a8bc"
+     "90ddebd3fccc88e72291dd103c461b9fc9fc4576f3174ff333114a240bdb95db"
      (format
       (string-append "the guarded restore action must stay byte-identical (re-stamped by v~a W6, "
                      "re-stamped by v1.00.30 W2 #9688: containment telemetry outputs added; "

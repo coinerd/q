@@ -153,13 +153,31 @@ runs:
       shell: bash
       env:
         RACKET_VERSION: ${{ inputs.racket-version }}
+        RACKET_LOCK_DIGEST_9_3: ${{ env.RACKET_LOCK_DIGEST_9_3 }}
+        RACKET_LOCK_DIGEST_8_10: ${{ env.RACKET_LOCK_DIGEST_8_10 }}
       run: |
         set -euo pipefail
         # The prepared-env identity is bound to the exact selected lock
         # entry for this runtime, never to a whole-file hash that could
-        # hide a cross-runtime entry swap.
-        lock_digest=$(racket ci/prepared-environment/manifest.rkt digest \
-          --lockfile ci/racket-package-lock.rktd --racket-version "$RACKET_VERSION")
+        # hide a cross-runtime entry swap. This step runs before Racket is
+        # installed, so callers publish the canonical digests as workflow
+        # env values instead of invoking racket here.
+        case "$RACKET_VERSION" in
+          9.3)
+            lock_digest="${RACKET_LOCK_DIGEST_9_3:-}"
+            ;;
+          8.10)
+            lock_digest="${RACKET_LOCK_DIGEST_8_10:-}"
+            ;;
+          *)
+            echo "::error::unsupported Racket version $RACKET_VERSION; exact selected-entry lock digests exist only for 9.3 and 8.10 (no cross-runtime fallback)" >&2
+            exit 1
+            ;;
+        esac
+        if ! [[ "$lock_digest" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::missing or malformed exact selected-entry lock digest for Racket $RACKET_VERSION" >&2
+          exit 1
+        fi
         echo "lock-digest=$lock_digest" >> "$GITHUB_OUTPUT"
 
     - name: Prepared-environment restored (verified) — install and compile skipped

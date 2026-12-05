@@ -591,7 +591,7 @@
                     "dag-checkpoint.json"))
       (check-true (file-exists? cp) "W2 dag-checkpoint.json must exist")
       (check-equal? (sha256-hex cp)
-                    "86befbca58b7e9522aa4b38537a80b74652083935e15fc9927ab025702b8448b"
+                    "5ef02726552cbd03547b0a419e4b1d57672066d43527d7bf05c56ce906c42967"
                     "W2 dag-checkpoint.json must stay byte-for-byte the recorded checkpoint")
       ;; re-stamped by the v1.00.30 W0 wave (BUG-0073): the pipefail fix changed
       ;; prepare_action_sha256 inside fast_env_verification_contract

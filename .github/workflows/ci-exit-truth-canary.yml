@@ -1,5 +1,9 @@
 name: CI exit-truth canary
 
+env:
+  RACKET_LOCK_DIGEST_9_3: '9cac5105e7ec92b25039d6adb5046121b528a076b6565759c07e77ef31840248'
+  RACKET_LOCK_DIGEST_8_10: '4234d8bfde74883a689ab7086f40f8a96c7a972c94dbca9dba1e0b07ccd844d2'
+
 # Diagnostic only: deliberately red failure jobs are evidence, never PR gates
 # or latency-cohort samples. No continue-on-error or converted green verdicts.
 on:

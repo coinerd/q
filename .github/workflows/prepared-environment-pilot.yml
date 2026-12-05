@@ -56,6 +56,8 @@ env:
   # checks bind these exact values; bump together with the version pins.
   INSTALLER_SHA_LINUX_8_10: '497f0f518fa4c5f8529269580a6a79366f21315af26cf3ed1ae8b47e05ceac72'
   INSTALLER_SHA_LINUX_9_3: '30dc59d9b5af083eacf793253d35782c5231e8bfb7a7331fe32ccd9a41fd792f'
+  RACKET_LOCK_DIGEST_9_3: '9cac5105e7ec92b25039d6adb5046121b528a076b6565759c07e77ef31840248'
+  RACKET_LOCK_DIGEST_8_10: '4234d8bfde74883a689ab7086f40f8a96c7a972c94dbca9dba1e0b07ccd844d2'
   # Retained for the disabled macOS tuple (restore with the matrix entry).
   INSTALLER_SHA_MACOS_8_10: '2df9e29a3d690a7f83d7f5735446d0913f17265bfe6e7bea3214f22f346cbce9'
 
