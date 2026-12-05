@@ -132,7 +132,7 @@ jobs:
       - name: Install pinned Racket toolchain
         uses: Bogdanp/setup-racket@8889db76ff6cdc86df8aa09fdd1729cd090b7144
         with:
-          version: '8.10'
+          version: '9.3'
 
       - name: Build deterministic candidate twice and validate archive
         id: build
@@ -265,7 +265,7 @@ jobs:
       - name: Install pinned Racket toolchain
         uses: Bogdanp/setup-racket@8889db76ff6cdc86df8aa09fdd1729cd090b7144
         with:
-          version: '8.10'
+          version: '9.3'
 
       - name: Smoke exact approved candidate without write credentials
         env:

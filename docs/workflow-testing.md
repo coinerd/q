@@ -1,4 +1,4 @@
-<!-- verified-against: 1.01.04 -->
+<!-- verified-against: 1.02.00 -->
 # Workflow Testing Guide
 
 This guide covers q's workflow-level integration tests that verify
@@ -147,6 +147,6 @@ Use relative paths from the test file:
    `(current-load-relative-directory)` — never relative to
    `(current-directory)` (see Canonical Test-Runner Entry Point above)
 
-## Version 1.01.04
+## Version 1.02.00
 
-This documentation reflects v1.01.04.
+This documentation reflects v1.02.00.

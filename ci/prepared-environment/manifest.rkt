@@ -4,13 +4,17 @@
 ;; Repository-owned manifest contract for prepared Racket environment
 ;; artifacts (report-only pilot; NO consumer cutover in this wave).
 ;;
-;; Two subcommands:
+;; Three subcommands:
 ;;
 ;;   emit   — write manifest.json binding the artifact to its exact
 ;;            production tuple (schema revision, repository, Git SHA, OS,
 ;;            architecture, Racket version/variant/distribution, selected
-;;            version-indexed lock digest, source digest, allowlisted
+;;            version-indexed selected-entry lock digest, exact installer
+;;            SHA-256, source digest, allowlisted
 ;;            path set).
+;;
+;;   digest — emit the canonical selected-entry digest for one exact Racket
+;;            runtime version (one 64-hex line), never a whole-file hash.
 ;;
 ;;   verify — fail-closed validation BEFORE any artifact byte is moved into
 ;;            a live location: every expected field must match the
@@ -33,9 +37,10 @@
          racket/path
          racket/string
          json
-         (only-in openssl/libcrypto libcrypto))
+         (only-in openssl/libcrypto libcrypto)
+         (only-in "lock-digest.rkt" read-selected-lock-entry lock-entry-digest))
 
-(define schema-revision-supported 1)
+(define schema-revision-supported 2)
 
 (provide sha256-file
          sha256-hex
@@ -297,6 +302,7 @@
                racket-version
                racket-variant
                racket-distribution
+               installer-sha256
                lock-digest
                source-digest
                allowlist)
@@ -323,6 +329,8 @@
             racket-variant
             'racket_distribution
             racket-distribution
+            'installer_sha256
+            installer-sha256
             'lock_digest
             lock-digest
             'source_digest
@@ -348,6 +356,7 @@
                  expect-os
                  expect-arch
                  expect-racket-version
+                 expect-installer-sha256
                  expect-lock-digest
                  root)
   (define manifest
@@ -369,6 +378,7 @@
           (list "os" (field 'os) expect-os)
           (list "arch" (field 'arch) expect-arch)
           (list "racket_version" (field 'racket_version) expect-racket-version)
+          (list "installer_sha256" (field 'installer_sha256) expect-installer-sha256)
           (list "lock_digest" (field 'lock_digest) expect-lock-digest)))
   (for ([c (in-list checks)])
     (match-define (list name actual expected) c)
@@ -432,6 +442,7 @@
      (define racket-version #f)
      (define racket-variant #f)
      (define racket-distribution #f)
+     (define installer-sha256 #f)
      (define lock-digest #f)
      (define source-digest #f)
      (define allowlist '())
@@ -446,6 +457,10 @@
       [("--racket-version") v-ver "Racket version" (set! racket-version v-ver)]
       [("--racket-variant") v-var "Racket variant" (set! racket-variant v-var)]
       [("--racket-distribution") v-dist "Racket distribution" (set! racket-distribution v-dist)]
+      [("--installer-sha256")
+       v-installer
+       "exact installer SHA-256"
+       (set! installer-sha256 v-installer)]
       [("--lock-digest") v-lock "selected lock entry digest" (set! lock-digest v-lock)]
       [("--source-digest") v-src "compilation source digest" (set! source-digest v-src)]
       #:multi [("--allowlist")
@@ -453,9 +468,15 @@
                "allowlisted artifact path prefix (repeatable)"
                (set! allowlist (cons v-path allowlist))]
       #:args ()
-      (for ([required
-             (in-list
-              (list out repository git-sha os arch racket-version lock-digest source-digest))])
+      (for ([required (in-list (list out
+                                     repository
+                                     git-sha
+                                     os
+                                     arch
+                                     racket-version
+                                     installer-sha256
+                                     lock-digest
+                                     source-digest))])
         (when (not required)
           (die "emit: missing required argument(s)")))
       (emit! (string->path out)
@@ -467,6 +488,7 @@
              racket-version
              racket-variant
              racket-distribution
+             installer-sha256
              lock-digest
              source-digest
              (reverse allowlist)))]
@@ -477,6 +499,7 @@
      (define expect-os #f)
      (define expect-arch #f)
      (define expect-racket-version #f)
+     (define expect-installer-sha256 #f)
      (define expect-lock-digest #f)
      (define root #f)
      (command-line
@@ -488,6 +511,10 @@
       [("--expect-os") v-os "consumer runner OS" (set! expect-os v-os)]
       [("--expect-arch") v-arch "consumer architecture" (set! expect-arch v-arch)]
       [("--expect-racket-version") v-ver "consumer Racket version" (set! expect-racket-version v-ver)]
+      [("--expect-installer-sha256")
+       v-installer
+       "consumer installer SHA-256"
+       (set! expect-installer-sha256 v-installer)]
       [("--expect-lock-digest") v-lock "consumer lock digest" (set! expect-lock-digest v-lock)]
       [("--root") v-root "extracted artifact root" (set! root v-root)]
       #:args ()
@@ -497,6 +524,7 @@
                                      expect-os
                                      expect-arch
                                      expect-racket-version
+                                     expect-installer-sha256
                                      expect-lock-digest
                                      root))])
         (when (not required)
@@ -507,17 +535,36 @@
                expect-os
                expect-arch
                expect-racket-version
+               expect-installer-sha256
                expect-lock-digest
                (string->path root)))]
     [(cons "digest" rest)
      (define file #f)
-     (command-line #:program "manifest.rkt digest"
-                   #:argv rest
-                   #:once-each [("--file") v-file "file to hash" (set! file v-file)]
-                   #:args ()
-                   (unless file
-                     (die "digest: --file is required"))
-                   (displayln (sha256-file (string->path file))))]
+     (define lockfile #f)
+     (define racket-version #f)
+     (command-line
+      #:program "manifest.rkt digest"
+      #:argv rest
+      #:once-each [("--file") v-file "file to hash" (set! file v-file)]
+      [("--lockfile") v-lockfile "version-indexed lock file" (set! lockfile v-lockfile)]
+      [("--racket-version")
+       v-ver
+       "runtime whose entry selects the digest"
+       (set! racket-version v-ver)]
+      #:args ()
+      (cond
+        [(and lockfile racket-version)
+         (define-values (_schema entry)
+           (with-handlers ([exn:fail? (lambda (e) (die "~a" (exn-message e)))])
+             (read-selected-lock-entry (string->path lockfile) racket-version)))
+         (displayln (lock-entry-digest entry))]
+        [file
+         (when (or lockfile racket-version)
+           (die "digest: --lockfile and --racket-version must be given together"))
+         (displayln (sha256-file (string->path file)))]
+        [else
+         (die
+          "digest: --lockfile PATH and --racket-version VERSION (or --file PATH) are required")]))]
     [_
      (eprintf "usage: manifest.rkt emit|verify|digest ...~n")
      (exit 2)]))

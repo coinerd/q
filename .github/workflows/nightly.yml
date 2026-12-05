@@ -24,11 +24,13 @@ jobs:
       # the suite executes. Pinned by tests/test-workflow-purge-contract.rkt.
       - name: Install Racket
         uses: ./.github/actions/setup-racket
+        with:
+          racket-version: '9.3'
 
       # v1.00.29 W9 rework (dup-01 removal): reuse the fast-suite proof the
       # ci.yml#test-aggregate job produced for THIS commit instead of
       # re-executing the identical suite (same selection, same
-      # ubuntu-latest/racket-8.10 environment, same strictness — W0
+      # ubuntu-latest/racket-9.3 environment, same strictness — W0
       # exact_duplicate dup-01). The bundle is evidence, never a cached exit
       # code: it is re-validated fail-closed (validator steps 1-15) by
       # scripts/proof-bundle/consume.rkt; ANY failure — no matching ci run,
@@ -83,7 +85,7 @@ jobs:
               NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
               # Review round 1 (dup-01): the environment expectation is
               # PINNED to THIS lane's real environment — ubuntu-latest +
-              # Racket 8.10 via the setup-racket action — and its own
+              # Racket 9.3 via the setup-racket action — and its own
               # digest recipes; it is never copied from the bundle. A
               # producer that did not run on this same environment class
               # fails validator step 9 here and the suite runs.
@@ -116,7 +118,7 @@ jobs:
                     "os_version": "24.04",
                     "runner_image": "ubuntu-24.04",
                     "architecture": "x86_64",
-                    "racket_version": "8.10",
+                    "racket_version": "9.3",
                     "racket_executable_digest": $racket_exec,
                     "racket_installer_digest": $racket_inst,
                     "package_lock_digest": $lock,

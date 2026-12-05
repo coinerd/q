@@ -180,7 +180,7 @@
                        (check-true saw-data? "expected at least one chunk before the clean EOF"))))
 
 ;; ---------------------------------------------------------------
-;; Row 2b — plain-pipe EOF after partial data stays clean (v1.02.00 W1)
+;; Row 2b — plain-pipe EOF after partial data stays clean (W1)
 ;; ---------------------------------------------------------------
 
 (test-case "W1 row 2b: plain-pipe EOF after partial SSE data is not peer-closed"

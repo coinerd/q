@@ -591,7 +591,7 @@
                     "dag-checkpoint.json"))
       (check-true (file-exists? cp) "W2 dag-checkpoint.json must exist")
       (check-equal? (sha256-hex cp)
-                    "608a602273d5b3adf56ea2fbc5c87a448c5595f6b8ede14a5ef381cf67593a60"
+                    "86befbca58b7e9522aa4b38537a80b74652083935e15fc9927ab025702b8448b"
                     "W2 dag-checkpoint.json must stay byte-for-byte the recorded checkpoint")
       ;; re-stamped by the v1.00.30 W0 wave (BUG-0073): the pipefail fix changed
       ;; prepare_action_sha256 inside fast_env_verification_contract
@@ -612,6 +612,8 @@
       ;; re-recorded and the artifact SHA256SUMS re-stamped in the same commit
       ;; re-stamped again by repair round C: prepare_action_sha256 and the round-C note
       ;; changed inside fast_env_verification_contract (lock-closure recipe + cache key v4)
+      ;; re-stamped again by W4-A: selected-entry lock digests and the exact
+      ;; installer SHA-256 became prepared-environment identity dimensions
       (define j (call-with-input-file cp read-json))
       (check-equal? (hash-ref j 'wave) (format "v~a-w2" ci-topology-version))
       (check-equal? (sort (map ~a (hash-ref j 'policy_pin)) string<?)

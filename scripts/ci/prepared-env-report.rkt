@@ -889,6 +889,7 @@ usage:
         "os-image"
         "arch"
         "racket-version"
+        "installer-sha256"
         "racket-executable-digest"
         "lock-digest"
         "resolved-set-digest"
@@ -896,7 +897,11 @@ usage:
         "policy-fingerprint"))
 
 (define identity-digest-dimensions
-  (list "racket-executable-digest" "lock-digest" "resolved-set-digest" "artifact-digest"))
+  (list "installer-sha256"
+        "racket-executable-digest"
+        "lock-digest"
+        "resolved-set-digest"
+        "artifact-digest"))
 
 (define (hex-digest? v)
   (and (string? v) (regexp-match? #px"^[0-9a-f]{64}$" v)))
@@ -904,7 +909,7 @@ usage:
 (define (sha256-hex-of-string s)
   (hex-encode (sha256 (string->bytes/utf-8 s))))
 
-;; Canonical identity string: the nine dimensions in their fixed order as
+;; Canonical identity string: the ten dimensions in their fixed order as
 ;; k=v lines. The artifact identity is derived from this form, so ANY
 ;; dimension difference (including one) yields a different artifact
 ;; identity — distinct environments cannot share an artifact identity.
@@ -917,7 +922,7 @@ usage:
   (format "~a-~a" base (substring (sha256-hex-of-string (identity-canonical fields)) 0 16)))
 
 (define (identity-manifest-json artifact-name-base fields)
-  (json-obj (cons 'schema "prepared-env-identity@1")
+  (json-obj (cons 'schema "prepared-env-identity@2")
             (cons 'artifact-name-base artifact-name-base)
             (cons 'artifact-identity (identity-artifact-name artifact-name-base fields))
             (cons 'fields
@@ -939,7 +944,7 @@ usage:
       (exit (usage-fail (string-append "--identity-emit requires " flag))))
     (hash-set! fields (string->symbol dim) raw))
   ;; The artifact digest is a manifest dimension but not part of the
-  ;; environment profile: two environments are distinct iff one of the nine
+  ;; environment profile: two environments are distinct iff one of the ten
   ;; profile dimensions differs. The digest must still be well-formed when
   ;; provided — fail closed instead of inventing one.
   (define artifact-digest (assoc-value args "--artifact-digest"))
@@ -969,9 +974,9 @@ usage:
                                       (exn-message e)))))])
       (with-input-from-file path read-json)))
   (unless (and (hash? doc)
-               (equal? (hash-ref doc 'schema #f) "prepared-env-identity@1")
+               (equal? (hash-ref doc 'schema #f) "prepared-env-identity@2")
                (hash? (hash-ref doc 'fields #f)))
-    (exit (die-usage (format "--identity-compare: ~a is not a prepared-env-identity@1 manifest"
+    (exit (die-usage (format "--identity-compare: ~a is not a prepared-env-identity@2 manifest"
                              path))))
   (define fields (hash-ref doc 'fields))
   (for ([dim (in-list identity-dimensions)])
@@ -1086,13 +1091,13 @@ usage:
      (violate "consumers document is not a JSON object")
      violations]
     [else
-     (unless (equal? (hash-ref doc 'schema #f) "prepared-env-consumers@1")
-       (violate "schema must be prepared-env-consumers@1"))
+     (unless (equal? (hash-ref doc 'schema #f) "prepared-env-consumers@2")
+       (violate "schema must be prepared-env-consumers@2"))
      (unless (non-empty-string? (hash-ref doc 'wave #f))
        (violate "wave must be a non-empty string"))
      (define dims (hash-ref doc 'identity-dimensions #f))
      (unless (equal? dims identity-dimensions)
-       (violate "identity-dimensions must be exactly the nine canonical dimensions in order"))
+       (violate "identity-dimensions must be exactly the ten canonical dimensions in order"))
      (define producer (hash-ref doc 'producer #f))
      (unless (and (hash? producer)
                   (hash? (hash-ref producer 'env-profile #f))
@@ -1446,7 +1451,7 @@ usage:
 ;; trial attempt (ci-recovery-trial-evidence@1).
 ;;
 ;; The envelope carries the CALLER-provided producer-bound expected context
-;; (expected shard inventory, the nine prepared-environment identity
+;; (expected shard inventory, the ten prepared-environment identity
 ;; dimensions + artifact digest, and the producer compiled-root manifest
 ;; digest) plus, per expected shard, the emitted
 ;; prepared-env-restore-record and the ACTUAL launcher telemetry captured
@@ -1464,7 +1469,7 @@ usage:
 ;;     (a verified byte-level binding, not a merely claimed hash).
 ;;   - Every record must carry the workflow adapter's strict binding
 ;;     metadata — attempt / trial-id / treatment equal to the trial block
-;;     and an observed identity (nine canonical dimensions + artifact
+;;     and an observed identity (ten canonical dimensions + artifact
 ;;     digest) equal to the expected identity field by field. The emitter
 ;;     itself never fabricates these keys; --emit-restore-record stays
 ;;     byte-compatible.
@@ -1573,8 +1578,8 @@ usage:
        (format "expected-identity-invalid-~a" dim))]))
 
 (define (trial-observed-identity-valid? ident)
-  ;; The observed record identity mirrors a prepared-env-identity@1 field
-  ;; set: the nine canonical dimensions PLUS the artifact digest, all
+  ;; The observed record identity mirrors a prepared-env-identity@2 field
+  ;; set: the ten canonical dimensions PLUS the artifact digest, all
   ;; present and well-formed. A malformed observed identity fails closed
   ;; instead of comparing garbage against the expected identity.
   (and (hash? ident)
@@ -1725,7 +1730,7 @@ usage:
                [(member outcome (list "verified" "rebuilt" "fallback")) '()]
                [else (list "record-outcome-invalid")])
              ;; Observed identity binding: the record must carry the shard's
-             ;; ACTUAL observed identity (nine canonical dimensions + artifact
+             ;; ACTUAL observed identity (ten canonical dimensions + artifact
              ;; digest) and it must equal the caller/producer-bound expected
              ;; identity field by field. When the expected identity itself is
              ;; malformed, its own reasons are the named cause (checks suppressed).

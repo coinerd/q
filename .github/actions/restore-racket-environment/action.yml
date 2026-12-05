@@ -74,6 +74,7 @@ runs:
       env:
         RACKET_VERSION: ${{ inputs.racket-version }}
         ARCHITECTURE: ${{ inputs.architecture }}
+        INSTALLER_SHA256: ${{ inputs.installer-sha256 }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
       run: |
         set -euo pipefail
@@ -101,10 +102,10 @@ runs:
           echo "compiled-root-dir=" >> "$GITHUB_OUTPUT"
         fi
 
-        # Lock digest of THIS checkout, derived the same way the producer
-        # derived it, so a lock change between producer and consumer is a
-        # hard mismatch rather than a stale restore.
-        lock_digest=$(racket ci/prepared-environment/manifest.rkt digest --file ci/racket-package-lock.rktd)
+        # Runtime-scoped lock digest of THIS checkout, derived exactly as
+        # the producer derived it, so a lock or runtime change between
+        # producer and consumer is a hard mismatch, never a stale restore.
+        lock_digest=$(racket ci/prepared-environment/manifest.rkt digest --lockfile ci/racket-package-lock.rktd --racket-version "$RACKET_VERSION")
         echo "lock-digest=$lock_digest" >> "$GITHUB_OUTPUT"
 
         racket ci/prepared-environment/manifest.rkt verify \
@@ -114,6 +115,7 @@ runs:
           --expect-os "${RUNNER_OS}" \
           --expect-arch "$ARCHITECTURE" \
           --expect-racket-version "$RACKET_VERSION" \
+          --expect-installer-sha256 "$INSTALLER_SHA256" \
           --expect-lock-digest "$lock_digest" \
           --root "$root"
 

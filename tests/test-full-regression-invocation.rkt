@@ -156,7 +156,7 @@
    (check-false (string-contains? wf "runs-on: macos-14"))))
 
 ;; ---------------------------------------------------------------
-;; 2. The Racket 8.11 compatibility lane lives here (weekly + manual)
+;; 2. The Racket 8.10 compatibility lane lives here (weekly + manual)
 ;; ---------------------------------------------------------------
 
 ;; W1 (#9949): the per-push ci.yml job was removed; the verification itself
@@ -212,13 +212,13 @@
      (check-true (string-contains? job "github.event_name == 'workflow_dispatch'")
                  "manual dispatch must run the compatibility lane")
      ;; Version identity + a real fast-lane invocation (never a token probe).
-     (check-true (string-contains? job "racket-version: \"8.11\"")
-                 "the compatibility lane must pin Racket 8.11")
+     (check-true (string-contains? job "racket-version: \"8.10\"")
+                 "the compatibility lane must pin Racket 8.10")
      (check-true (string-contains? job "STRICT_TEST_RUNNER=1 ./qt full --lane fast")
                  "the lane must run the real fast suite through the explicit full command")
      ;; Retained log/JSON evidence.
-     (check-true (string-contains? job "results-cross-version-811"))
-     (check-true (string-contains? job "cross-version-811.json"))
+     (check-true (string-contains? job "results-cross-version-810"))
+     (check-true (string-contains? job "cross-version-810.json"))
      (check-true (string-contains? job "retention-days: 30"))
      (check-true (string-contains? job "if: always()")
                  "evidence must be uploaded even on a red compatibility run")))

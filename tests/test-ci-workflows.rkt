@@ -24,6 +24,8 @@
 (define wf (file->string wf-path))
 (define setup-path (build-path project-root ".github" "actions" "setup-racket" "action.yml"))
 (define setup-action (file->string setup-path))
+(define ci-wf-path (build-path project-root ".github" "workflows" "ci.yml"))
+(define ci-wf (file->string ci-wf-path))
 
 ;; ---------------------------------------------------------------------------
 ;; Triggers: scheduled (nightly cron) + manual dispatch with suite/profile
@@ -80,11 +82,22 @@
                     (string-contains? setup-action "q-racket-addon")
                     (string-contains? setup-action "steps.racket-store.outputs.addon_path"))
                "the addon store must be explicit and cacheable on macOS"))
- (test-case "cache key is exact, versioned, and dependency-lock based"
-   (check-true (and (string-contains? setup-action "racket-addon-v2-")
-                    (string-contains? setup-action "x64-cs-full")
-                    (string-contains? setup-action "ci/racket-package-lock.rktd"))
-               "cache key must identify the exact Racket distribution and lock"))
+ (test-case "cache key is exact, versioned, and selected-lock/installer bound"
+   (check-true
+    (and (string-contains? setup-action "racket-addon-v3-")
+         (string-contains? setup-action "x64-cs-full")
+         (string-contains? setup-action "steps.lock-digest.outputs.lock-digest")
+         (string-contains? setup-action "inputs.prepared-installer-sha256"))
+    "cache key must identify the exact Racket distribution, selected lock entry, and installer"))
+ (test-case "CI workflow cache keys bind selected lock digest and installer without prefix restore"
+   (check-false (regexp-match? #px"(?m:^\\s*restore-keys:)" ci-wf)
+                "no workflow-level Racket cache may restore by prefix")
+   (check-true (and (string-contains? ci-wf "RACKET_LOCK_DIGEST_9_3:")
+                    (string-contains? ci-wf "INSTALLER_SHA_LINUX_9_3:")
+                    (regexp-match?
+                     #px"key: racket-pkgs-v5-[a-z]+-.*RACKET_LOCK_DIGEST_9_3.*INSTALLER_SHA_LINUX_9_3"
+                     ci-wf))
+               "every CI package cache key must be exact for 9.3"))
  (test-case "cache excludes obsolete and unsafe workspace bytecode paths"
    (check-false (or (string-contains? setup-action "~/.racket")
                     (string-contains? setup-action "./compiled")

@@ -45,9 +45,9 @@
  },
  "fast_env_verification_contract": {
   "prepare_action": ".github/actions/prepare-racket-environment/action.yml",
-  "prepare_action_sha256": "170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692",
+  "prepare_action_sha256": "130dcc1c0d986042da0bb50e62ca35ce0c5e88c62fbcc220271a25435a892d2f",
   "setup_action": ".github/actions/setup-racket/action.yml",
-  "setup_action_sha256": "8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8",
+  "setup_action_sha256": "1977820096d9599ac790f88cece55d7c179670a0b8d2c9513b5bd5378d13a8bc",
   "pinned_dimensions": [
    "manifest.rkt emit",
    "manifest.rkt verify",
@@ -63,7 +63,11 @@
   "note": "re-stamped by v1.00.30 W0 (BUG-0073): set -o pipefail added before the step-summary tee in the pack-size step; manifest/OS/Racket/lockfile verification steps and the guarded restore action unchanged",
   "v102_restamp": {
    "wave": "v1.02.00-w1",
-   "note": "v1.02.00 W1 changed only the default racket-version input in the prepare and setup actions from 8.10 to 9.3 CS. The manifest emit/verify, lock-digest, error, exit, purge, and guarded-restore steps are unchanged; the action SHA256 pins are re-stamped from ec609681f1790b61017662f9fb71f5e30be67ee6b923a539d432461dae73a536 to 170841a9042dfd51815ae83aba795cb55c3631fced144875126dd461dc1fb692 and from 4873bec295c1bc47964f71304e027ece91a5a003b1db6dcdb477c87ebec51fb0 to 8d66cf494c1fb81a002d9345c5ce08f00853d88c2708fd8c17378b39f3e275c8. The checkpoint hash and SHA256SUMS are re-recorded in the same wave."
+   "note": "v1.02.00 W4-A re-stamps the prepare and setup action pins after binding exact cache keys to the selected-entry lock digest and installer SHA-256. The manifest emit/verify, error, exit, purge, and guarded-restore steps keep their fail-closed behavior. Action SHA256 pins moved from e1d89c16f300e426b13bb8cc8b9e750bdccc6240099decdc4bd215110e5fc160 to 130dcc1c0d986042da0bb50e62ca35ce0c5e88c62fbcc220271a25435a892d2f and from 3e2f0d0345d8e6d0a87cd18079c8831f85b51ff36bfd7dfe9310ecc47f8afc19 to 1977820096d9599ac790f88cece55d7c179670a0b8d2c9513b5bd5378d13a8bc. The checkpoint hash and SHA256SUMS are re-recorded in the same wave."
+  },
+  "v102_w4a_restamp": {
+   "wave": "v1.02.00-w4-a",
+   "note": "W4-A bound the prepared-environment identity to the exact selected lock entry for the requested Racket version and to the exact installer SHA-256. The prepare and setup action SHA256 pins are re-stamped to e1d89c16f300e426b13bb8cc8b9e750bdccc6240099decdc4bd215110e5fc160 and 3e2f0d0345d8e6d0a87cd18079c8831f85b51ff36bfd7dfe9310ecc47f8afc19; the checkpoint hash, SHA256SUMS and literal test pins are re-recorded in the same wave."
   },
   "w6_restamp": {
    "wave": "v1.00.29-w6",
