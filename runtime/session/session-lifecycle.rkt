@@ -143,26 +143,17 @@
   (define idx-path
     (session-index-path (session-identity-facet-session-dir (session->identity-facet sess))))
 
-  ;; v1.02.01 W2-A (#10152): decode the durable log ONCE and share it between
-  ;; index construction (when the index does not exist yet) and the history
-  ;; pre-load. Previously an unindexed session decoded the log twice here
-  ;; (inside build-index!, then again for history) — measured 1.20× on
-  ;; 4000-entry logs. Both consumers read the same file state: no write to
-  ;; the log happens between this read and E3's buffered append.
+  ;; W2-A #10152: decode the durable log ONCE, shared between first-time
+  ;; index construction (E0) and the history pre-load (was two decodes). No
+  ;; log write happens between this read and E3's buffered append.
   (define shared-history
     (if (file-exists? log-path)
         (load-session-log log-path)
         '()))
-
-  ;; E0: Ensure the durable index exists (build if first time), from the
-  ;; shared decode. build-index-from-messages! is the exact former body of
-  ;; build-index! and produces an identical index and sidecar file.
   (unless (agent-session-index sess)
     (unless (null? shared-history)
       (guarded-set-index! sess (build-index-from-messages! shared-history idx-path))))
   (define idx (agent-session-index sess))
-
-  ;; History for the pure plan is the shared single decode.
   (define history shared-history)
 
   ;; E1: Reset the per-prompt working set before the pure plan reads it.
