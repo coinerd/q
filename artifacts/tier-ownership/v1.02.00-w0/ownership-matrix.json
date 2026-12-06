@@ -9,8 +9,8 @@
   "overlap_rationale",
   "owner"
  ],
- "families": 1644,
- "families_digest": "fba778e1f109b58fd555f6cdd3a43222d471d9c63a2d12069cbef1fe87278405",
+ "families": 1646,
+ "families_digest": "ce242633f7e93ff8735eeda3c89e9c804c01e17fafc1b77eb102fa72981762fb",
  "generator": "inventory.rkt --ownership-map --tier-matrix",
  "milestone": "v1.02.00",
  "rows": [
@@ -15221,6 +15221,18 @@
    "test": "tests/test-session-id-containment.rkt"
   },
   {
+   "behavior": "changes shift runtime-area #f coverage (suite #f); v1.00.24 behavior row(s): none; re-tiering requires destination-gate signoff",
+   "boundary": "#f",
+   "l4_destination": "in-place fast",
+   "overlap_rationale": "none",
+   "owner": "runtime",
+   "required_gates": [
+    "fast"
+   ],
+   "side_effects": "flags=temp-file",
+   "test": "tests/test-session-index-decode-reuse.rkt"
+  },
+  {
    "behavior": "changes shift runtime-area unit coverage (suite runtime); v1.00.24 behavior row(s): none; re-tiering requires destination-gate signoff",
    "boundary": "unit",
    "l4_destination": "in-place fast",
@@ -15470,6 +15482,18 @@
    ],
    "side_effects": "flags=temp-file",
    "test": "tests/test-session-prompt-scope.rkt"
+  },
+  {
+   "behavior": "changes shift runtime-area #f coverage (suite #f); v1.00.24 behavior row(s): none; re-tiering requires destination-gate signoff",
+   "boundary": "#f",
+   "l4_destination": "in-place fast",
+   "overlap_rationale": "none",
+   "owner": "runtime",
+   "required_gates": [
+    "fast"
+   ],
+   "side_effects": "flags=temp-file",
+   "test": "tests/test-session-recall-parallel.rkt"
   },
   {
    "behavior": "changes shift runtime-area integration coverage (suite runtime); v1.00.24 behavior row(s): none; re-tiering requires destination-gate signoff",
