@@ -35,6 +35,9 @@
 
 (provide (contract-out
           [build-index! (-> path-string? path-string? session-index?)]
+          ;; v1.02.01 W2-A (#10152): index construction from already-decoded
+          ;; messages (decode-once reuse on the resume/first-prompt path).
+          [build-index-from-messages! (-> (listof message?) path-string? session-index?)]
           [load-index (-> path-string? session-index?)]
           [save-index! (-> path-string? session-index? void?)]
           [switch-leaf! (-> session-index? (or/c string? #f) (or/c string? #f))]
@@ -53,11 +56,16 @@
          (all-from-out "bookmarks.rkt"))
 
 ;; ============================================================
-;; build-index!
+;; build-index! / build-index-from-messages!
 ;; ============================================================
 
-(define (build-index! session-path index-path)
-  (define messages (load-session-log session-path))
+;; v1.02.01 W2-A (#10152): construct the index from ALREADY-DECODED messages
+;; so callers that need both the index and the decoded history (session
+;; resume/first-prompt path) decode the durable log once instead of twice.
+;; The fold is the exact former body of build-index!; the path-based
+;; build-index! delegates below, so both entry points produce identical
+;; indexes and identical saved sidecar files.
+(define (build-index-from-messages! messages index-path)
   ;; R-6: Use immutable hashes throughout — no mutable hash round-trip.
   (define-values (by-id-0 children-0)
     (for/fold ([bid (hash)]
@@ -92,6 +100,11 @@
                    (make-semaphore 1)))
   (save-index! index-path idx)
   idx)
+
+;; Path-based entry point: decode then delegate to the messages-based
+;; constructor (identical output; decode happens here exactly as before).
+(define (build-index! session-path index-path)
+  (build-index-from-messages! (load-session-log session-path) index-path))
 
 ;; ============================================================
 ;; Persistence

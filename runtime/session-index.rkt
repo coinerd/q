@@ -36,6 +36,9 @@
          make-empty-index
          (contract-out
           [build-index! (-> path-string? path-string? session-index?)]
+          ;; v1.02.01 W2-A (#10152): construct the index from already-decoded
+          ;; messages (decode-once reuse on the resume/first-prompt path).
+          [build-index-from-messages! (-> (listof message?) path-string? session-index?)]
           [load-index (-> path-string? session-index?)]
           [save-index! (-> path-string? session-index? void?)]
           [switch-leaf! (-> session-index? string? (or/c string? #f))]

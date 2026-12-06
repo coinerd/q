@@ -143,18 +143,18 @@
   (define idx-path
     (session-index-path (session-identity-facet-session-dir (session->identity-facet sess))))
 
-  ;; E0: Ensure the durable index exists (build if first time).
-  (unless (agent-session-index sess)
-    (when (file-exists? log-path)
-      (guarded-set-index! sess (build-index! log-path idx-path))))
-  (define idx (agent-session-index sess))
-
-  ;; Pre-load durable history for the pure plan (single read; equivalent to the
-  ;; historical parent/linear reads in all reachable states).
-  (define history
+  ;; W2-A #10152: decode the durable log ONCE, shared between first-time
+  ;; index construction (E0) and the history pre-load (was two decodes). No
+  ;; log write happens between this read and E3's buffered append.
+  (define shared-history
     (if (file-exists? log-path)
         (load-session-log log-path)
         '()))
+  (unless (agent-session-index sess)
+    (unless (null? shared-history)
+      (guarded-set-index! sess (build-index-from-messages! shared-history idx-path))))
+  (define idx (agent-session-index sess))
+  (define history shared-history)
 
   ;; E1: Reset the per-prompt working set before the pure plan reads it.
   (define ws (config-working-set (session-provider-facet-config (session->provider-facet sess))))
