@@ -177,9 +177,25 @@
     [(member normalized '("false" "no" "0" "off")) #f]
     [else default]))
 
+;; v1.02.01 W1 (#10151): the production matcher previously compiled a fresh
+;; `pregexp` on EVERY call — per line per tag during classification, which
+;; measured 13.2-13.4 ms/file (~698k regex compilations per inventory pass,
+;; 23-24 s cold). Compile each known tag's pattern once at module load and
+;; match with the compiled object; unknown tags keep the exact on-demand
+;; construction so total semantics are unchanged.
+(define metadata-line-patterns
+  (for/hash ([tag
+              (in-list
+               '("speed" "suite" "requires" "covers" "not-test" "mutates" "boundary" "isolation"))])
+    (values tag (pregexp (format "@~a(?:[[:space:]]+([^;]*))?" (regexp-quote tag))))))
+
+(define (metadata-line-pattern tag)
+  (hash-ref metadata-line-patterns
+            tag
+            (lambda () (pregexp (format "@~a(?:[[:space:]]+([^;]*))?" (regexp-quote tag))))))
+
 (define (metadata-line-match line tag)
-  (define pattern (pregexp (format "@~a(?:[[:space:]]+([^;]*))?" (regexp-quote tag))))
-  (define m (regexp-match pattern line))
+  (define m (regexp-match (metadata-line-pattern tag) line))
   (and m (list line (string-trim (or (cadr m) "")))))
 
 (define (get-file-metadata f #:root [root base-dir])
