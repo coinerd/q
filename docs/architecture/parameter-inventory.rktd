@@ -314,6 +314,7 @@
  ("runtime/session/session-filesystem.rkt" (current-filesystem-backend . SERVICE_HANDLE))
  ("runtime/session/session-mutation.rkt" (current-archive-entry-fn . SERVICE_HANDLE)
                                          (current-prompt-operation-session . PROMPT_LOCAL))
+ ("runtime/session/session-recall-parallel.rkt" (current-parallel-recall-override . CONFIGURATION))
  ("runtime/session/session-persistence.rkt" (current-crash-log-dir . CONFIGURATION))
  ("runtime/session/tracked-write-hygiene.rkt" (current-allow-stale-tracked-writes . CONFIGURATION)
                                               (current-q-pid-dir . CONFIGURATION)
