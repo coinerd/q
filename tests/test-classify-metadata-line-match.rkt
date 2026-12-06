@@ -3,7 +3,7 @@
 ;; tests/test-classify-metadata-line-match.rkt — characterization pins for the
 ;; metadata-line-match matcher in scripts/run-tests/classify.rkt.
 ;;
-;; v1.02.01 W1 (#10151) hoists the per-line `pregexp` compilation into a
+;; v1.02 milestone W1 (#10151) hoists the per-line `pregexp` compilation into a
 ;; module-level table. These tests pin the matcher semantics BEFORE and AFTER
 ;; that change so the hoist is behavior-preserving:
 ;; - tag present with a value, value runs to `;` or end of line
