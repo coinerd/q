@@ -9,8 +9,8 @@
   "overlap_rationale",
   "owner"
  ],
- "families": 1645,
- "families_digest": "b741e4109d735b8e324750de2db240bc04006e4fd79ed763f176d7a1d8abf172",
+ "families": 1646,
+ "families_digest": "da7e33676cfe3d8f5dee9f0d84f4f8ab5deb9b8c6c53816750c71fefe2ed161e",
  "generator": "inventory.rkt --ownership-map --tier-matrix",
  "milestone": "v1.02.00",
  "rows": [
@@ -4169,6 +4169,18 @@
    ],
    "side_effects": "flags=subprocess",
    "test": "tests/test-error-class-detection.rkt"
+  },
+  {
+   "behavior": "changes shift core-area #f coverage (suite #f); v1.00.24 behavior row(s): none; re-tiering requires destination-gate signoff",
+   "boundary": "#f",
+   "l4_destination": "in-place fast",
+   "overlap_rationale": "none",
+   "owner": "core",
+   "required_gates": [
+    "fast"
+   ],
+   "side_effects": "none-declared",
+   "test": "tests/test-error-classify-errno.rkt"
   },
   {
    "behavior": "changes shift core-area unit coverage (suite default); v1.00.24 behavior row(s): none; re-tiering requires destination-gate signoff",
