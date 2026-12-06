@@ -53,6 +53,7 @@
          (only-in "../../util/hook-types.rkt" hook-result-action hook-result-payload)
          (only-in "../../util/error/errors.rkt" raise-session-error)
          "session-store.rkt"
+         (only-in "session-recall-parallel.rkt" load-session-log/parallel)
          (only-in "../../util/exn.rkt" exn:fail:stream-error? exn:fail:stream-error-partial-messages)
          "../session-index/schema.rkt"
          "../session-index/mutations.rkt"
@@ -143,12 +144,11 @@
   (define idx-path
     (session-index-path (session-identity-facet-session-dir (session->identity-facet sess))))
 
-  ;; W2-A #10152: decode the durable log ONCE, shared between first-time
-  ;; index construction (E0) and the history pre-load (was two decodes). No
-  ;; log write happens between this read and E3's buffered append.
+  ;; W2-A/W2-B #10152: decode ONCE via load-session-log/parallel
+  ;; (result-identical; sequential fallback <512 entries / no parallelism / worker failure); E0 + history share it.
   (define shared-history
     (if (file-exists? log-path)
-        (load-session-log log-path)
+        (load-session-log/parallel log-path)
         '()))
   (unless (agent-session-index sess)
     (unless (null? shared-history)
