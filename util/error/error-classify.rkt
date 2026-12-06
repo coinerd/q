@@ -29,9 +29,48 @@
 ;; Maps common Racket exception patterns to a failure domain, a user-friendly
 ;; message, and a list of suggested actions. Returns #f when no pattern matches.
 
+;; ── Structured errno support (v1.02.01 W3, #10153) ─────────────
+;; `exn-classify-errno` and `exn:fail:network:errno` exist since Racket 9.1
+;; and are absent in 8.10. They are resolved dynamically so this module
+;; still EXPANDS under 8.10; when the API is absent the refinement below is
+;; inert and every classification falls back to the pre-W3 message regexes
+;; byte-identically.
+(define exn-classify-errno*
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (dynamic-require 'racket/base 'exn-classify-errno)))
+(define exn:fail:network:errno?*
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (dynamic-require 'racket/base 'exn:fail:network:errno?)))
+
+;; Errno symbol -> user message refinement. ECONNREFUSED keeps the exact
+;; pre-W3 refused message so that classification output for that case is
+;; unchanged. exn-classify-errno returns #f for gai and unrecognized codes,
+;; which map to #f here (the generic network message) — the portable
+;; behavior. Unknown symbols return #f.
+(define (errno-user-message sym)
+  (and (symbol? sym)
+       (case sym
+         [(ECONNREFUSED) "Could not connect to the API server."]
+         [(ETIMEDOUT) "The connection to the server timed out."]
+         [(EHOSTUNREACH ENETUNREACH) "The server is currently unreachable."]
+         [(ECONNRESET) "The connection was reset by the server."]
+         [else #f])))
+
 (define (classify-error e)
   (define msg (exn-message e))
   (cond
+    ;; ── Structured errno network classification (checked FIRST: the
+    ;; exception TYPE is authoritative; terse messages like "timeout" were
+    ;; mis-classified by the message regexes before W3). Inert on runtimes
+    ;; without exn-classify-errno (8.10) ──
+    [(and exn-classify-errno* exn:fail:network:errno?* (exn:fail:network:errno?* e))
+     (list
+      'network
+      (cond
+        [(regexp-match? #rx"SSL|certificate" msg) "SSL/TLS certificate error when connecting to API."]
+        [else (or (errno-user-message (exn-classify-errno* e)) "A network error occurred.")])
+      '("Check your internet connection." "If using a local model, make sure the server is running."
+                                          "Check your system's SSL certificates."))]
     ;; ── Session domain (checked before contract because hash-ref errors
     ;; often contain 'contract' in the message, but are really missing-key errors) ──
     [(or (regexp-match? #rx"hash-ref:" msg) (regexp-match? #rx"session" msg))
