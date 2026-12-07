@@ -44,6 +44,39 @@
   hash chain, request-policy authority, prepared-environment identity,
   and protected CI topology are unchanged.
 
+### Migration Notes
+
+- No migration is required: the release contains no contract or surface
+  changes. Callers of the new `build-index-from-messages!` and
+  `load-session-log/parallel` entry points get load-session-log-identical
+  results; the parallel path falls back to the sequential decode below
+  512 entries, without native parallelism, or on worker failure.
+- Extensions that add test files should re-run the version-derived
+  artifact generators they bind (`--metadata-inventory-json`, tier
+  ownership matrix, subsystem manifest) exactly as previous releases
+  required.
+
+### Testing
+
+- Focused owners cover the classifier matcher semantics (characterization
+  pins written pre-change), decode-reuse equivalence (index content and
+  sidecar byte-identity), parallel-recall equivalence/fallback/ordering,
+  and structured errno classification on both runtimes. Version,
+  documentation-freshness, release-note, expectation, lint-alignment,
+  metrics, tier-ownership, subsystem-manifest, and release dry-run gates
+  were run against this surface.
+- Benchmark evidence (threshold sweep, worker counts, equivalence rows)
+  is bound as the milestone's W5 provenance artifacts; the comprehensive
+  sharded CI remains the authoritative broad regression gate.
+
+### Operational / Release
+
+- The classifier speedup reduces every CI run's metadata steps by roughly
+  45–95 s of CPU on a 4-core host class; no workflow topology changed.
+- The parallel recall path is inert on single-core hosts and Racket
+  builds without parallel support; operators can force the sequential
+  path with `current-parallel-recall-override` if needed.
+
 ### Performance (measured, Racket 9.3 CS, 4-core host)
 
 - `classify.rkt --metadata-inventory-json`: 25.51 s → 1.87–1.96 s;
