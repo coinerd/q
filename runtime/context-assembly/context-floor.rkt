@@ -145,6 +145,16 @@
                                 (hash-set metadata PROVIDER-ORDER-METADATA-KEY ordered)
                                 metadata)))
 
+;; v1.02.02 W1: the progress pattern is immutable; compile it once instead of
+;; once per message. The pattern and predicate decision order are unchanged.
+(define gsd-progress-pattern
+  (regexp (string-append "wave [0-9]+ (marked complete|is complete|done)"
+                         "|PLAN\\.md.*(updated|created|written)"
+                         "|STATE\\.md.*(updated|created|written)"
+                         "|HANDOFF\\.json.*(written|updated)"
+                         "|milestone.*complete"
+                         "|review.*(APPROVED|REQUEST_CHANGES)")))
+
 ;; gsd-progress-message? : message? -> boolean?
 ;; Detects messages that should be pinned to tier-a (GSD progress indicators).
 (define (gsd-progress-message? m)
@@ -154,15 +164,7 @@
            (let ([txt (string-join (for/list ([part (message-content m)]
                                               #:when (text-part? part))
                                      (text-part-text part)))])
-             (and (non-empty-string? txt)
-                  (regexp-match?
-                   (regexp (string-append "wave [0-9]+ (marked complete|is complete|done)"
-                                          "|PLAN\\.md.*(updated|created|written)"
-                                          "|STATE\\.md.*(updated|created|written)"
-                                          "|HANDOFF\\.json.*(written|updated)"
-                                          "|milestone.*complete"
-                                          "|review.*(APPROVED|REQUEST_CHANGES)"))
-                   txt))))))
+             (and (non-empty-string? txt) (regexp-match? gsd-progress-pattern txt))))))
 
 ;; build-tiered-context : (listof message?) -> tiered-context?
 ;; Partitions messages into three tiers:
