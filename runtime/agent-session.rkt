@@ -39,6 +39,7 @@
          (only-in "../util/hook-types.rkt" hook-result-action hook-result-payload)
          "session/session-store.rkt"
          "../runtime/session-index.rkt"
+         (only-in "session/session-checkpoint.rkt" write-session-checkpoint!)
          (only-in "../util/event/event-types.rkt" injection-event-topic)
          "compaction/compactor.rkt"
          (only-in "../util/extension/extensions.rkt" extension-name)
@@ -785,7 +786,26 @@
                                 "session-lifecycle: cleanup step 7 (scratch) failed for ~a: ~a"
                                 sid
                                 (exn-message e)))])
-    (release-session-scratch-root! sid)))
+    (release-session-scratch-root! sid))
+
+  ;; Step 8 (v1.02.03 W1 #10180): refresh the resume checkpoint from a
+  ;; freshly built index of the current log (the full rebuild also re-saves
+  ;; the sidecar, keeping checkpoint prefix, sidecar bytes and recorded
+  ;; size consistent for the next incremental resume). Bounded: only after
+  ;; a clean rebuild, and any failure logs a warning — close never blocks
+  ;; on the derived checkpoint; the durable log's hash chain remains the
+  ;; integrity authority.
+  (with-handlers ([exn:fail? (lambda (e)
+                               (log-warning
+                                "session-lifecycle: cleanup step 8 (checkpoint) failed for ~a: ~a"
+                                sid
+                                (exn-message e)))])
+    (define log-path (session-log-path-for sess))
+    (when (file-exists? log-path)
+      (define idx-path
+        (session-index-path (session-identity-facet-session-dir (session->identity-facet sess))))
+      (define fresh-idx (build-index-from-messages! (load-session-log log-path) idx-path))
+      (write-session-checkpoint! log-path idx-path fresh-idx))))
 
 ;; FLOW-F3 (#10069): the destructive cleanup doubles as the deferred-close
 ;; finisher — release-prompt!/release-compaction! complete pending closes at

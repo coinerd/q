@@ -231,4 +231,74 @@
   (check-equal? valid '())
   (check-equal? corrupted 0))
 
+;; v1.02.03 W1 (#10180): single-pass decode pins — the reader parses each
+;; line exactly once and its outputs are IDENTICAL to the former double
+;; parse (jsonl-line-valid? filter + read-json re-parse).
+(define (double-parse-reference lines)
+  ;; The former implementation: filter by jsonl-line-valid?, re-parse the
+  ;; survivors, count non-empty invalid lines as corrupted.
+  (define valid
+    (for/list ([line (in-list lines)]
+               #:when (jsonl-line-valid? line))
+      (read-json (open-input-string line))))
+  (define corrupted
+    (for/sum ([line (in-list lines)] #:when (and (> (string-length (string-trim line)) 0)
+                                                 (not (jsonl-line-valid? line))))
+             1))
+  (values valid corrupted))
+
+(test-case "jsonl-read-from-port equals the double-parse reference on mixed input"
+  ;; Valid lines are hash jsexprs (the production session-log shape); each
+  ;; invalid line counts as exactly one corrupted line.
+  (define lines
+    (list "{\"i\":1}"
+          ""
+          "   "
+          "{\"i\":2}"
+          "{broken"
+          "not-json-at-all{{{"
+          "{\"i\":3}"
+          "{\"i\":\"x\"}"
+          "{\"i\":4}"
+          ""))
+  (define input (string-join lines "\n"))
+  (define-values (single valid-count-single) (call-with-input-string input jsonl-read-from-port))
+  (define-values (reference corrupted-reference) (double-parse-reference lines))
+  (check-equal? single reference)
+  (check-equal? valid-count-single corrupted-reference)
+  (check-equal? (length single) 5)
+  (check-equal? valid-count-single 2))
+
+(test-case "jsonl-read-from-port corrupted-line classification"
+  ;; Invalid JSON lines are one corrupted line each; empty/whitespace lines
+  ;; are skipped without counting. A JSON value followed by trailing junk is
+  ;; ACCEPTED by read-json (it reads one term and ignores the rest) — pinned
+  ;; here since the old double parse shared that exact read-json behavior.
+  (define input "[[[{\nnot-json\n{\"a\": 1} junk\n   \n{\"ok\":true}\n")
+  (define-values (valid corrupted) (call-with-input-string input jsonl-read-from-port))
+  (check-equal? corrupted 2)
+  (check-equal? valid (list (hasheq 'a 1) (hasheq 'ok #t))))
+
+(test-case "jsonl-read-from-port empty and whitespace-only lines are not corrupted"
+  (define input "\n\n{\"a\":1}\n   \n\t\n{\"b\":2}\n\n")
+  (define-values (valid corrupted) (call-with-input-string input jsonl-read-from-port))
+  (check-equal? corrupted 0)
+  (check-equal? valid (list (hasheq 'a 1) (hasheq 'b 2))))
+
+(test-case "jsonl file readers match the double-parse reference with corruption"
+  (with-temp-file (lambda (path)
+                    (define lines (list "{\"i\":1}" "{\"i\":2}" "{torn" "{\"i\":3}" ""))
+                    (call-with-output-file path
+                                           (lambda (o)
+                                             (display (string-join lines "\n") o)
+                                             (newline o))
+                                           #:exists 'truncate)
+                    (define-values (from-file from-file-count) (jsonl-read-all-valid-with-count path))
+                    (define-values (reference corrupted-reference) (double-parse-reference lines))
+                    (check-equal? from-file reference)
+                    (check-equal? from-file-count corrupted-reference)
+                    (check-equal? (jsonl-read-all-valid path) reference)
+                    ;; jsonl-read-all still raises on any corrupted line (unchanged contract).
+                    (check-exn exn:fail? (lambda () (jsonl-read-all path))))))
+
 (run-tests jsonl-suite 'verbose)
