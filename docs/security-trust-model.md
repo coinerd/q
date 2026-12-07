@@ -1,4 +1,4 @@
-<!-- verified-against: 1.02.01 --># Security & Trust Model
+<!-- verified-against: 1.02.02 --># Security & Trust Model
 
 This document provides an honest, per-area assessment of what q enforces
 today and what is planned. It is the authoritative reference for security
@@ -39,9 +39,10 @@ Safe mode activates when **any** of the following is true:
 When safe mode is active:
 
 - **Tool blocking** — The scheduler (`q/tools/scheduler.rkt`) blocks
-  execution of `bash`, `edit`, `write`, `delete-lines`, `firecrawl`, and all
-  extension-provided tools before they run. Only `read`, `ls`, `grep`,
-  `find`, and `date` are permitted.
+  execution of `bash`, `edit`, `write`, `delete-lines`, `firecrawl`, browser
+  tools (`browser_*`), and all extension-provided tools before they run. Other
+  registered tools are permitted unless an explicit safe-mode allow-list
+  narrows the set.
 
 - **Path restriction** — File read operations are restricted to the
   project directory only. `allowed-path?` checks are enforced by the
@@ -60,10 +61,11 @@ When safe mode is active:
 
 ### Implementation
 
-Safe mode is implemented in `q/runtime/safe-mode.rkt` as **query
-functions only** — it does not enforce restrictions itself. Callers
-(scheduler, tool dispatch, extension loader) check `allowed-tool?`
-and `allowed-path?` before executing operations.
+Safe-mode state and blocking predicates are implemented in
+`q/util/safe-mode/safe-mode-state.rkt`; `q/runtime/safe-mode.rkt` re-exports
+them and adds state accessors. These are **query functions only** — they do not
+enforce restrictions themselves. Callers (scheduler, tool dispatch, extension
+loader) check `allowed-tool?` and `allowed-path?` before executing operations.
 
 ---
 
@@ -195,8 +197,8 @@ Session logs are **tamper-detectable but not tamper-proof**:
 
 ### Built-in tools
 
-q ships with **10 built-in tools** registered by
-`q/tools/registry-defaults.rkt`:
+q ships with **35 built-in tools** registered by
+`q/tools/registry-defaults.rkt`. Representative tools and their risk levels:
 
 | Tool | Purpose | Risk Level |
 |------|---------|------------|

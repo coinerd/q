@@ -4,7 +4,7 @@
 ;; @speed fast
 ;; @suite default
 ;; @boundary unit
-;; v1.02.02 W3 — linear index folds preserve parent inference, child order and bytes.
+;; W3 — linear index folds preserve parent inference, child order and bytes.
 
 (require rackunit
          racket/file

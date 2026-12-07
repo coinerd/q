@@ -1,0 +1,23 @@
+v1.02.02 R1 integration evidence
+final main head: 3fb8eab9bfbf7566f0ff5f466809b35ed28c1bee
+
+G3 end-to-end: gate-harness --mode all on the integration worktree ->
+results/r1-integration-all.json:
+  assembly-262144 p50 = 7 ms
+  tokens-262144 p50 = 0 ms (cell executes five estimates)
+  combined <= 20 ms target: PASS
+
+Local focused gates on final merged tree:
+  tests/test-milestone-gate.rkt, context-floor, token-budget,
+  token-context-cache, session-index-linear -> 121 tests passed
+  post-version bump focused gates -> 100 tests passed
+  racket scripts/lint-all.rkt -> 23 passed, 2 warnings (arch, release-readiness)
+
+Local ./qt default was attempted on the pre-final integration worktree but was
+interrupted after extended runtime; it is not claimed as a pass. Protected CI
+owned the exhaustive and cross-version verdicts: all three waves passed 18/18
+required checks on their final heads.
+
+Frozen CL5 coverage manifest is kept byte-identical to main; the current
+tier-ownership matrix, version-derived ownership matrix and subsystem manifest
+are regenerated from the final tree.

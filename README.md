@@ -3,7 +3,7 @@
 > A local-first, extensible coding agent runtime written in Racket
 
 [![CI](https://github.com/coinerd/q/actions/workflows/ci.yml/badge.svg)](https://github.com/coinerd/q/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.02.01-blue.svg)](https://github.com/coinerd/q)
+[![Version](https://img.shields.io/badge/version-1.02.02-blue.svg)](https://github.com/coinerd/q)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Language](https://img.shields.io/badge/language-Racket-red.svg)](https://racket-lang.org)
 
@@ -56,8 +56,8 @@ q is provider-agnostic: it ships with adapters for **OpenAI**, **Anthropic**, an
 - 📝 **Auditable** — append-only session log, every action recorded in JSONL
 - 🔌 **Provider-agnostic** — swap LLM providers without changing your workflow
 - 🧩 **Extensible** — hook system for custom behavior at every lifecycle point
-- 🖥️ **Multiple interfaces** — CLI, TUI (terminal UI), JSON mode, RPC, SDK
-- 🔧 **27 built-in tools** (17 core + 10 browser) — read, write, edit, delete-lines, bash, grep, find, ls, date, firecrawl, spawn-subagent, spawn-subagents, session-recall, skill-router, record-conclusion, save-conclusion, set-task-state, browser_open, browser_close, browser_observe, browser_click, browser_type, browser_press, browser_extract, browser_screenshot, browser_scroll, browser_check_local_app
+- 🖥️ **Multiple interfaces** — CLI, TUI (terminal UI), GUI, JSON mode, RPC, SDK
+- 🔧 **35 built-in tools** — bash, browser_check_local_app, browser_click, browser_close, browser_extract, browser_observe, browser_open, browser_press, browser_screenshot, browser_scroll, browser_type, cleanup-expired-memory, clear-memory, consolidate-memory, date, delete-lines, delete-memory, edit, find, firecrawl, grep, list-memory, ls, read, record_conclusion, save-conclusion, search-memory, session_recall, set-task-state, skill-route, spawn-subagent, spawn-subagents, store-memory, update-memory, write
 - 🌿 **Session branching** — fork conversations, explore alternatives, merge back
 - 🏗️ **5-layer architecture** — clean separation from LLM to interfaces
 
@@ -65,9 +65,9 @@ q is provider-agnostic: it ships with adapters for **OpenAI**, **Anthropic**, an
 
 ```
 ┌─────────────────────────────────┐
-│          Interfaces             │  CLI · TUI · JSON · RPC · SDK
+│          Interfaces             │  CLI · TUI · GUI · JSON · RPC · SDK
 ├─────────────────────────────────┤
-│       Tools & Extensions        │  27 built-in tools + hook system
+│       Tools & Extensions        │  35 built-in tools + hook system
 ├─────────────────────────────────┤
 │          Runtime                │  Session · Resources · Compaction
 ├─────────────────────────────────┤
@@ -81,7 +81,7 @@ The core agent loop never depends on TUI, CLI, or any interface-specific concern
 
 ## MCP and Capability Security
 
-MCP server support is feature-gated and disabled by default. The Phase 1 implementation supports local `stdio` protocol handling only; there is no network broker, mTLS channel, or remote executor yet. High/critical risk routes are therefore tagged explicitly as `remote-tagged-but-executed-local` rather than executed remotely.
+MCP server support is feature-gated and disabled by default. Local `stdio` protocol handling is always available; Phase 2 opt-in remote execution via an mTLS TCP broker is already supported when `mas.broker.enabled = true`. v1.02.02 introduces no new broker, mTLS channel, or remote executor. With the broker disabled, high/critical risk routes are computed but fall back to local execution.
 
 For the current security model, feature gates (`mas.mcp.enabled`, `mas.mcp.server.enabled`, `mas.mcp.server.transport`), MCP event metadata, and capability-token validation APIs, see [MCP and Capability-Token Security Notes](docs/mcp-capability-security.md).
 
@@ -209,7 +209,7 @@ bin/q --model gpt-5.4 "write a test"
 ### Verify
 
 ```bash
-bin/q --version            # q version 1.02.01
+bin/q --version            # q version 1.02.02
 raco test tests/           # run the full test suite
 ```
 
@@ -277,13 +277,13 @@ q/
 ├── benchmarks/     Performance benchmarks and task suites
 ├── cli/            CLI subcommands: inspect, replay, export
 ├── extensions/     Extension API, hook system, loader
-├── interfaces/     CLI, TUI, JSON mode, RPC mode, SDK
+├── interfaces/     CLI, TUI, GUI, JSON mode, RPC mode, SDK
 ├── llm/            Provider abstraction, OpenAI, Anthropic, streaming
 ├── runtime/        Agent session, compaction, resource loading, auth
 ├── sandbox/        Subprocess management, execution limits
 ├── skills/         Skill loading, context files, prompt templates
 ├── tests/          Full test suite (1753 files)
-├── tools/          Tool registry, scheduler, 27 built-in tools
+├── tools/          Tool registry, scheduler, 35 built-in tools
 ├── tui/            Terminal UI: rendering, input, state, clipboard
 ├── util/           JSONL, ANSI, markdown, IDs, cancellation, paths
 ├── browser/        Browser types, adapter, policy, service, audit
@@ -427,6 +427,8 @@ When q executes shell commands on behalf of an LLM, arguments are quoted via `sh
 
 
 
+
+**v1.02.02** — User-Visible Changes
 
 **v1.02.01** — User-Visible Changes
 

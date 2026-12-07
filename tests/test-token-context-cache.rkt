@@ -4,7 +4,7 @@
 ;; @speed fast
 ;; @suite default
 ;; @boundary unit
-;; v1.02.02 W2 — bounded token estimate reuse with exact results and invalidation.
+;; W2 — bounded token estimate reuse with exact results and invalidation.
 
 (require rackunit
          "../llm/token-budget.rkt"

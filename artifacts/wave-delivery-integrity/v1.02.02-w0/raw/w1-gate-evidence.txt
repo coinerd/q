@@ -1,0 +1,15 @@
+v1.02.02 W1 gate evidence
+baseline: 64d69f024dcd56ad68422db8f975d5cc17912d5f
+wave head: ccfaf7d83530b5a394aea85655d6e0d3c7fc5a75
+merge SHA: 6704539adbce1c8521b13b74d92e739e755d6c94
+
+G1 assembly p50 wall (ms), gate-harness --mode assembly:
+  characters  baseline  W1   target
+  8192        1         0    <= 1.5
+  32768       3         1
+  131072      14        4
+  262144      28        7    <= 16
+
+Exact equivalence: results/w1-equivalence.json -> equal? true, 578 messages.
+Focused tests: 37 passed. CI: 18/18 completed, 0 failed on the wave head.
+Review: .planning/REVIEW-W1-V1.02.02.md -> APPROVED.

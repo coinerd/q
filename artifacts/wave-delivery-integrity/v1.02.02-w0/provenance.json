@@ -1,0 +1,87 @@
+{
+ "artifacts": [
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.02-w0/raw/plan-failure-mode-register.txt",
+   "sha256": "f49652f6a644dca0d6f910e638a82a3a4def1bd0ac577ca6534bc7a681fe5d7d"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.02-w0/raw/r1-integration-evidence.txt",
+   "sha256": "d66cab87cbf6033a00cfb494ecbca3e30777299dcd762b9f5d8abf1a71ab358f"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.02-w0/raw/w1-gate-evidence.txt",
+   "sha256": "ff410a05832a539a0b22a23b460e046dddf3cf73f0e8261533f3cf391225a952"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.02-w0/raw/w2-gate-evidence.txt",
+   "sha256": "e1f1342c6a5cd7fcbde55b68f210f2e4071d45f4958cd514ec1d69c110844b5f"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.02-w0/raw/w3-gate-evidence.txt",
+   "sha256": "ef18b77eb279a1ebf9f7fa1c4f241916243adc656235ecf29c02543224fadd8a"
+  }
+ ],
+ "baseline": "64d69f024dcd56ad68422db8f975d5cc17912d5f",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G4 absolute targets remain unmet and are reported as such",
+  "merge-evidence": "each wave must have a green CI head and a squash-merge SHA"
+ },
+ "milestone": 908,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.02.02",
+ "waves": [
+  {
+   "ci": "18/18",
+   "head": "ccfaf7d83530b5a394aea85655d6e0d3c7fc5a75",
+   "issue": 10163,
+   "merge": "6704539adbce1c8521b13b74d92e739e755d6c94",
+   "pr": 10175,
+   "review": "APPROVED",
+   "subs": [
+    10164,
+    10165
+   ],
+   "wave": "W1"
+  },
+  {
+   "ci": "18/18",
+   "head": "7895e8d6b6e8b820a451b95596fd6b4ac636ed97",
+   "issue": 10166,
+   "merge": "729387ca1e640e19b1c9b3de994433e0ab4f7d14",
+   "pr": 10176,
+   "review": "APPROVED",
+   "subs": [
+    10167,
+    10168
+   ],
+   "wave": "W2"
+  },
+  {
+   "ci": "18/18",
+   "head": "5fb315734efd742c130e872fff97274d3c6fb2da",
+   "issue": 10169,
+   "merge": "3fb8eab9bfbf7566f0ff5f466809b35ed28c1bee",
+   "pr": 10177,
+   "review": "APPROVED",
+   "subs": [
+    10170,
+    10171
+   ],
+   "wave": "W3"
+  },
+  {
+   "ci": "pending",
+   "head": null,
+   "issue": 10172,
+   "merge": null,
+   "pr": null,
+   "review": "pending",
+   "subs": [
+    10173,
+    10174
+   ],
+   "wave": "R1"
+  }
+ ]
+}

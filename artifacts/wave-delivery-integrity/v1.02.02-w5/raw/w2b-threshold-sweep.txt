@@ -1,0 +1,27 @@
+worker-count: 4  threshold: 512
+== 100 entries
+  sequential: p50 5ms (min 5 max 10)
+  parallel  : p50 5ms (min 5 max 6)
+== 300 entries
+  sequential: p50 20ms (min 15 max 25)
+  parallel  : p50 19ms (min 18 max 19)
+== 500 entries
+  sequential: p50 32ms (min 28 max 32)
+  parallel  : p50 32ms (min 28 max 50)
+== 600 entries
+  sequential: p50 37ms (min 37 max 40)
+  parallel  : p50 39ms (min 30 max 40)
+== 1000 entries
+  sequential: p50 62ms (min 58 max 69)
+  parallel  : p50 53ms (min 49 max 57)
+== 2000 entries
+  sequential: p50 142ms (min 137 max 147)
+  parallel  : p50 113ms (min 108 max 130)
+== 4000 entries
+  sequential: p50 279ms (min 266 max 286)
+  parallel  : p50 234ms (min 218 max 255)
+equivalence verified at all sizes
+
+G2: 4000-entry parallel decode p50 217ms vs sequential 264ms = 0.82x (gate <=0.85x) MET
+equivalence verified at 100/300/500/600/1000/2000/4000 entries
+workers: min(processor-count,4)=4 on this host; threshold 512 retained (no regression below it; deltas within noise)

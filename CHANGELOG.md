@@ -1,3 +1,73 @@
+## v1.02.02 — 2026-12-07
+
+Released 2026-12-07.
+
+> v1.02.02: tracked as release milestone #908. Delivers measured
+> autonomous-coding performance improvements selected by the completed
+> v1.02.02 research: compile the GSD progress regex once, reuse exact
+> whole-history token estimates under a bounded session-safe cache, and
+> build/load session indexes in linear folds with streaming sidecar writes.
+> Sequential and incremental work was optimized before any reuse; no new
+> native parallelism was introduced. Frozen G4 absolute targets for
+> 8000-entry parent-less rebuild/load were not met with realistic payloads
+> and are reported honestly in the validation artifacts.
+
+### User-Visible Changes
+
+- Large context assembly is faster: the 262144-character gate cell drops
+  from 28 ms to 7 ms and the 8192-character cell to 0 ms, with provider
+  message order and tiers unchanged.
+- Repeated token estimation over an unchanged message history is exact and
+  effectively free in the measured gate cells (131072 and 262144 characters
+  at p50 0 ms), while append/replace/reorder/compact and explicit clear
+  invalidate correctly.
+- Session index construction from decoded messages drops from 332 ms to
+  280 ms at 8000 entries; parent-less rebuild drops from 1362 ms to
+  1252 ms. `load-index` and full JSONL rebuild remain decode-bound and do
+  not meet their frozen absolute targets.
+
+### Features
+
+- `clear-context-token-cache!` and `context-token-cache-stats` expose the
+  explicit invalidation and bounded reuse surface for token estimation.
+- `save-index!` streams through a same-directory temporary file and renames
+  on success, preserving byte-identical sidecars and leaving the previous
+  sidecar untouched on serialization failure.
+
+### Breaking / Behavior Changes
+
+- None. Token totals, provider output order, index contents, sidecar bytes
+  and tool results are exact-equivalent to v1.02.01. Out-of-band mutation of
+  cached message payloads requires `clear-context-token-cache!`.
+
+### Migration Notes
+
+- No migration is required. Callers that mutate message objects after
+  estimating a history should call `clear-context-token-cache!` as part of
+  the mutation boundary; normal immutable-message flows are automatic.
+
+### Testing
+
+- Exact-equivalence harnesses compare provider output, token totals, index
+  contents and sidecar bytes against the v1.02.01 baseline; all 32 checks
+  across W1/W2/W3 pass.
+- Focused Racket tests, changed-file quick lanes and all three required CI
+  test shards pass on the final wave heads. `./qt default` was attempted
+  locally but interrupted after extended runtime; protected CI owns the
+  exhaustive and cross-version verdict.
+
+### Operational / Release
+
+- Version surfaces, README metrics, tier-ownership matrices and subsystem
+  manifest are synchronized to v1.02.02. The frozen CL5 coverage manifest
+  remains byte-identical because release governance binds its digest.
+- Release publication uses the annotated `v1.02.02` tag and the protected
+  workflow; provenance and milestone closure are verified from GitHub state.
+- Activation states in this release: comprehensive verification remains
+  activated as the authoritative policy; production selective verification,
+  D5 adoption and CL5 research workflows remain not activated. No scheduler
+  state was activated by this release.
+
 ## v1.02.01 — 2026-12-07
 
 Released 2026-12-07.

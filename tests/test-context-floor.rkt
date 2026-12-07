@@ -4,7 +4,7 @@
 ;; @speed fast
 ;; @suite default
 ;; @boundary unit
-;; v1.02.02 W1 — GSD progress classification must be exactly unchanged.
+;; W1 — GSD progress classification must be exactly unchanged.
 
 (require rackunit
          racket/string
