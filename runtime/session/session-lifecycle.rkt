@@ -54,6 +54,7 @@
          (only-in "../../util/error/errors.rkt" raise-session-error)
          "session-store.rkt"
          (only-in "session-recall-parallel.rkt" load-session-log/parallel)
+         (only-in "session-checkpoint.rkt" resume-history+index)
          (only-in "../../util/exn.rkt" exn:fail:stream-error? exn:fail:stream-error-partial-messages)
          "../session-index/schema.rkt"
          "../session-index/mutations.rkt"
@@ -144,15 +145,17 @@
   (define idx-path
     (session-index-path (session-identity-facet-session-dir (session->identity-facet sess))))
 
-  ;; W2-A/W2-B #10152: decode ONCE via load-session-log/parallel
-  ;; (result-identical; sequential fallback <512 entries / no parallelism / worker failure); E0 + history share it.
+  ;; W2-A/W2-B #10152: decode ONCE (sequential fallback <512 entries);
+  ;; v1.02.03 W1 (#10180): fresh resume tries the checkpoint path first.
   (define shared-history
-    (if (file-exists? log-path)
-        (load-session-log/parallel log-path)
-        '()))
-  (unless (agent-session-index sess)
-    (unless (null? shared-history)
-      (guarded-set-index! sess (build-index-from-messages! shared-history idx-path))))
+    (resume-history+index
+     log-path
+     idx-path
+     (agent-session-index sess)
+     (lambda () (load-session-log/parallel log-path))
+     (lambda (msgs idx)
+       (unless (agent-session-index sess)
+         (guarded-set-index! sess (or idx (build-index-from-messages! msgs idx-path)))))))
   (define idx (agent-session-index sess))
   (define history shared-history)
 
@@ -161,11 +164,9 @@
   (when ws
     (working-set-reset! ws))
 
-  ;; Context-build boundary (v0.99.92 W2): an explicit request/result pair makes
-  ;; the Context Assembly boundary testable without a live session. The pure
-  ;; context-build computes the canonical message, post-append index, path
-  ;; settings, context source, and system-injected context; the caller then
-  ;; applies its effects below in the historical order.
+  ;; Context-build boundary (v0.99.92 W2): the pure context-build computes the
+  ;; canonical message, post-append index, path settings, context source, and
+  ;; system-injected context; the caller applies its effects historically.
   (define result
     (context-build (context-build-request user-message
                                           history
@@ -223,9 +224,8 @@
 
   ;; BUG-0018 W2: single source of truth — the session's switched provider/model.
   ;; If the config hash's model-name diverges from the live session (e.g. a
-  ;; /model switch that only reached one of the two slots), reconcile to the
-  ;; session and surface it loudly instead of silently requesting on the old
-  ;; provider/model pair.
+  ;; /model switch that only reached one slot), reconcile loudly instead of
+  ;; silently requesting on the old provider/model pair.
   (let ([sess-model (agent-session-model-name sess)]
         [cfg-model (config-model-name cfg)])
     (when (and sess-model cfg-model (not (equal? sess-model cfg-model)))
