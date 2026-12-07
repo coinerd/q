@@ -63,6 +63,10 @@ Released 2026-12-07.
   remains byte-identical because release governance binds its digest.
 - Release publication uses the annotated `v1.02.02` tag and the protected
   workflow; provenance and milestone closure are verified from GitHub state.
+- Activation states in this release: comprehensive verification remains
+  activated as the authoritative policy; production selective verification,
+  D5 adoption and CL5 research workflows remain not activated. No scheduler
+  state was activated by this release.
 
 ## v1.02.01 — 2026-12-07
 
