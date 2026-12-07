@@ -18,12 +18,15 @@
          (only-in "../util/message/message.rkt" message? message-content message-role)
          (only-in "../util/content/content-parts.rkt"
                   text-part-text
+                  tool-call-part-id
                   tool-call-part-name
                   tool-call-part-arguments
+                  tool-result-part-tool-call-id
                   tool-result-part-content
                   tool-result-part-is-error?
                   image-part-data
-                  image-part-mime-type))
+                  image-part-mime-type
+                  image-part-detail))
 
 (provide DEFAULT-TOKEN-BUDGET-THRESHOLD
          DEFAULT-SAFETY-MARGIN-PCT
@@ -52,7 +55,10 @@
           [context-usage-near-threshold? (->* (context-usage?) (real?) boolean?)]
           [estimate-message-overhead
            (->* () (#:role (or/c string? symbol? #f)) exact-nonnegative-integer?)]
-          [estimate-non-text-tokens (-> (or/c message? hash?) exact-nonnegative-integer?)]))
+          [estimate-non-text-tokens (-> (or/c message? hash?) exact-nonnegative-integer?)])
+         clear-context-token-cache!
+         context-token-cache-stats
+         CONTEXT-TOKEN-CACHE-LIMIT)
 
 ;; ============================================================
 ;; estimate-context-tokens
@@ -344,16 +350,117 @@
        [else ""])]
     [else ""]))
 
+;; v1.02.02 W2 — bounded reuse of whole-history token estimates.
+;; The key is the identity of the first message; the cached entry stores weak
+;; references to every message in that exact order. A hit therefore requires
+;; the identical history of identical message objects, so estimates cannot leak
+;; across sessions and any append/replace/compact miss invalidates naturally.
+;; Only all-message histories are cached. q treats message payloads as
+;; immutable: out-of-band in-place mutation must call
+;; clear-context-token-cache! explicitly. A generation counter linearizes
+;; clear against concurrent lookups and stores.
+(define CONTEXT-TOKEN-CACHE-LIMIT 512)
+(struct list-cache-entry (length weak-messages tokens generation) #:transparent)
+(define context-token-cache (make-weak-hasheq))
+(define context-token-cache-lock (make-semaphore 1))
+(define context-token-cache-generation (box 0))
+(define context-token-cache-inserts (box 0))
+(define context-token-cache-hits (box 0))
+(define context-token-cache-misses (box 0))
+(define context-token-cache-clears (box 0))
+
+(define (list-cache-key messages)
+  (and (pair? messages) (message? (car messages)) (car messages)))
+
+(define (entry-matches? entry messages)
+  (define weak-msgs (list-cache-entry-weak-messages entry))
+  (and (= (vector-length weak-msgs) (length messages))
+       (for/and ([weak (in-vector weak-msgs)]
+                 [msg (in-list messages)])
+         (eq? (weak-box-value weak) msg))))
+
+(define (cache-store! key messages tokens)
+  (when (>= (unbox context-token-cache-inserts) CONTEXT-TOKEN-CACHE-LIMIT)
+    (hash-clear! context-token-cache)
+    (set-box! context-token-cache-generation (add1 (unbox context-token-cache-generation)))
+    (set-box! context-token-cache-inserts 0)
+    (set-box! context-token-cache-clears (add1 (unbox context-token-cache-clears))))
+  (define entry
+    (list-cache-entry (length messages)
+                      (for/vector ([m (in-list messages)])
+                        (make-weak-box m))
+                      tokens
+                      (unbox context-token-cache-generation)))
+  (hash-set! context-token-cache key entry)
+  (set-box! context-token-cache-inserts (add1 (unbox context-token-cache-inserts))))
+
+(define (clear-context-token-cache!)
+  (call-with-semaphore
+   context-token-cache-lock
+   (lambda ()
+     (hash-clear! context-token-cache)
+     (set-box! context-token-cache-generation (add1 (unbox context-token-cache-generation)))
+     (set-box! context-token-cache-inserts 0)
+     (set-box! context-token-cache-clears (add1 (unbox context-token-cache-clears))))))
+
+(define (context-token-cache-stats)
+  (call-with-semaphore context-token-cache-lock
+                       (lambda ()
+                         (hash 'entries
+                               (hash-count context-token-cache)
+                               'inserts
+                               (unbox context-token-cache-inserts)
+                               'hits
+                               (unbox context-token-cache-hits)
+                               'misses
+                               (unbox context-token-cache-misses)
+                               'clears
+                               (unbox context-token-cache-clears)
+                               'limit
+                               CONTEXT-TOKEN-CACHE-LIMIT))))
+
+(define (estimate-single-message-tokens msg)
+  (define text-tokens (estimate-text-tokens (extract-message-text msg)))
+  (define non-text (estimate-non-text-tokens msg))
+  (define overhead
+    (estimate-message-overhead #:role (cond
+                                        [(message? msg) (message-role msg)]
+                                        [(hash? msg) (hash-ref msg 'role #f)]
+                                        [else #f])))
+  (+ text-tokens non-text overhead))
+
 (define (estimate-context-tokens messages)
-  (for/sum ([msg (in-list messages)])
-           (define text-tokens (estimate-text-tokens (extract-message-text msg)))
-           (define non-text (estimate-non-text-tokens msg))
-           (define overhead
-             (estimate-message-overhead #:role (cond
-                                                 [(message? msg) (message-role msg)]
-                                                 [(hash? msg) (hash-ref msg 'role #f)]
-                                                 [else #f])))
-           (+ text-tokens non-text overhead)))
+  (define key (list-cache-key messages))
+  (define-values (cached generation)
+    (if key
+        (call-with-semaphore context-token-cache-lock
+                             (lambda ()
+                               (values (hash-ref context-token-cache key #f)
+                                       (unbox context-token-cache-generation))))
+        (values #f #f)))
+  (define hit
+    (and cached
+         (entry-matches? cached messages)
+         (call-with-semaphore context-token-cache-lock
+                              (lambda ()
+                                (and (equal? generation (unbox context-token-cache-generation))
+                                     (begin
+                                       (set-box! context-token-cache-hits
+                                                 (add1 (unbox context-token-cache-hits)))
+                                       (list-cache-entry-tokens cached)))))))
+  (cond
+    [hit hit]
+    [else
+     (define tokens (for/sum ([m (in-list messages)]) (estimate-single-message-tokens m)))
+     (when key
+       (call-with-semaphore context-token-cache-lock
+                            (lambda ()
+                              (set-box! context-token-cache-misses
+                                        (add1 (unbox context-token-cache-misses)))
+                              (when (and (equal? generation (unbox context-token-cache-generation))
+                                         (andmap message? messages))
+                                (cache-store! key messages tokens)))))
+     tokens]))
 
 ;; ============================================================
 ;; estimate-turn-tokens
