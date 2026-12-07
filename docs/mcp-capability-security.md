@@ -94,7 +94,7 @@ Security properties:
 | Policy | Behavior |
 |--------|----------|
 | `local-only` | All requests execute locally and are tagged `route = 'local`. |
-| `risk-based` | Low/medium requests execute locally; high/critical requests receive `routing-decision = 'remote` and `route = 'remote-tagged-but-executed-local`. |
+| `risk-based` | Low/medium requests execute locally. High/critical requests receive `routing-decision = 'remote`; they execute remotely over mTLS when `mas.broker.enabled = true`, otherwise they fall back to local execution. |
 
 ## Phase 2: Remote Execution (v0.99.29)
 

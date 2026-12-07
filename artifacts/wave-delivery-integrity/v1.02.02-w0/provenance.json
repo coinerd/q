@@ -1,6 +1,10 @@
 {
  "artifacts": [
   {
+   "path": "artifacts/wave-delivery-integrity/v1.02.02-w0/raw/plan-failure-mode-register.txt",
+   "sha256": "f49652f6a644dca0d6f910e638a82a3a4def1bd0ac577ca6534bc7a681fe5d7d"
+  },
+  {
    "path": "artifacts/wave-delivery-integrity/v1.02.02-w0/raw/r1-integration-evidence.txt",
    "sha256": "d66cab87cbf6033a00cfb494ecbca3e30777299dcd762b9f5d8abf1a71ab358f"
   },

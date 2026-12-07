@@ -12,8 +12,8 @@
 Key characteristics:
 
 - **Provider-agnostic** — works with OpenAI, Anthropic, Gemini, and local OpenAI-compatible models. Swap providers without changing workflow.
-- **5 interfaces** — CLI, TUI (full terminal UI), JSON mode, RPC mode, and an SDK for embedding.
-- **14 built-in tools** — file I/O, shell execution, code search, web access, subagent delegation, and more.
+- **6 interfaces** — CLI, TUI (full terminal UI), GUI, JSON mode, RPC mode, and an SDK for embedding.
+- **35 built-in tools** — file I/O, shell execution, code search, web access, subagent delegation, memory, and more.
 - **Event-sourced** — every action produces typed events; sessions are append-only JSONL logs.
 - **Extensible** — lifecycle hooks let extensions customize behavior at every phase.
 
@@ -23,9 +23,9 @@ Key characteristics:
 
 ```
 ┌─────────────────────────────────┐
-│          Interfaces             │  CLI · TUI · JSON · RPC · SDK
+│          Interfaces             │  CLI · TUI · GUI · JSON · RPC · SDK
 ├─────────────────────────────────┤
-│       Tools & Extensions        │  14 built-in tools + hook system
+│       Tools & Extensions        │  35 built-in tools + hook system
 ├─────────────────────────────────┤
 │          Runtime                │  Session · Resources · Compaction
 ├─────────────────────────────────┤
@@ -50,7 +50,7 @@ Entry points that accept user input and render output. The core never depends on
 
 ### Layer 2 — Tools & Extensions
 
-- **14 built-in tools** (file ops, execution, web, agent delegation, session recall, skill routing, utility)
+- **35 built-in tools** (file ops, execution, web, agent delegation, memory, session recall, skill routing, utility)
 - **Extension hook system** at every lifecycle point (session start, tool call, LLM request, etc.)
 - Tools live in `tools/`, extensions in `extensions/`
 
@@ -139,13 +139,13 @@ q/
 ├── benchmarks/     Performance benchmarks and task suites
 ├── cli/            CLI subcommands: inspect, replay, export
 ├── extensions/     Extension API, hook system, loader
-├── interfaces/     CLI, TUI, JSON mode, RPC mode, SDK
+├── interfaces/     CLI, TUI, GUI, JSON mode, RPC mode, SDK
 ├── llm/            Provider abstraction, OpenAI, Anthropic, Gemini, streaming
 ├── runtime/        Agent session, compaction, resource loading, auth
 ├── sandbox/        Subprocess management, execution limits
 ├── skills/         Skill loading, context files, prompt templates
-├── tests/          Full test suite (688 files, 5835+ tests)
-├── tools/          Tool registry, scheduler, 14 built-in tools
+├── tests/          Full test suite (1753 files, 5835+ tests)
+├── tools/          Tool registry, scheduler, 35 built-in tools
 ├── tui/            Terminal UI: rendering, input, state, clipboard
 ├── util/           JSONL, ANSI, markdown, IDs, cancellation, paths
 └── wiring/         Run modes: interactive, JSON-RPC, mode dispatch
@@ -285,7 +285,7 @@ The LLM layer (`llm/`) normalizes multi-provider interaction.
 
 ## 12. Tool System
 
-The tool layer (`tools/`) manages 14 built-in tools.
+The tool layer (`tools/`) manages 35 built-in tools.
 
 ### Registry
 
@@ -296,12 +296,11 @@ The tool layer (`tools/`) manages 14 built-in tools.
 | Category | Tools |
 |----------|-------|
 | File ops | `read`, `write`, `edit`, `delete-lines`, `find`, `grep`, `ls` |
-| Execution | `bash` (sandboxed subprocess) |
-| Web | `firecrawl` (web search/scrape via Firecrawl API) |
+| Execution and utility | `bash` (sandboxed subprocess), `date` |
+| Web | `firecrawl`; `browser_open`, `browser_close`, `browser_observe`, `browser_click`, `browser_type`, `browser_press`, `browser_extract`, `browser_screenshot`, `browser_scroll`, `browser_check_local_app` |
 | Agent | `spawn-subagent`, `spawn-subagents` (delegated tasks) |
-| Session | `session-recall` (retrieve earlier session entries) |
-| Routing | `skill-route` (skill discovery and loading) |
-| Utility | `date` |
+| Session and memory | `session_recall`, `store-memory`, `search-memory`, `list-memory`, `clear-memory`, `delete-memory`, `consolidate-memory`, `cleanup-expired-memory`, `update-memory`, `record_conclusion`, `save-conclusion` |
+| Routing and tasks | `skill-route`, `set-task-state` |
 
 ### Safety Controls
 
@@ -359,7 +358,7 @@ When context approaches token limits, older messages are automatically summarize
 
 ## 15. Interface Layer
 
-The interface layer (`interfaces/`) provides 5 ways to interact with q.
+The interface layer (`interfaces/`) provides 6 ways to interact with q.
 
 ### CLI (`interfaces/cli.rkt`)
 
@@ -409,9 +408,9 @@ The test suite is comprehensive:
 
 | Metric | Value |
 |--------|-------|
-| Test files | 688 |
-| Test lines | 114,770 |
-| Assertions | 18,113 |
+| Test files | 1753 |
+| Test lines | 383,165 |
+| Assertions | 55,243 |
 | Tests passing | 5,835+ |
 
 ### Test Categories
@@ -433,7 +432,7 @@ raco test tests/test-loop.rkt       # Specific module
 
 ## 17. Architecture Decision Records
 
-18 ADRs document key design decisions:
+20 ADRs document key design decisions:
 
 | ADR | Title | Key Decision |
 |-----|-------|-------------|
@@ -455,6 +454,8 @@ raco test tests/test-loop.rkt       # Specific module
 | 0016 | Native TUI Architecture | Native Racket rendering, no external deps |
 | 0017 | GUI Architecture | Graphical interface design |
 | 0018 | GUI Extension Integration | Extension hooks in GUI context |
+| 0019 | Context Assembly Activation | Activation-aware context floor and assembly |
+| 0020 | Browser Feature Architecture | Browser tool and sidecar architecture |
 
 ---
 
@@ -488,14 +489,14 @@ bin/q init                          # Guided setup wizard
 | Version | 1.02.02 |
 | Language | Racket |
 | License | MIT |
-| Source modules | 495 |
-| Source lines | 76,308 |
-| Test files | 688 |
-| Test lines | 114,770 |
-| Test assertions | 18,113 |
+| Source modules | 1029 |
+| Source lines | 259,595 |
+| Test files | 1753 |
+| Test lines | 383,165 |
+| Test assertions | 55,243 |
 | Tests passing | 5,835+ |
-| Built-in tools | 14 |
+| Built-in tools | 35 |
 | LLM providers | 4 (OpenAI, Anthropic, Gemini, Local) |
-| Interfaces | 5 (CLI, TUI, JSON, RPC, SDK) |
-| ADRs | 18 |
+| Interfaces | 6 (CLI, TUI, GUI, JSON, RPC, SDK) |
+| ADRs | 20 |
 | Event types | 37+ |

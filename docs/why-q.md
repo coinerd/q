@@ -1,4 +1,5 @@
-<!-- verified-against: 0.24.9 --># Why q?
+<!-- verified-against: 1.02.02 -->
+# Why q?
 
 A candid look at who q is for, what it prioritizes, and where it's intentionally narrow.
 
@@ -28,17 +29,17 @@ These are the architectural decisions that shape every part of q:
 q doesn't try to be everything. These are deliberate scope boundaries:
 
 - **No built-in cloud sync or collaboration** — Single-machine, single-user.
-- **No GUI beyond the terminal** (TUI) — If you need rich visual tooling, q isn't there yet.
+- **No desktop application beyond the included GUI** — q offers a TUI and GUI; it is not packaged as a standalone desktop app.
 - **No model training or fine-tuning** — q is a runtime, not a training pipeline.
 - **Single-user, single-session focus** — No multi-user or concurrent-session architecture.
 - **Racket ecosystem** — Not Python, not Node.js. This is a deliberate choice for a small, coherent language with excellent macro and module systems, but it means fewer existing libraries and a smaller talent pool.
 
-## Current maturity (v0.19.x)
+## Current maturity (v1.02.02)
 
 Be realistic about where things stand:
 
-- **Core architecture** — Stable and well-tested (397 test files, 5800+ assertions). The agent loop, session management, and provider abstraction are production-quality. Iteration engine handles multi-turn tool calls with escalation.
-- **Interfaces** — Working CLI, TUI, JSON mode, RPC, and SDK interfaces. All functional, all terminal-based.
+- **Core architecture** — Stable and well-tested (1753 test files, 55,243 assertions). The agent loop, session management, and provider abstraction are production-quality. Iteration engine handles multi-turn tool calls with escalation.
+- **Interfaces** — Working CLI, TUI, GUI, JSON mode, RPC, and SDK interfaces. All functional.
 - **Provider support** — OpenAI, Azure OpenAI, Anthropic, and Gemini providers with streaming. Local model support via compatible endpoints (Ollama, llama.cpp, etc.).
 - **Extension system** — Mature hook system with extension quarantine, safe-mode enforcement, and tool registration. Extension API v0.5 with context expansion.
 - **Security hardening** — Sandboxed subprocess execution, env sanitization, path validation, API key protection (non-transparent structs), credential redaction, process count limits, and security lint in CI.
@@ -49,7 +50,8 @@ Be realistic about where things stand:
 |-----------|--------|
 | Install script (`curl \| bash`) | ✅ Available |
 | Racket package catalog | Metadata ready (catalog submission pending) |
-| GitHub Release tarballs | ✅ Available (v0.24.9+) || Homebrew tap | Future |
+| GitHub Release tarballs | ✅ Available (v0.24.9+) |
+| Homebrew tap | Future |
 | Standalone binary | Future |
 
 ## When to choose q
@@ -74,4 +76,4 @@ Don't pick q if:
 
 ---
 
-*This document reflects q v0.15.x. Maturity and capabilities will evolve. Revisit this page as the project grows.*
+*This document reflects q v1.02.02. Maturity and capabilities will evolve. Revisit this page as the project grows.*

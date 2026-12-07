@@ -38,9 +38,9 @@ User input → Interface (CLI/TUI/RPC)
 ## Metrics (1.02.02)
 > _See `racket scripts/metrics.rkt` for current numbers._
 
-- 414 source modules, 534 test files
-- 63,297 source lines, 97,086 test lines
-- 14,977 assertions (test:source ratio 1.53:1)
+- 1029 source modules, 1753 test files
+- 259,595 source lines, 383,165 test lines
+- 55,243 assertions (test:source ratio 1.48:1)
 - 10/10 lint checks enforced in CI
 
 For the canonical architecture description, see the [repository README](https://github.com/coinerd/q/blob/main/README.md) and [docs/adr/README.md](https://github.com/coinerd/q/blob/main/q/docs/adr/README.md).
