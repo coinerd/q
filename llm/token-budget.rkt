@@ -394,6 +394,84 @@
   (hash-set! context-token-cache key entry)
   (set-box! context-token-cache-inserts (add1 (unbox context-token-cache-inserts))))
 
+;; v1.02.03 W2 — bounded per-message memo (GitHub #10181).
+;; Measured evidence (w2-token-growing-r0): ~99.5% of integrated estimate time
+;; is GROWTH-COLD re-estimation — every turn appends messages, the
+;; whole-history cache misses, and the full O(n) per-message classification
+;; reruns (cold p50 182ms at n=8000 vs 0.1ms warm). Appending cannot change
+;; existing payloads, so each message? estimate is memoized by identity
+;; (weak eq? key) and a growing history only estimates its new tail.
+;; Totals stay byte-identical: memoized values are produced by the same
+;; estimate-single-message-tokens and summed in list order. Hash messages are
+;; not identity-stable and are estimated on every call, never memoized. The
+;; immutability contract is unchanged: out-of-band mutation must call
+;; clear-context-token-cache!, which clears BOTH caches.
+;; Bound: at most CONTEXT-TOKEN-MEMO-LIMIT entries; further inserts use the
+;; same wholesale-reset pattern as the history cache (hash-clear! + generation
+;; bump + counter reset), and weak keys let GC reclaim dead messages. Both
+;; caches are guarded by the single context-token-cache-lock semaphore.
+(define CONTEXT-TOKEN-MEMO-LIMIT 16384)
+(define context-token-memo (make-weak-hasheq))
+(define context-token-memo-generation (box 0))
+(define context-token-memo-inserts (box 0))
+(define context-token-memo-hits (box 0))
+(define context-token-memo-misses (box 0))
+(define context-token-memo-clears (box 0))
+
+;; Store one per-message estimate. Caller must hold context-token-cache-lock.
+;; Enforces the memo bound with the history cache's wholesale-reset pattern.
+(define (memo-store! msg tokens)
+  (when (>= (unbox context-token-memo-inserts) CONTEXT-TOKEN-MEMO-LIMIT)
+    (hash-clear! context-token-memo)
+    (set-box! context-token-memo-generation (add1 (unbox context-token-memo-generation)))
+    (set-box! context-token-memo-inserts 0)
+    (set-box! context-token-memo-clears (add1 (unbox context-token-memo-clears))))
+  (hash-set! context-token-memo msg tokens)
+  (set-box! context-token-memo-inserts (add1 (unbox context-token-memo-inserts))))
+
+;; Consult the memo for every message? item (hash items never enter the
+;; memo). Returns (values slots pending): slots[i] holds a memo hit's tokens
+;; or #f; pending is the ordered (msg . index) list needing estimation,
+;; message? and hash? entries alike.
+;; Caller-visible stats: memo-hits/memo-misses count message? lookups only.
+(define (memo-lookup-pass messages)
+  (call-with-semaphore
+   context-token-cache-lock
+   (lambda ()
+     (define slots (make-vector (length messages) #f))
+     (define pending '())
+     (for ([m (in-list messages)]
+           [i (in-naturals)])
+       (cond
+         [(message? m)
+          (define hit (hash-ref context-token-memo m #f))
+          (cond
+            [hit
+             (vector-set! slots i hit)
+             (set-box! context-token-memo-hits (add1 (unbox context-token-memo-hits)))]
+            [else
+             (set-box! context-token-memo-misses (add1 (unbox context-token-memo-misses)))
+             (set! pending (cons (cons m i) pending))])]
+         [else
+          ;; Hash messages are not identity-stable: estimate every call.
+          (set! pending (cons (cons m i) pending))]))
+     (values slots (reverse pending)))))
+
+;; Miss path estimator: sum per-message memo hits and estimate only the
+;; unseen entries, then memoize the newly estimated message? values. The
+;; estimator and summation order are unchanged, so totals are byte-identical
+;; to a plain estimate-single-message-tokens walk.
+(define (memo-estimate-pass messages)
+  (define-values (slots pending) (memo-lookup-pass messages))
+  (for ([entry (in-list pending)])
+    (vector-set! slots (cdr entry) (estimate-single-message-tokens (car entry))))
+  (call-with-semaphore
+   context-token-cache-lock
+   (lambda ()
+     (for ([entry (in-list pending)] #:when (message? (car entry)))
+       (memo-store! (car entry) (vector-ref slots (cdr entry))))
+     (for/sum ([tokens (in-vector slots)]) tokens))))
+
 (define (clear-context-token-cache!)
   (call-with-semaphore
    context-token-cache-lock
@@ -401,23 +479,39 @@
      (hash-clear! context-token-cache)
      (set-box! context-token-cache-generation (add1 (unbox context-token-cache-generation)))
      (set-box! context-token-cache-inserts 0)
-     (set-box! context-token-cache-clears (add1 (unbox context-token-cache-clears))))))
+     (set-box! context-token-cache-clears (add1 (unbox context-token-cache-clears)))
+     ;; v1.02.03 W2 — the explicit invalidation contract clears the memo too.
+     (hash-clear! context-token-memo)
+     (set-box! context-token-memo-generation (add1 (unbox context-token-memo-generation)))
+     (set-box! context-token-memo-inserts 0)
+     (set-box! context-token-memo-clears (add1 (unbox context-token-memo-clears))))))
 
 (define (context-token-cache-stats)
-  (call-with-semaphore context-token-cache-lock
-                       (lambda ()
-                         (hash 'entries
-                               (hash-count context-token-cache)
-                               'inserts
-                               (unbox context-token-cache-inserts)
-                               'hits
-                               (unbox context-token-cache-hits)
-                               'misses
-                               (unbox context-token-cache-misses)
-                               'clears
-                               (unbox context-token-cache-clears)
-                               'limit
-                               CONTEXT-TOKEN-CACHE-LIMIT))))
+  (call-with-semaphore
+   context-token-cache-lock
+   (lambda ()
+     (hash 'entries
+           (hash-count context-token-cache)
+           'inserts
+           (unbox context-token-cache-inserts)
+           'hits
+           (unbox context-token-cache-hits)
+           'misses
+           (unbox context-token-cache-misses)
+           'clears
+           (unbox context-token-cache-clears)
+           'limit
+           CONTEXT-TOKEN-CACHE-LIMIT
+           'memo-entries
+           (hash-count context-token-memo)
+           'memo-hits
+           (unbox context-token-memo-hits)
+           'memo-misses
+           (unbox context-token-memo-misses)
+           'memo-clears
+           (unbox context-token-memo-clears)
+           'memo-limit
+           CONTEXT-TOKEN-MEMO-LIMIT))))
 
 (define (estimate-single-message-tokens msg)
   (define text-tokens (estimate-text-tokens (extract-message-text msg)))
@@ -451,7 +545,10 @@
   (cond
     [hit hit]
     [else
-     (define tokens (for/sum ([m (in-list messages)]) (estimate-single-message-tokens m)))
+     ;; v1.02.03 W2 — on a whole-history miss, sum per-message memo lookups
+     ;; and estimate only unseen messages; then store the whole-history entry
+     ;; exactly as before.
+     (define tokens (memo-estimate-pass messages))
      (when key
        (call-with-semaphore context-token-cache-lock
                             (lambda ()

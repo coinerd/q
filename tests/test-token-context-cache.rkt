@@ -195,3 +195,105 @@
           (unless (= (estimate-context-tokens msgs) (list-ref expected i))
             (error 'concurrent-cold "token mismatch"))))))
   (join-checking-threads! workers))
+
+(test-case "v10203-w2: per-message memo keeps exact totals for mixed message/hash lists"
+  (clear-context-token-cache!)
+  (define m (immutable-msg "memo-mixed" 'user "stable message payload"))
+  (define h (make-hash (list (cons 'role "assistant") (cons 'content (make-string 60 #\h)))))
+  (define history (list m h))
+  (define memo-hits-0 (hash-ref (context-token-cache-stats) 'memo-hits))
+  (define memo-entries-0 (hash-ref (context-token-cache-stats) 'memo-entries))
+  (check-equal? (estimate-context-tokens history) (reference-estimate history))
+  ;; First call: the message is memoized (1 entry); the hash is not.
+  (check-equal? (- (hash-ref (context-token-cache-stats) 'memo-entries) memo-entries-0) 1)
+  (check-equal? (- (hash-ref (context-token-cache-stats) 'memo-hits) memo-hits-0) 0)
+  ;; Second call: whole history is still uncached (mixed list), but the
+  ;; message's memo entry serves it; the hash is re-estimated exactly.
+  (check-equal? (estimate-context-tokens history) (reference-estimate history))
+  (check-equal? (- (hash-ref (context-token-cache-stats) 'memo-hits) memo-hits-0) 1)
+  (hash-set! h 'content (make-string 30 #\z))
+  (check-equal? (estimate-context-tokens history) (reference-estimate history)))
+
+(test-case "v10203-w2: memo serves an appended history prefix without re-estimating"
+  (clear-context-token-cache!)
+  (define base
+    (for/list ([i (in-range 8)])
+      (immutable-msg (format "prefix-~a" i) 'user (format "prefix payload ~a" i))))
+  (define tail (immutable-msg "prefix-tail" 'assistant (make-string 48 #\t)))
+  (define memo-misses-0 (hash-ref (context-token-cache-stats) 'memo-misses))
+  (define memo-hits-0 (hash-ref (context-token-cache-stats) 'memo-hits))
+  (check-equal? (estimate-context-tokens base) (reference-estimate base))
+  ;; First call: every message is a memo miss.
+  (check-equal? (- (hash-ref (context-token-cache-stats) 'memo-misses) memo-misses-0) 8)
+  ;; Same history again: whole-history hit, memo untouched.
+  (define hits-before (hash-ref (context-token-cache-stats) 'hits))
+  (check-equal? (estimate-context-tokens base) (reference-estimate base))
+  (check-true (> (- (hash-ref (context-token-cache-stats) 'hits) hits-before) 0))
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-misses) (+ memo-misses-0 8))
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-hits) memo-hits-0)
+  ;; Append: whole-history miss, but all 8 prefix messages are memo hits.
+  (define appended (append base (list tail)))
+  (define misses-before (hash-ref (context-token-cache-stats) 'misses))
+  (check-equal? (estimate-context-tokens appended) (reference-estimate appended))
+  (check-true (> (- (hash-ref (context-token-cache-stats) 'misses) misses-before) 0))
+  (check-equal? (- (hash-ref (context-token-cache-stats) 'memo-hits) memo-hits-0) 8)
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-misses) (+ memo-misses-0 9)))
+
+(test-case "v10203-w2: explicit clear also empties the memo"
+  (clear-context-token-cache!)
+  (define msg (immutable-msg "memo-clear" 'user "memo clear me"))
+  (estimate-context-tokens (list msg))
+  (check-true (> (hash-ref (context-token-cache-stats) 'memo-entries) 0))
+  (clear-context-token-cache!)
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-entries) 0)
+  (define memo-misses-before (hash-ref (context-token-cache-stats) 'memo-misses))
+  (check-equal? (estimate-context-tokens (list msg)) (reference-estimate (list msg)))
+  ;; The next estimate re-misses the memo and re-memoizes the message.
+  (check-true (> (- (hash-ref (context-token-cache-stats) 'memo-misses) memo-misses-before) 0))
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-entries) 1))
+
+(test-case "v10203-w2: memo stays bounded across many distinct messages"
+  (clear-context-token-cache!)
+  (define memo-limit (hash-ref (context-token-cache-stats) 'memo-limit))
+  (define memo-clears-before (hash-ref (context-token-cache-stats) 'memo-clears))
+  (for ([i (in-range (+ memo-limit 64))])
+    (estimate-context-tokens
+     (list (immutable-msg (format "memo-bound-~a" i) 'user (format "unique memo ~a" i)))))
+  (check-true (<= (hash-ref (context-token-cache-stats) 'memo-entries) memo-limit))
+  (check-true (> (- (hash-ref (context-token-cache-stats) 'memo-clears) memo-clears-before) 0)))
+
+(test-case "v10203-w2: hash-only histories never touch the memo"
+  (clear-context-token-cache!)
+  (define h1 (make-hash (list (cons 'role "user") (cons 'content (make-string 64 #\a)))))
+  (define h2 (make-hash (list (cons 'role "assistant") (cons 'content (make-string 64 #\b)))))
+  (define memo-entries-0 (hash-ref (context-token-cache-stats) 'memo-entries))
+  (define memo-hits-0 (hash-ref (context-token-cache-stats) 'memo-hits))
+  (define memo-misses-0 (hash-ref (context-token-cache-stats) 'memo-misses))
+  (check-equal? (estimate-context-tokens (list h1 h2)) (reference-estimate (list h1 h2)))
+  (check-equal? (estimate-context-tokens (list h1 h2)) (reference-estimate (list h1 h2)))
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-entries) memo-entries-0)
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-hits) memo-hits-0)
+  (check-equal? (hash-ref (context-token-cache-stats) 'memo-misses) memo-misses-0))
+
+(test-case "v10203-w2: concurrent estimates and clears keep totals exact"
+  (clear-context-token-cache!)
+  (define base
+    (for/list ([i (in-range 16)])
+      (immutable-msg (format "memo-c-~a" i) 'assistant (format "memo concurrent ~a" i))))
+  (define extra (immutable-msg "memo-c-extra" 'user (make-string 40 #\m)))
+  (define expected (estimate-context-tokens base))
+  (define workers
+    (list (lambda ()
+            (for ([j (in-range 30)])
+              (unless (= (estimate-context-tokens base) expected)
+                (error 'memo-concurrent "base token mismatch"))))
+          (lambda ()
+            (for ([j (in-range 30)])
+              (define grown (append base (list extra)))
+              (unless (= (estimate-context-tokens grown)
+                         (+ expected (reference-estimate (list extra))))
+                (error 'memo-concurrent "grown token mismatch"))
+              (when (zero? (remainder j 10))
+                (clear-context-token-cache!))))))
+  (join-checking-threads! workers)
+  (check-equal? (estimate-context-tokens base) expected))
