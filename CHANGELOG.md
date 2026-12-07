@@ -1,3 +1,100 @@
+## v1.02.01 — 2026-12-07
+
+Released 2026-12-07.
+
+> v1.02.01: tracked as release milestone #907. Delivers the measured
+> runtime and verification-throughput improvements selected by the
+> completed v1.02.01 research (metadata-classifier regex hoisting,
+> decode-once session recall with bounded native-parallel decode, and
+> structured errno network-error classification). Deferred proposals
+> (arch-report parallel analysis, metadata parallel residual) and the
+> rejected generic-parallel-framework direction remain out of the
+> milestone.
+
+### User-Visible Changes
+
+- Test-metadata classification (inventory/lint gates) is ~15–28× faster:
+  the per-line regex compilation in the classifier is hoisted to module
+  load, cutting a cold classification pass from ~24–51 s to ~2–3 s and
+  the CI classification steps proportionally.
+- Session resume on an unindexed log decodes the durable session file
+  once instead of twice (~1.7–1.9× on that path), and long sessions
+  (≥512 entries) additionally decode on bounded native parallel threads
+  with result-identical output and sequential fallback.
+- Network failures that carry a structured errno are classified from the
+  errno on Racket 9.1+ (terse messages like "timeout" no longer
+  mis-classify); on Racket 8.10 classification is byte-identical to the
+  previous message-regex behavior.
+
+### Features
+
+- `build-index-from-messages!`: session-index construction from
+  already-decoded messages, enabling decode-once recall
+  (runtime/session/session-index.rkt).
+- `runtime/session/session-recall-parallel.rkt`: bounded parallel recall
+  behind `futures-enabled?` with `min(processor-count, 4)` workers,
+  deterministic in-order aggregation, per-chunk exception capture with
+  sequential re-decode on failure, a ≤512-entry sequential threshold,
+  and no nested pools (`parallel-recall-in-flight?`).
+- `exn-classify-errno`-based network-error refinement in
+  `util/error/error-classify.rkt` with dynamic availability resolution
+  (8.10 fallback).
+
+### Breaking / Behavior Changes
+
+- None. Public contracts, session-store write authority, the sequential
+  hash chain, request-policy authority, prepared-environment identity,
+  and protected CI topology are unchanged.
+
+### Migration Notes
+
+- No migration is required: the release contains no contract or surface
+  changes. Callers of the new `build-index-from-messages!` and
+  `load-session-log/parallel` entry points get load-session-log-identical
+  results; the parallel path falls back to the sequential decode below
+  512 entries, without native parallelism, or on worker failure.
+- Extensions that add test files should re-run the version-derived
+  artifact generators they bind (`--metadata-inventory-json`, tier
+  ownership matrix, subsystem manifest) exactly as previous releases
+  required.
+
+### Testing
+
+- Focused owners cover the classifier matcher semantics (characterization
+  pins written pre-change), decode-reuse equivalence (index content and
+  sidecar byte-identity), parallel-recall equivalence/fallback/ordering,
+  and structured errno classification on both runtimes. Version,
+  documentation-freshness, release-note, expectation, lint-alignment,
+  metrics, tier-ownership, subsystem-manifest, and release dry-run gates
+  were run against this surface.
+- Benchmark evidence (threshold sweep, worker counts, equivalence rows)
+  is bound as the milestone's W5 provenance artifacts; the comprehensive
+  sharded CI remains the authoritative broad regression gate.
+
+### Operational / Release
+
+- The classifier speedup reduces every CI run's metadata steps by roughly
+  45–95 s of CPU on a 4-core host class; no workflow topology changed.
+- The parallel recall path is inert on single-core hosts and Racket
+  builds without parallel support; operators can force the sequential
+  path with `current-parallel-recall-override` if needed.
+- No scheduler state was activated by this release: comprehensive
+  verification remains activated as the authoritative policy, while
+  production selective verification, reduced verification, D5 adoption
+  and CL5 research workflows remain not activated.
+
+### Performance (measured, Racket 9.3 CS, 4-core host)
+
+- `classify.rkt --metadata-inventory-json`: 25.51 s → 1.87–1.96 s;
+  `classify.rkt --lint-metadata`: 50.96 s → 3.08–3.29 s; byte-identical
+  inventory output.
+- Unindexed-session first-prompt pattern: ~155 ms → ~83 ms (1000
+  entries), ~647 ms → ~388 ms (4000 entries).
+- Parallel recall (4000 entries): decode-only 0.82×, integrated
+  decode+index 0.86× of sequential; equivalence and fallbacks pinned by
+  tests. Raw benchmark evidence retained in the repository planning
+  records (`.planning/v10201-research/results/`).
+
 ## v1.02.00 — 2026-12-05
 
 Released 2026-12-05.

@@ -1,6 +1,6 @@
 #lang racket
 
-;; tests/test-session-recall-parallel.rkt — v1.02.01 W2-B (#10152).
+;; tests/test-session-recall-parallel.rkt — v1.02 milestone W2-B (#10152).
 ;;
 ;; Pins the bounded native-parallel decode contract of
 ;; runtime/session/session-recall-parallel.rkt:

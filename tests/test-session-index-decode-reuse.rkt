@@ -1,6 +1,6 @@
 #lang racket
 
-;; tests/test-session-index-decode-reuse.rkt — v1.02.01 W2-A (#10152).
+;; tests/test-session-index-decode-reuse.rkt — v1.02 milestone W2-A (#10152).
 ;;
 ;; Pins the decode-reuse contract: building the session index from
 ;; already-decoded messages (build-index-from-messages!) produces an index

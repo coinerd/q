@@ -1,6 +1,6 @@
 #lang racket
 
-;; tests/test-error-classify-errno.rkt — v1.02.01 W3 (#10153).
+;; tests/test-error-classify-errno.rkt — v1.02 milestone W3 (#10153).
 ;;
 ;; Pins the structured errno refinement of the network domain in
 ;; util/error/error-classify.rkt:
