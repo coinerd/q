@@ -90,6 +90,13 @@
 ;; R-01/R-02: Port-based variant — read all valid JSONL lines from an input port.
 ;; Returns (values valid-list corrupted-count).
 (define (jsonl-read-from-port in)
+  ;; v1.02.03 W1 (#10180): single-pass decode — each non-empty line is parsed
+  ;; exactly once; a failed parse counts as one corrupted line. Outputs are
+  ;; identical to the former jsonl-line-valid? + read-json double parse,
+  ;; including empty/whitespace-line skipping and corrupted-line counts.
+  ;; NOTE: a valid JSON `false` parses to #f, so the sentinel (not #f)
+  ;; distinguishes a failed parse from a successfully parsed jsexpr.
+  (define invalid (gensym 'jsonl-invalid))
   (define-values (valid corrupted)
     (for/fold ([acc '()]
                [bad 0])
@@ -97,8 +104,11 @@
       (define trimmed (string-trim line))
       (cond
         [(<= (string-length trimmed) 0) (values acc bad)]
-        [(jsonl-line-valid? line) (values (cons (read-json (open-input-string line)) acc) bad)]
-        [else (values acc (add1 bad))])))
+        [else
+         (define parsed (with-safe-fallback invalid (read-json (open-input-string line))))
+         (if (eq? parsed invalid)
+             (values acc (add1 bad))
+             (values (cons parsed acc) bad))])))
   (values (reverse valid) corrupted))
 
 (define (jsonl-read-all path)

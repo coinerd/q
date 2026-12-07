@@ -34,7 +34,7 @@
          racket/string
          racket/future
          json
-         (only-in "../../util/json/jsonl.rkt" jsonl-line-valid?)
+         (only-in "../../util/error/error-helpers.rkt" with-safe-fallback)
          (only-in "../../util/message/message.rkt" message? jsexpr->message))
 
 ;; ── 9.0+ pool API, resolved dynamically so this module expands under
@@ -110,14 +110,16 @@
 ;; uncaught pool-thread exceptions print to stderr and thread-wait invokes
 ;; its fail continuation, so capture-then-fallback is the only way to keep
 ;; visible failure semantics identical to the sequential path.
+;; Chunks carry already-parsed jsexprs (single parse per line, v1.02.03 W1);
+;; only the jsexpr->message conversion runs per chunk item.
 (define (decode-chunk chunk)
   (with-handlers ([exn:fail? (lambda (e) (list 'error (exn-message e)))])
-    (for/list ([line (in-list chunk)])
-      (jsexpr->message (read-json (open-input-string line))))))
+    (for/list ([jsexpr (in-list chunk)])
+      (jsexpr->message jsexpr))))
 
-(define (parallel-decode-lines valid-lines)
+(define (parallel-decode-lines valid-jsexprs)
   (define workers (recall-worker-count))
-  (define chunks (split-into valid-lines (* 4 workers)))
+  (define chunks (split-into valid-jsexprs (* 4 workers)))
   (define pool (make-parallel-thread-pool* workers))
   (dynamic-wind (lambda () (set-box! in-parallel-recall? #t))
                 (lambda ()
@@ -135,9 +137,9 @@
                     [else
                      ;; any worker failure: fall back to the exact sequential
                      ;; decode so the caller sees load-session-log's exception
-                     ;; behavior
-                     (for/list ([line (in-list valid-lines)])
-                       (jsexpr->message (read-json (open-input-string line))))]))
+                     ;; behavior (jsexprs were parsed once already)
+                     (for/list ([jsexpr (in-list valid-jsexprs)])
+                       (jsexpr->message jsexpr))]))
                 (lambda ()
                   (set-box! in-parallel-recall? #f)
                   (parallel-thread-pool-close* pool))))
@@ -146,17 +148,32 @@
 
 (define (load-session-log/parallel path [session-id #f])
   (define lines (read-raw-lines path))
-  (define total-nonempty (for/sum ([l (in-list lines)] #:when (non-empty-string? (string-trim l))) 1))
-  (define valid-lines (filter jsonl-line-valid? lines))
-  (define corrupted-count (- total-nonempty (length valid-lines)))
+  ;; v1.02.03 W1 (#10180): single-pass decode — each non-empty line is parsed
+  ;; exactly once; a failed parse counts as one corrupted line. Result
+  ;; selection, ordering, counts and warning are identical to the former
+  ;; jsonl-line-valid? filter + read-json re-parse. NOTE: a valid JSON
+  ;; `false` parses to #f, so the gensym sentinel (not #f) marks failures.
+  (define invalid (gensym 'recall-invalid))
+  (define-values (valid-jsexprs corrupted-count)
+    (for/fold ([acc '()]
+               [bad 0])
+              ([line (in-list lines)])
+      (cond
+        [(<= (string-length (string-trim line)) 0) (values acc bad)]
+        [else
+         (define parsed (with-safe-fallback invalid (read-json (open-input-string line))))
+         (if (eq? parsed invalid)
+             (values acc (add1 bad))
+             (values (cons parsed acc) bad))])))
+  (define valid-jsexprs* (reverse valid-jsexprs))
   (when (> corrupted-count 0)
     (fprintf (current-error-port)
              "WARNING: Skipped ~a corrupted lines in ~a. Run 'q sessions repair' to fix.\n"
              corrupted-count
              (or session-id path)))
   (cond
-    [(and (parallel-recall-available?) (>= (length valid-lines) PARALLEL-RECALL-MIN-ENTRIES))
-     (parallel-decode-lines valid-lines)]
+    [(and (parallel-recall-available?) (>= (length valid-jsexprs*) PARALLEL-RECALL-MIN-ENTRIES))
+     (parallel-decode-lines valid-jsexprs*)]
     [else
-     (for/list ([line (in-list valid-lines)])
-       (jsexpr->message (read-json (open-input-string line))))]))
+     (for/list ([jsexpr (in-list valid-jsexprs*)])
+       (jsexpr->message jsexpr))]))
