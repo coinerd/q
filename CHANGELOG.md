@@ -1,4 +1,6 @@
-## v1.02.01 — 2026-12-06
+## v1.02.01 — 2026-12-07
+
+Released 2026-12-07.
 
 > v1.02.01: tracked as release milestone #907. Delivers the measured
 > runtime and verification-throughput improvements selected by the
@@ -76,6 +78,10 @@
 - The parallel recall path is inert on single-core hosts and Racket
   builds without parallel support; operators can force the sequential
   path with `current-parallel-recall-override` if needed.
+- No scheduler state was activated by this release: comprehensive
+  verification remains activated as the authoritative policy, while
+  production selective verification, reduced verification, D5 adoption
+  and CL5 research workflows remain not activated.
 
 ### Performance (measured, Racket 9.3 CS, 4-core host)
 
