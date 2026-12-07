@@ -9,7 +9,6 @@
 (require racket/contract
          racket/string
          racket/file
-         racket/port
          racket/path
          racket/list
          racket/vector
@@ -66,33 +65,36 @@
 ;; build-index! delegates below, so both entry points produce identical
 ;; indexes and identical saved sidecar files.
 (define (build-index-from-messages! messages index-path)
-  ;; R-6: Use immutable hashes throughout — no mutable hash round-trip.
-  (define-values (by-id-0 children-0)
+  ;; One forward fold: the previous ORIGINAL message supplies the inferred
+  ;; parent (matching the former list-ref behavior), and child lists are built
+  ;; in reverse then reversed once. No quadratic list-ref/append remains.
+  (define children-0
+    (for/fold ([chd (hash)]) ([msg (in-list messages)])
+      (hash-set chd (message-id msg) '())))
+  (define-values (by-id children-rev fixed-rev _prev)
     (for/fold ([bid (hash)]
-               [chd (hash)])
+               [chd children-0]
+               [fixed '()]
+               [prev #f])
               ([msg (in-list messages)])
-      (values (hash-set bid (message-id msg) msg) (hash-set chd (message-id msg) '()))))
-  ;; Infer missing parentIds from log order
-  (define fixed-messages
-    (for/list ([msg (in-list messages)]
-               [i (in-naturals)])
-      (cond
-        [(and (not (message-parent-id msg)) (> i 0) (not (eq? (message-kind msg) 'session-info)))
-         (define prev-msg (list-ref messages (sub1 i)))
-         (struct-copy message msg [parent-id (message-id prev-msg)])]
-        [else msg])))
-  (define by-id-1
-    (for/fold ([bid by-id-0]) ([msg (in-list fixed-messages)])
-      (hash-set bid (message-id msg) msg)))
+      (define fixed-msg
+        (if (and (not (message-parent-id msg)) prev (not (eq? (message-kind msg) 'session-info)))
+            (struct-copy message msg [parent-id (message-id prev)])
+            msg))
+      (define id (message-id fixed-msg))
+      (define pid (message-parent-id fixed-msg))
+      (define chd*
+        (if (and pid (hash-has-key? chd pid))
+            (hash-update chd pid (lambda (lst) (cons fixed-msg lst)))
+            chd))
+      (values (hash-set bid id fixed-msg) chd* (cons fixed-msg fixed) msg)))
+  (define fixed-messages (reverse fixed-rev))
   (define children-final
-    (for/fold ([chd children-0]) ([msg (in-list fixed-messages)])
-      (define pid (message-parent-id msg))
-      (if (and pid (hash-has-key? chd pid))
-          (hash-update chd pid (lambda (lst) (append lst (list msg))))
-          chd)))
+    (for/hash ([(id lst) (in-hash children-rev)])
+      (values id (reverse lst))))
   ;; R-6: Use immutable hashes directly in session-index struct
   (define idx
-    (session-index by-id-1
+    (session-index by-id
                    children-final
                    (list->vector fixed-messages)
                    (hash)
@@ -115,12 +117,24 @@
   (define header (hasheq 'type "index-header" 'count (length entries)))
   (define lines (cons header (map message->jsexpr entries)))
   (ensure-parent-dirs! path)
-  (define blob
-    (with-output-to-string (lambda ()
+  ;; Stream through a temporary file in the same directory and rename on
+  ;; success. This avoids the former full-JSONL string blob while preserving
+  ;; the baseline failure behavior: a serialization error leaves the existing
+  ;; sidecar untouched.
+  (define dir (or (path-only path) (current-directory)))
+  (define temp-path (make-temporary-file "q-index-~a.tmp" #f dir))
+  (with-handlers ([exn? (lambda (e)
+                          (when (file-exists? temp-path)
+                            (delete-file temp-path))
+                          (raise e))])
+    (call-with-output-file temp-path
+                           (lambda (out)
                              (for ([entry (in-list lines)])
-                               (write-json entry)
-                               (newline)))))
-  (call-with-output-file path (lambda (out) (display blob out)) #:mode 'text #:exists 'truncate))
+                               (write-json entry out)
+                               (newline out)))
+                           #:mode 'text
+                           #:exists 'truncate)
+    (rename-file-or-directory temp-path path #t)))
 
 (define (load-index path)
   (if (not (file-exists? path))
@@ -140,12 +154,15 @@
                         [chd (hash)])
                        ([msg (in-list entries)])
                (values (hash-set bid (message-id msg) msg) (hash-set chd (message-id msg) '()))))
-           (define children
+           (define children-rev
              (for/fold ([chd children-0]) ([msg (in-list entries)])
                (define pid (message-parent-id msg))
                (if (and pid (hash-has-key? chd pid))
-                   (hash-update chd pid (lambda (lst) (append lst (list msg))))
+                   (hash-update chd pid (lambda (lst) (cons msg lst)))
                    chd)))
+           (define children
+             (for/hash ([(id lst) (in-hash children-rev)])
+               (values id (reverse lst))))
            ;; R-6: Use immutable hashes directly — no mutable conversion
            (session-index by-id
                           children
