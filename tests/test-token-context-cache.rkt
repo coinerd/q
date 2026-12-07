@@ -9,7 +9,8 @@
 (require rackunit
          "../llm/token-budget.rkt"
          "../util/content/content-parts.rkt"
-         "../util/message/message.rkt")
+         "../util/message/message.rkt"
+         racket/async-channel)
 
 (define (immutable-msg id role text)
   (make-message id
@@ -44,6 +45,20 @@
                                       [else ""]))
               (estimate-non-text-tokens msg)
               overhead)))
+
+(define (join-checking-threads! threads)
+  (define ch (make-async-channel))
+  (define workers
+    (for/list ([thunk (in-list threads)])
+      (thread (lambda ()
+                (with-handlers ([exn? (lambda (e) (async-channel-put ch e))])
+                  (thunk)
+                  (async-channel-put ch 'ok))))))
+  (for ([_ (in-list workers)])
+    (define result (sync ch))
+    (when (exn? result)
+      (raise result)))
+  (for-each thread-wait workers))
 
 (test-case "v10202-w2: cached estimates are exactly equal for message inputs"
   (clear-context-token-cache!)
@@ -112,14 +127,13 @@
     (for/list ([i (in-range 64)])
       (immutable-msg (format "c~a" i) 'assistant (format "concurrent content ~a" i))))
   (define expected (estimate-context-tokens msgs))
-  (define results
+  (define workers
     (for/list ([_ (in-range 8)])
-      (thread (lambda ()
-                (for ([j (in-range 20)])
-                  (unless (= (estimate-context-tokens msgs) expected)
-                    (error 'concurrent "token mismatch")))))))
-  (for ([t (in-list results)])
-    (thread-wait t))
+      (lambda ()
+        (for ([j (in-range 20)])
+          (unless (= (estimate-context-tokens msgs) expected)
+            (error 'concurrent "token mismatch"))))))
+  (join-checking-threads! workers)
   (check-equal? (estimate-context-tokens msgs) expected))
 
 (test-case "v10202-w2: tool parts with immutable strings are cached safely"
@@ -173,12 +187,11 @@
   (define expected
     (for/list ([i (in-range 8)])
       (reference-estimate (list (immutable-msg (format "cold-~a" i) 'user "cold content")))))
-  (define threads
+  (define workers
     (for/list ([i (in-range 8)])
-      (thread (lambda ()
-                (for ([j (in-range 20)])
-                  (define msgs (list (immutable-msg (format "cold-~a" i) 'user "cold content")))
-                  (unless (= (estimate-context-tokens msgs) (list-ref expected i))
-                    (error 'concurrent-cold "token mismatch")))))))
-  (for ([t (in-list threads)])
-    (thread-wait t)))
+      (lambda ()
+        (for ([j (in-range 20)])
+          (define msgs (list (immutable-msg (format "cold-~a" i) 'user "cold content")))
+          (unless (= (estimate-context-tokens msgs) (list-ref expected i))
+            (error 'concurrent-cold "token mismatch"))))))
+  (join-checking-threads! workers))

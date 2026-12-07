@@ -299,11 +299,11 @@ q/
 | Source modules | 1029 |
 <<<<<<< HEAD
 | Source lines | 259578 |
-| Test lines | 383041 |
+| Test lines | 383054 |
 | Test assertions | 55225 |
 =======
 | Source lines | 259578 |
-| Test lines | 383041 |
+| Test lines | 383054 |
 | Test assertions | 55225 |
 >>>>>>> origin/main
 | Tests passing | 5835+ | `racket scripts/run-tests.rkt` results |
