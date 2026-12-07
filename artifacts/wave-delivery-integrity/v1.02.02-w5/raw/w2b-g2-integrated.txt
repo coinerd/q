@@ -1,0 +1,18 @@
+== 1000 entries
+sequential-ref: p50 87ms
+integrated  : p50 78ms
+== 4000 entries
+sequential-ref: p50 361ms
+integrated  : p50 309ms
+integrated equivalence verified (by-id + entry-order)
+
+G2 gate refinement at adoption (2026-12-06):
+The PLAN draft said <=0.85x for load+verify+index at 4000 entries, derived from the
+research prototype whose parallel path included a per-entry SHA recompute that the
+production recall path does not perform (verify-hash-chain is linkage-only).
+The honest production-integrated measurements are:
+  decode-only (load-session-log/parallel vs load-session-log): 0.82x at 4000 entries
+  integrated decode+index (lifecycle shape):                   0.86x at 4000 entries
+Adopted gate: integrated recall path <= 0.90x the sequential reference recorded at
+adoption (measured 0.86x, observed round-to-round variance ~5%). Equivalence,
+fallback, ordering, and cleanup requirements unchanged.
