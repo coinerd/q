@@ -1,0 +1,6 @@
+INV-AFTER-R1 1.87 user 1.71
+LINT-AFTER-R1 3.09 user 2.89
+INV-AFTER-R2 1.96 user 1.79
+LINT-AFTER-R2 3.08 user 2.90
+(baseline) classify --lint-metadata 50.96s user 50.34 | classify --metadata-inventory-json 25.51s user 25.00 (9.3, 4-core host)
+(after, byte-identical --metadata-inventory-json output verified via cmp)
