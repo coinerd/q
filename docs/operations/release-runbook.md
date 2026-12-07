@@ -111,6 +111,38 @@ consumes first; see `.planning/bugs/README.md` for the registry-side rules.
 In CI the registry lives outside the repo, so the milestone fallback resolves
 landing SHAs there — locally the registry is authoritative.
 
+## One-operation derived-artifact regeneration (v1.02.03 W3)
+
+After bumping the version (`racket scripts/bump-version.rkt <new>`) and running
+the wave flows, ONE operation regenerates every version-derived artifact and
+verifies the result:
+
+```
+racket scripts/sync-version.rkt --regenerate-derived   # or: racket scripts/release-prep.rkt --regenerate-derived
+racket scripts/sync-version.rkt --verify-derived       # read-only re-check, CI/exit-code friendly
+```
+
+Regenerated (derived, structural/version content only): version surfaces
+(info.rkt, README badge/install snippet), docs/*.md version references, README
+metrics and merge-conflict markers, the current version's tier-ownership matrix
++ SHA256SUMS (via `scripts/run-tests/inventory.rkt --tier-matrix`), the
+quick-admission record (`refresh-record!`) and its CL5-B1 hash pins, and the
+canonical SHA256SUMS for `artifacts/wave-delivery-integrity/v<version>-w{0,5,6}`.
+
+Guarantees: idempotent (running it twice leaves a byte-identical tree),
+deterministic (sorted keys/paths, no timestamps), offline, and evidence-safe —
+wave provenance, the release entry's prose/activation language and every raw
+evidence file must already exist in the tree; missing sources fail the run with
+the exact path list and nothing is synthesized. The W5 provenance matrix keeps
+its own committed generator (byte-identity pinned by
+tests/test-artifact-provenance.rkt); release preparation binds and verifies it.
+
+CI and the release gates still own the final verification: `lint-all`, the
+tier-ownership drift check, the artifact-provenance lint and
+`release_preflight` run independently and nothing here bypasses them. The
+historical v1.02.02 repair cycle (four version-derived-artifact repair commits)
+is the failure mode this operation exists to prevent.
+
 ## 5. Close-out (one command, full audit trail)
 
 After the readiness gate passes and the tag exists, the entire close-out runs as:
