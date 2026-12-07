@@ -1,0 +1,21 @@
+v1.02.02 W2 gate evidence
+baseline: 64d69f024dcd56ad68422db8f975d5cc17912d5f
+wave head: 7895e8d6b6e8b820a451b95596fd6b4ac636ed97
+merge SHA: 729387ca1e640e19b1c9b3de994433e0ab4f7d14
+
+G2/G5 token and concurrency p50 wall (ms):
+  tokens-131072   0    target <= 4.5
+  tokens-262144   0    target <= 9
+  concurrent 1/4/8 sessions: 0/0/0
+
+Cache design: whole-history exact estimate reuse, weak references to every
+message in order, first-message identity key, 512-entry limit, generation
+counter for clear/store/lookup linearization, explicit
+clear-context-token-cache! for out-of-band mutation.
+
+Exact equivalence: results/w2-equivalence.json -> 14 checks, all equal? true;
+final stats: clears=1, entries=2, hits=5, inserts=3, limit=512, misses=8.
+Focused tests: 37 passed initially, 97 passed after final review repairs.
+CI: 18/18 completed, 0 failed on the wave head.
+Review: .planning/REVIEW-W2-V1.02.02.md -> APPROVED after four rounds; final
+integration review thread-failure propagation fix committed as 327510557.

@@ -1,0 +1,24 @@
+v1.02.02 W3 gate evidence
+baseline: 64d69f024dcd56ad68422db8f975d5cc17912d5f
+wave head: 5fb315734efd742c130e872fff97274d3c6fb2da
+merge SHA: 3fb8eab9bfbf7566f0ff5f466809b35ed28c1bee
+
+G4 p50 wall (ms), gate-harness --mode session:
+  cell                              baseline  W3     frozen target
+  session-index-rebuild-8000        1338      1190   n/a
+  session-index-rebuild-parentless-8000 1362  1252   <= 300 (NOT MET)
+  session-index-from-messages-8000  332       280    <= 120 (NOT MET)
+  session-index-load-8000           725       754    n/a
+  session-index-load-parentless-8000 731      731    <= 500 (NOT MET)
+
+The absolute G4 targets remain unmet with realistic payloads because JSONL
+decode dominates build/load. The frozen target was not moved. W3 removes the
+quadratic list-ref/append work and the full-JSONL string blob round-trip while
+preserving exact results.
+
+Exact equivalence: results/w3-equivalence.json -> 8 checks, all equal? true;
+by-id, children, entry order and sidecar bytes for parent-less and explicit-parent
+histories. Failure injection leaves the prior sidecar byte-identical.
+Focused tests: 53 passed initially, 134 passed on the final merged head.
+CI: 18/18 completed, 0 failed on the wave head.
+Review: .planning/REVIEW-W3-V1.02.02.md -> APPROVED after two rounds.
