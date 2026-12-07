@@ -27,6 +27,9 @@
          (only-in "../../util/message/message-helpers.rkt" ensure-parent-dirs!)
          (only-in "../../util/ids.rkt" generate-id)
          (only-in "../../util/json/jsonl.rkt" jsonl-read-all-valid)
+         (only-in "../session/session-checkpoint.rkt"
+                  session-checkpoint-resume
+                  write-session-checkpoint!)
          (only-in "../session/session-store.rkt" load-session-log)
          "schema.rkt"
          "query.rkt"
@@ -103,10 +106,20 @@
   (save-index! index-path idx)
   idx)
 
-;; Path-based entry point: decode then delegate to the messages-based
-;; constructor (identical output; decode happens here exactly as before).
+;; Path-based entry point. v1.02.03 W1 (#10180): try incremental checkpoint
+;; resume first (validate prefix -> decode only the log tail -> exact
+;; extension fold -> sidecar refresh); the fallback is the exact former full
+;; rebuild, unchanged. After a successful full rebuild, attempt a guarded
+;; checkpoint refresh so the NEXT resume can go incremental — the durable
+;; log's hash chain remains the integrity authority, so a checkpoint write
+;; failure is only a warning, never a rebuild failure.
 (define (build-index! session-path index-path)
-  (build-index-from-messages! (load-session-log session-path) index-path))
+  (define-values (idx _messages source) (session-checkpoint-resume session-path index-path))
+  (if (eq? source 'checkpoint)
+      idx
+      (let ([full-idx (build-index-from-messages! (load-session-log session-path) index-path)])
+        (with-safe-fallback #f (write-session-checkpoint! session-path index-path full-idx))
+        full-idx)))
 
 ;; ============================================================
 ;; Persistence
