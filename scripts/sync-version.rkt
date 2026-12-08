@@ -22,6 +22,9 @@
 ;;   racket scripts/sync-version.rkt --write --all  # write all surfaces including docs/
 ;;   racket scripts/sync-version.rkt --fix          # auto-fix + git commit + push
 ;;   racket scripts/sync-version.rkt --fix --all    # auto-fix all docs + git commit + push
+;;   racket scripts/sync-version.rkt --verify-derived     # read-only derived-artifact check
+;;   racket scripts/sync-version.rkt --regenerate-derived # one-operation regeneration
+;;                                                        # (delegates to release-prep.rkt)
 ;;
 ;; Exit 0 if all in sync, 1 if drift detected (or --write applied fixes).
 ;; --fix mode: applies fixes, stages changed files, commits, and pushes.
@@ -31,8 +34,20 @@
          racket/port
          racket/string
          racket/path
+         racket/runtime-path
          "version-guard.rkt"
          "version-surface.rkt")
+
+;; W3 (#10182): exported for scripts/release-prep.rkt, which reuses the pure
+;; sync functions for its --regenerate-derived/--verify-derived operation.
+(provide sync-info-rkt
+         sync-readme
+         sync-md-content
+         EXCLUDED-MD-FILES
+         skip-md-path?)
+
+;; Directory of this script (for the lazy release-prep delegation below).
+(define-runtime-path script-dir ".")
 
 ;; ---------------------------------------------------------------------------
 ;; Parsing
@@ -205,6 +220,20 @@
   (define all-mode? (member "--all" args))
   (define validate-mode? (member "--validate" args))
   (define fix-mode? (member "--fix" args))
+
+  ;; --- W3 (#10182): derived-artifact regeneration / verification ----------
+  ;; Delegated to scripts/release-prep.rkt (lazy: only when one of the two
+  ;; flags is present, so fixtures that copy this script without its
+  ;; dependencies keep working).
+  (define regenerate-derived? (member "--regenerate-derived" args))
+  (define verify-derived? (member "--verify-derived" args))
+  (cond
+    [(and regenerate-derived? verify-derived?)
+     (displayln "ERROR: --regenerate-derived and --verify-derived are mutually exclusive")
+     (exit 2)]
+    [(or regenerate-derived? verify-derived?)
+     (exit ((dynamic-require (build-path script-dir "release-prep.rkt") 'main-from-args)
+            args))])
 
   ;; --- Read canonical version from util/version.rkt ---
   (define util-path (build-path (current-directory) "util" "version.rkt"))
