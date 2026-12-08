@@ -137,7 +137,8 @@
            (->* (list? session-config?)
                 (#:hook-dispatcher (or/c procedure? #f)
                                    #:state-aware? (or/c boolean? #f)
-                                   #:recent-tool-calls list?)
+                                   #:recent-tool-calls list?
+                                   #:session (or/c any/c #f))
                 (values list? (or/c hook-result? #f) tiered-context?))]
           ;; v1.00.08 W2 PN-7: per-model cumulative retry ceiling resolution.
           [resolve-retry-ceiling-secs (-> session-config? real?)]))
@@ -247,7 +248,8 @@
                            #:recent-tool-calls (if session
                                                    (agent-session-recent-tool-calls session)
                                                    '())
-                           #:reflection-event reflection-evt))
+                           #:reflection-event reflection-evt
+                           #:session session))
   ;; Handle block action from context-assembly hook
   (when (and assembly-hook-result (eq? (hook-result-action assembly-hook-result) 'block))
     (current-turn-fsm-state turn-state-blocked)
