@@ -1,0 +1,51 @@
+v1.02.03 W2 gate evidence
+wave: W2 (#10181, PR #10185) — qualified token-cache and index-construction
+improvements (evidence first, adoption second)
+baseline: dff7b86085464d1e219854e431e63edff05d04ce (v1.02.02 tip)
+wave head: 719b5c72a3f5dd57046ec3313ec0bd9eea5d839d (CI 18/18 green)
+merge SHA: 8e233b88ab9b7d5ba142eb3abd81048110e03693 (squash)
+review: APPROVED (non-blocking notes only)
+
+Adoption verdict (honest): the probe evidence qualified the bounded
+per-message memo on the estimate miss path (shipped) and REJECTED bounded
+selective eviction — the LRU/selective-eviction >= 10% integrated-benefit
+bar does NOT clear in any measured cell, so the 512-insert wholesale reset
+was retained.
+
+Token growing-context probe r0 (source:
+.planning/v10203-research/results/w2-token-growing-r0.txt, commit
+dff7b86085464d1e219854e431e63edff05d04ce, racket 9.3):
+  cell            integrated wall  COLD share  WARM    warm p50
+  grow-k1         797920.5 ms      99.56%      3501.6 ms  0.106 ms
+  grow-k8          97826.4 ms      99.56%       430.3 ms  0.103 ms
+  grow-k32         24223.3 ms      99.57%       104.6 ms  0.102 ms
+  cross-per-turn  205750.8 ms      99.46%      1107.5 ms  0.031 ms
+  cross-per-call  203409.6 ms      99.45%      1128.0 ms  0.032 ms
+  cold p50 by size at n=8000: 185.4 ms (grow-k1); microbench at n=8000:
+  warm p50 0.226 ms vs forced-cold p50 191.7 ms (ratio 850x).
+  wholesale-reset victims: 0% of integrated in every cell.
+  asserts: anomalies-total=0, anomalies-zero=#t,
+  fixture-avg-tokens-in-200-320=#t, inserts-wrap-identity-all-cells=#t,
+  micro-cold-eq-warm-tokens=#t, token-mismatches-total=0.
+  LRU/selective-eviction integrated benefit >= 10% bar: does NOT clear
+  (every cell) — eviction NOT adopted.
+
+Index-construction profile r0 (source:
+.planning/v10203-research/results/w2-index-profile.txt, commit dff7b860,
+n=8000 messages, 4-core host, racket 9.3):
+  production build-index-from-messages! median: 252.4 ms
+    (reps: 247.1, 252.4, 248.8, 258.5, 265.1)
+  phase medians: children-0 init fold 2.7 ms; main fold 11.3 ms;
+    final reversal+assembly 4.6 ms; save-index! 251 ms (sum 269.6,
+    delta vs production 17.2 ms / 6.8%)
+  pure save-index! median: 249.5 ms — save share of production total 99.5%
+  candidate single-pass children fold (transient scratch hash -> immutable):
+    equal? by-id=#t children=#t entry-order=#t sidecar-bytes=#t
+    fold+convert+assembly 18.2 ms + save 218.8 ms = 237 ms total
+    (93.9% of production)
+  120 ms from-messages-8000 objective: floor = pure-save 249.5 + candidate
+    folds 18.2 = 267.7 ms -> NOT reachable without also cutting save-index!.
+    The G4-era objective stays an objective, not a redefined gate.
+  asserts: forward-parent-refs=0 (the single-pass candidate divergence
+  domain is empty on this fixture).
+CI: 18/18 completed, 0 failed on the wave head 719b5c72.

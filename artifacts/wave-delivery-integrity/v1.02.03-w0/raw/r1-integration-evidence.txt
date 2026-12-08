@@ -1,0 +1,28 @@
+v1.02.03 R1 integration evidence — STATUS: NOT YET RUN (honest placeholder)
+
+R1/W4 (#10183, "Integrated qualification and release") is IN PROGRESS for
+this release at the time v1.02.03-w0 was registered. No merge SHA exists
+yet for the wave; the milestone wave record carries ci=pending, head=null,
+merge=null, pr=null, review=pending, mirroring how v1.02.02-w0 recorded
+its R1 row at its own creation time.
+
+Ordering note (how v1.02.02 handled it): v1.02.02-w0/raw/
+r1-integration-evidence.txt carries COMPLETED R1 data (final main head
+3fb8eab9, gate-harness --mode all results, focused-gate counts) because
+that register was finalized during the v1.02.02 release repair, after R1
+integration had run. For v1.02.03 this file is written at w0-registration
+time, BEFORE the integration runs, so it records the plan and status
+instead of results.
+
+Planned R1 evidence (per .planning/PLAN-V1.02.03.md, W4 task 1-2), to be
+recorded here when captured:
+  - merge-order integration on release/v1.02.03: full harness rerun
+    (--mode all + --mode session) + checkpoint cells at the final head,
+    into results/r1-integration-all.json and
+    results/r1-integration-resume.json;
+  - G9 regression check across all harness cells (p50 within 1.10x of the
+    paired r0 baseline) and unchanged G4 NOT MET dispositions.
+
+Nothing in this file asserts a measurement. The R1 row in provenance.json
+stays pending until the integration head, CI verdict and squash merge
+exist; this register is then updated with the real captured data.
