@@ -1,4 +1,4 @@
-<!-- verified-against: 1.02.03 --># Security & Trust Model
+<!-- verified-against: 1.02.04 --># Security & Trust Model
 
 This document provides an honest, per-area assessment of what q enforces
 today and what is planned. It is the authoritative reference for security
