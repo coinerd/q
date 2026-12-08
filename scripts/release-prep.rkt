@@ -71,10 +71,9 @@
 ;; ---------------------------------------------------------------------------
 
 (define prep-script-dir
-  (let-values ([(base _name _dir?)
-                (split-path (resolved-module-path-name
-                             (variable-reference->resolved-module-path
-                              (#%variable-reference))))])
+  (let-values ([(base _name _dir?) (split-path (resolved-module-path-name
+                                                (variable-reference->resolved-module-path
+                                                 (#%variable-reference))))])
     base))
 
 ;; Default operating root: the repository that ships this script.
@@ -114,12 +113,11 @@
 ;; as the deterministic fallback for non-git trees (fixtures).
 (define (counted-rkt-rels root)
   (or (git-tracked-rkt-rels root)
-      (sort
-       (for/list ([f (in-directory root)]
-                  #:when (let ([rel (path->string (find-relative-path root f))])
-                           (and (base-keep? rel) (not (string-prefix? rel ".git/")))))
-         (path->string (find-relative-path root f)))
-       string<?)))
+      (sort (for/list ([f (in-directory root)]
+                       #:when (let ([rel (path->string (find-relative-path root f))])
+                                (and (base-keep? rel) (not (string-prefix? rel ".git/")))))
+              (path->string (find-relative-path root f)))
+            string<?)))
 
 (define (git-tracked-rkt-rels root)
   (define git (find-executable-path "git"))
@@ -140,23 +138,29 @@
   (define test-rels (filter under-tests? rels))
   (define src-rels (filter (lambda (s) (not (under-tests? s))) rels))
   (define (line-count rs)
-    (for/sum ([r rs]) (with-handlers ([exn:fail? (lambda (_) 0)])
-                        (length (file->lines (build-path root r))))))
+    (for/sum ([r rs])
+             (with-handlers ([exn:fail? (lambda (_) 0)])
+               (length (file->lines (build-path root r))))))
   (define (assertion-count rs)
     (for/sum ([r rs])
-      (with-handlers ([exn:fail? (lambda (_) 0)])
-        (for/sum ([l (file->lines (build-path root r))])
-          (if (regexp-match? #rx"[(]check-" l) 1 0)))))
+             (with-handlers ([exn:fail? (lambda (_) 0)])
+               (for/sum ([l (file->lines (build-path root r))])
+                        (if (regexp-match? #rx"[(]check-" l) 1 0)))))
   (define n-test (length test-rels))
   (define n-src (length src-rels))
   (define l-test (line-count test-rels))
   (define l-src (line-count src-rels))
   (define n-assert (assertion-count test-rels))
-  (values (hash "test-files" (number->string n-test)
-                "source-modules" (number->string n-src)
-                "source-lines" (number->string l-src)
-                "test-lines" (number->string l-test)
-                "test-assertions" (number->string n-assert))
+  (values (hash "test-files"
+                (number->string n-test)
+                "source-modules"
+                (number->string n-src)
+                "source-lines"
+                (number->string l-src)
+                "test-lines"
+                (number->string l-test)
+                "test-assertions"
+                (number->string n-assert))
           (list (cons "Source modules" (number->string n-src))
                 (cons "Test files" (number->string n-test))
                 (cons "Source lines" (number->string l-src))
@@ -175,9 +179,7 @@
 ;; ---------------------------------------------------------------------------
 
 (define (skip-rel? f rel)
-  (or (string-prefix? rel ".git/")
-      (string-prefix? rel "compiled/")
-      (skip-md-path? f)))
+  (or (string-prefix? rel ".git/") (string-prefix? rel "compiled/") (skip-md-path? f)))
 
 (define (md-sweep root)
   (for/list ([f (in-directory root)]
@@ -190,21 +192,19 @@
 ;; ---------------------------------------------------------------------------
 
 (define (dir-file-rels root dir-abs)
-  (for/list ([f (in-directory dir-abs)] #:when (file-exists? f))
+  (for/list ([f (in-directory dir-abs)]
+             #:when (file-exists? f))
     (path->string (find-relative-path root f))))
 
 (define (canonical-sums-text root dir-abs externals)
   (define in-dir
-    (filter (lambda (r)
-              (not (equal? (path->string (file-name-from-path r)) "SHA256SUMS")))
+    (filter (lambda (r) (not (equal? (path->string (file-name-from-path r)) "SHA256SUMS")))
             (dir-file-rels root dir-abs)))
   (define all (sort (append in-dir externals) string<?))
-  (string-append
-   (string-join
-    (for/list ([r all])
-      (string-append (sha256-file-hex (build-path root r)) "  " r))
-    "\n")
-   "\n"))
+  (string-append (string-join (for/list ([r all])
+                                (string-append (sha256-file-hex (build-path root r)) "  " r))
+                              "\n")
+                 "\n"))
 
 ;; ---------------------------------------------------------------------------
 ;; Changelog release entry
@@ -215,7 +215,10 @@
 
 (define (entry-heading-indexes lines V)
   (define rx (entry-heading-rx V))
-  (for/list ([l (in-list lines)] [i (in-naturals)] #:when (regexp-match? rx l)) i))
+  (for/list ([l (in-list lines)]
+             [i (in-naturals)]
+             #:when (regexp-match? rx l))
+    i))
 
 (define (next-heading-index lines from)
   (for/first ([l (in-list (drop lines from))]
@@ -263,9 +266,11 @@
   (for ([f (in-list wave-frozen-files)])
     (define cur (build-path root dir-rel f))
     (define prev (build-path prev-dir-abs f))
-    (when (and (file-exists? cur) (file-exists? prev)
+    (when (and (file-exists? cur)
+               (file-exists? prev)
                (not (equal? (file->bytes cur) (file->bytes prev))))
-      (fail "stale" (string-append dir-rel "/" f)
+      (fail "stale"
+            (string-append dir-rel "/" f)
             (format "frozen register content differs from the previous version's register")))))
 
 ;; Every file name bound by the previous version's register must still be
@@ -279,15 +284,15 @@
         (define parts (regexp-split #rx"  " (string-trim l)))
         (and (= (length parts) 2)
              (let ([p (cadr parts)])
-               (and (string-prefix? p (path->string (file-name-from-path prev-dir-abs)))
-                    p)))))
+               (and (string-prefix? p (path->string (file-name-from-path prev-dir-abs))) p)))))
     (define prev-rel-names
       (filter values
               (for/list ([p prev-names])
                 (and p (find-relative-path prev-dir-abs (string->path p))))))
     (for ([n (in-list prev-rel-names)])
       (unless (file-exists? (build-path root dir-rel n))
-        (fail "stale" (string-append dir-rel "/" (path->string n))
+        (fail "stale"
+              (string-append dir-rel "/" (path->string n))
               "bound in the previous version's register but missing here")))))
 
 (define (previous-wave-version root V)
@@ -296,10 +301,12 @@
     [(not (directory-exists? base)) #f]
     [else
      (define versions
-       (for/list ([d (in-list (directory-list base))] #:when (directory-exists? (build-path base d)))
+       (for/list ([d (in-list (directory-list base))]
+                  #:when (directory-exists? (build-path base d)))
          (define m (regexp-match #rx"^v([0-9]+\\.[0-9]+\\.[0-9]+)-w0$" (path->string d)))
          (and m (cadr m))))
-     (define prior (sort (filter (lambda (x) (and x (version<? x V))) (filter values versions)) version<?))
+     (define prior
+       (sort (filter (lambda (x) (and x (version<? x V))) (filter values versions)) version<?))
      (and (pair? prior) (last prior))]))
 
 ;; ---------------------------------------------------------------------------
@@ -322,8 +329,8 @@
 
   ;; -- canonical version ----------------------------------------------------
   (define version-abs (build-path root "util" "version.rkt"))
-  (define V (and (file-exists? version-abs)
-                 (parse-q-version-from-content (file->string version-abs))))
+  (define V
+    (and (file-exists? version-abs) (parse-q-version-from-content (file->string version-abs))))
   (cond
     [(not V)
      (fail "error" "util/version.rkt" "cannot parse q-version from util/version.rkt")
@@ -364,14 +371,12 @@
                      #:when (conflict-marker-line? l))
             l))
         (define c2
-          (string-join
-           (filter (lambda (l) (not (conflict-marker-line? l))) (string-split c1 "\n" #:trim? #f))
-           "\n"))
+          (string-join (filter (lambda (l) (not (conflict-marker-line? l)))
+                               (string-split c1 "\n" #:trim? #f))
+                       "\n"))
         (unless (equal? c2 c1)
           (set! labels
-                (cons (format "~a merge-conflict marker line(s)"
-                               (length marker-lines))
-                      labels)))
+                (cons (format "~a merge-conflict marker line(s)" (length marker-lines)) labels)))
         ;; metrics (same computation as scripts/metrics.rkt --sync-all)
         (define-values (metrics-map computed) (compute-metrics root))
         (define c3 (compute-all-sync c2 metrics-map computed))
@@ -405,14 +410,14 @@
      ;; -- changelog release entry ---------------------------------------------
      (define cl-abs (build-path root "CHANGELOG.md"))
      (cond
-       [(not (file-exists? cl-abs))
-        (fail "missing" "CHANGELOG.md" "CHANGELOG.md missing")]
+       [(not (file-exists? cl-abs)) (fail "missing" "CHANGELOG.md" "CHANGELOG.md missing")]
        [else
         (define cl-lines (string-split (file->string cl-abs) "\n" #:trim? #f))
         (define idxs (entry-heading-indexes cl-lines V))
         (cond
           [(null? idxs)
-           (fail "missing" "CHANGELOG.md"
+           (fail "missing"
+                 "CHANGELOG.md"
                  (format "no release entry for v~a (expected '## v~a — <date>')" V V))]
           [(> (length idxs) 1)
            (fail "stale" "CHANGELOG.md" (format "duplicate release entries for v~a" V))]
@@ -426,22 +431,28 @@
            ;; version-reference sync inside the entry only; activation
            ;; language and every other sentence are never rewritten.
            (define sync-rx #rx"synchronized to v[0-9]+\\.[0-9]+\\.[0-9]+")
+           ;; Bound the rewrite to the CURRENT entry block [start, end):
+           ;; historical entries keep their own synchronization records.
+           (define entry-lines (take (drop cl-lines start) (- end start)))
            (define stale-refs
-             (for/list ([l (in-list (drop cl-lines start))]
+             (for/list ([l (in-list entry-lines)]
                         [i (in-naturals start)]
-                        #:when (let ([m (regexp-match sync-rx l)])
-                                 (and m (not (equal? (car m) (string-append "synchronized to v" V))))))
+                        #:when
+                        (let ([m (regexp-match sync-rx l)])
+                          (and m (not (equal? (car m) (string-append "synchronized to v" V))))))
                i))
            (when (pair? stale-refs)
              (if write?
                  (let* ([head (take cl-lines start)]
+                        [tail (drop cl-lines end)]
                         [body (map (lambda (l)
                                      (regexp-replace sync-rx l (string-append "synchronized to v" V)))
-                                   (drop cl-lines start))]
-                        [new-text (string-join (append head body) "\n")])
+                                   entry-lines)]
+                        [new-text (string-join (append head body tail) "\n")])
                    (write-atomic! cl-abs new-text)
                    (act! (format "[write] CHANGELOG.md: entry version references synced to v~a" V)))
-                 (fail "stale" "CHANGELOG.md"
+                 (fail "stale"
+                       "CHANGELOG.md"
                        (format "entry cites 'synchronized to v<X>' with X ≠ ~a" V))))])])
 
      ;; -- tier-ownership matrix ------------------------------------------------
@@ -453,8 +464,9 @@
        (define inventory-abs (build-path root inventory-rel))
        (cond
          [write?
-          (define before (and (file-exists? (build-path root matrix-rel))
-                              (file->bytes (build-path root matrix-rel))))
+          (define before
+            (and (file-exists? (build-path root matrix-rel))
+                 (file->bytes (build-path root matrix-rel))))
           (define out (open-output-string))
           (define code
             (parameterize ([current-output-port out]
@@ -462,7 +474,9 @@
                            [current-directory root])
               (system*/exit-code (find-executable-path "racket")
                                  (path->string inventory-abs)
-                                 "--ownership-map" "--tier-matrix" matrix-rel)))
+                                 "--ownership-map"
+                                 "--tier-matrix"
+                                 matrix-rel)))
           (cond
             [(zero? code)
              ;; the generator rewrites unconditionally; report real changes only
@@ -470,9 +484,11 @@
              (unless (equal? before after)
                (act! (format "[write] ~a regenerated (inventory.rkt --tier-matrix)" matrix-rel)))]
             [else
-             (fail "error" matrix-rel
+             (fail "error"
+                   matrix-rel
                    (format "tier-ownership generation failed (exit ~a): ~a"
-                           code (string-trim (get-output-string out))))])]
+                           code
+                           (string-trim (get-output-string out))))])]
          [else
           (unless (file-exists? (build-path root matrix-rel))
             (fail "missing" matrix-rel "tier-ownership matrix missing for the current version"))])
@@ -485,9 +501,12 @@
                           [current-directory root])
              (system*/exit-code (find-executable-path "racket")
                                 (path->string inventory-abs)
-                                "--ownership-map" "--check" matrix-rel)))
+                                "--ownership-map"
+                                "--check"
+                                matrix-rel)))
          (unless (zero? code2)
-           (fail "stale" matrix-rel
+           (fail "stale"
+                 matrix-rel
                  (format "matrix-vs-reality drift (inventory --check): ~a"
                          (string-trim (get-output-string out2)))))
          ;; canonical SHA256SUMS over the tier dir
@@ -513,7 +532,9 @@
                (begin
                  (write-atomic! wf-abs wf-new)
                  (act! (format "[write] ~a: tier-matrix path pin synced" cl5-workflow-rel)))
-               (fail "stale" cl5-workflow-rel "tier-matrix path pin does not name the current version")))))
+               (fail "stale"
+                     cl5-workflow-rel
+                     "tier-matrix path pin does not name the current version")))))
 
      ;; -- quick-admission record + pins ----------------------------------------
      (define qa-rel "scripts/testing/quick-audit.rkt")
@@ -523,8 +544,7 @@
        (cond
          [write?
           (define before (and (file-exists? record-abs) (file->bytes record-abs)))
-          (with-handlers ([exn:fail? (lambda (e)
-                                       (fail "error" record-rel (exn-message e)))])
+          (with-handlers ([exn:fail? (lambda (e) (fail "error" record-rel (exn-message e)))])
             ((dynamic-require (build-path root qa-rel) 'refresh-record!) root)
             (unless (equal? before (file->bytes record-abs))
               (act! (format "[write] ~a refreshed (quick-audit refresh-record!)" record-rel))))]
@@ -537,17 +557,19 @@
            (define st ((dynamic-require (build-path root qa-rel) 'owner-admission-state) root o))
            (unless (eq? ((dynamic-require (build-path root qa-rel) 'admission-state-status) st)
                         'admitted)
-             (fail "stale" record-rel
+             (fail "stale"
+                   record-rel
                    (format "owner ~a: ~a"
-                           o ((dynamic-require (build-path root qa-rel)
-                                               'admission-state-reason) st)))))
+                           o
+                           ((dynamic-require (build-path root qa-rel) 'admission-state-reason) st)))))
          (define rec-hex (sha256-file-hex record-abs))
          (define test-abs (build-path root cl5-test-rel))
          (when (file-exists? test-abs)
            (define t0 (file->string test-abs))
-           (define t1 (regexp-replace #px"\\(define admission-sha256 \"[0-9a-f]{64}\"\\)"
-                                      t0
-                                      (string-append "(define admission-sha256 \"" rec-hex "\")")))
+           (define t1
+             (regexp-replace #px"\\(define admission-sha256 \"[0-9a-f]{64}\"\\)"
+                             t0
+                             (string-append "(define admission-sha256 \"" rec-hex "\")")))
            (unless (equal? t1 t0)
              (if write?
                  (begin
@@ -557,16 +579,17 @@
          (define wf2-abs (build-path root cl5-workflow-rel))
          (when (file-exists? wf2-abs)
            (define w0 (file->string wf2-abs))
-           (define w1 (regexp-replace
-                       #px"echo '[0-9a-f]{64}  tests/\\.quick-admission\\.rktd'"
-                       w0
-                       (string-append "echo '" rec-hex "  tests/.quick-admission.rktd'")))
+           (define w1
+             (regexp-replace #px"echo '[0-9a-f]{64}  tests/\\.quick-admission\\.rktd'"
+                             w0
+                             (string-append "echo '" rec-hex "  tests/.quick-admission.rktd'")))
            (unless (equal? w1 w0)
              (if write?
                  (begin
                    (write-atomic! wf2-abs w1)
                    (act! (format "[write] ~a: quick-admission hash pin synced" cl5-workflow-rel)))
-                 (fail "stale" cl5-workflow-rel
+                 (fail "stale"
+                       cl5-workflow-rel
                        "quick-admission hash pin does not match the record"))))))
 
      ;; -- wave-delivery-integrity registers -------------------------------------
@@ -580,10 +603,13 @@
            (fail "missing" e "wave-integrity binding document missing for the current version")))
        (cond
          [(not (directory-exists? dir-abs))
-          (fail "missing" dir-rel
-                (format "wave-delivery-integrity register directory missing (expected files: ~a; bound docs: ~a)"
-                        (string-join (wave-required-files w) ", ")
-                        (string-join externals ", ")))]
+          (fail
+           "missing"
+           dir-rel
+           (format
+            "wave-delivery-integrity register directory missing (expected files: ~a; bound docs: ~a)"
+            (string-join (wave-required-files w) ", ")
+            (string-join externals ", ")))]
          [else
           (define complete?
             (and (andmap (lambda (r) (file-exists? (build-path root dir-rel r)))
@@ -591,50 +617,48 @@
                  (andmap (lambda (e) (file-exists? (build-path root e))) externals)))
           (for ([r (in-list (wave-required-files w))])
             (unless (file-exists? (build-path root dir-rel r))
-              (fail "missing" (string-append dir-rel "/" r)
+              (fail "missing"
+                    (string-append dir-rel "/" r)
                     "required register file missing (wave record source; never synthesized)")))
           ;; w0: provenance version match + frozen copy-forward equality
           (when (equal? w "w0")
             (define prov-rel (string-append dir-rel "/provenance.json"))
             (define prov-abs (build-path root prov-rel))
             (when (file-exists? prov-abs)
-              (with-handlers ([exn:fail? (lambda (e)
-                                           (fail "error" prov-rel (exn-message e)))])
+              (with-handlers ([exn:fail? (lambda (e) (fail "error" prov-rel (exn-message e)))])
                 (define j (with-input-from-file prov-abs read-json))
                 (define pv (and (hash? j) (hash-ref j 'version (hash-ref j "version" #f))))
                 (unless (equal? pv V)
                   (fail "stale" prov-rel (format "provenance version ~a, canonical ~a" pv V)))))
             (when prev-version
-              (check-frozen-register-equality! root fail
-                                               (build-path root
-                                                           "artifacts"
-                                                           "wave-delivery-integrity"
-                                                           (format "v~a-w0" prev-version))
-                                               dir-rel)
-              (check-prev-name-superset! root fail
-                                         (build-path root
-                                                     "artifacts"
-                                                     "wave-delivery-integrity"
-                                                     (format "v~a-w0" prev-version))
-                                         dir-rel)))
+              (check-frozen-register-equality!
+               root
+               fail
+               (build-path root "artifacts" "wave-delivery-integrity" (format "v~a-w0" prev-version))
+               dir-rel)
+              (check-prev-name-superset!
+               root
+               fail
+               (build-path root "artifacts" "wave-delivery-integrity" (format "v~a-w0" prev-version))
+               dir-rel)))
           ;; w5: the matrix records its own generator's digest
           (when (equal? w "w5")
             (define matrix-abs (build-path root dir-rel "provenance-matrix.json"))
             (define gen-abs (build-path root dir-rel "raw" "matrix-gen.py"))
             (when (and (file-exists? matrix-abs) (file-exists? gen-abs))
               (with-handlers ([exn:fail? (lambda (e)
-                                           (fail "error" (string-append dir-rel
-                                                                         "/provenance-matrix.json")
+                                           (fail "error"
+                                                 (string-append dir-rel "/provenance-matrix.json")
                                                  (exn-message e)))])
                 (define j (with-input-from-file matrix-abs read-json))
                 (define recorded
                   (and (hash? j)
                        (let ([gen (hash-ref j 'generator (hash-ref j "generator" #f))])
-                         (and (hash? gen)
-                              (hash-ref gen 'sha256 (hash-ref gen "sha256" #f))))))
+                         (and (hash? gen) (hash-ref gen 'sha256 (hash-ref gen "sha256" #f))))))
                 (when (string? recorded)
                   (unless (equal? recorded (sha256-file-hex gen-abs))
-                    (fail "stale" (string-append dir-rel "/provenance-matrix.json")
+                    (fail "stale"
+                          (string-append dir-rel "/provenance-matrix.json")
                           "recorded generator digest does not match raw/matrix-gen.py"))))))
           ;; canonical SHA256SUMS (never rewritten over an incomplete register)
           (when complete?
@@ -645,7 +669,8 @@
                   (begin
                     (write-atomic! sums-path sums-text)
                     (act! (format "[write] ~a/SHA256SUMS regenerated" dir-rel)))
-                  (fail "stale" (string-append dir-rel "/SHA256SUMS")
+                  (fail "stale"
+                        (string-append dir-rel "/SHA256SUMS")
                         "SHA256SUMS is not the canonical regeneration"))))]))
 
      ;; -- report ----------------------------------------------------------------
@@ -662,14 +687,17 @@
      0]
     [else
      (printf "release-prep: FAILED — ~a issue(s):~n" (length issues))
-     (for ([i (in-list (sort issues (lambda (a b)
-                                      (let ([pa (prep-issue-path a)]
-                                            [pb (prep-issue-path b)])
-                                        (if (string=? pa pb)
-                                            (string<? (prep-issue-detail a) (prep-issue-detail b))
-                                            (string<? pa pb))))))])
+     (for ([i (in-list (sort issues
+                             (lambda (a b)
+                               (let ([pa (prep-issue-path a)]
+                                     [pb (prep-issue-path b)])
+                                 (if (string=? pa pb)
+                                     (string<? (prep-issue-detail a) (prep-issue-detail b))
+                                     (string<? pa pb))))))])
        (printf "release-prep: [~a] ~a: ~a~n"
-               (prep-issue-kind i) (prep-issue-path i) (prep-issue-detail i)))
+               (prep-issue-kind i)
+               (prep-issue-path i)
+               (prep-issue-detail i)))
      1]))
 
 (define (prep-verify [root (prep-default-root)])
@@ -678,7 +706,8 @@
 
 (define (prep-regenerate [root (prep-default-root)])
   (define-values (_issues actions) (run-prep root 'regenerate))
-  (for ([a (in-list actions)]) (printf "release-prep: ~a~n" a))
+  (for ([a (in-list actions)])
+    (printf "release-prep: ~a~n" a))
   ;; the regeneration is only done when the verification pass agrees
   (define-values (issues _) (run-prep root 'verify))
   (print-report issues))
@@ -696,15 +725,18 @@
     (cond
       [(null? rest) (void)]
       [(string=? (car rest) "--regenerate-derived")
-       (when mode (error 'release-prep "mutually exclusive mode flags"))
+       (when mode
+         (error 'release-prep "mutually exclusive mode flags"))
        (set! mode 'regenerate)
        (loop (cdr rest))]
       [(string=? (car rest) "--verify-derived")
-       (when mode (error 'release-prep "mutually exclusive mode flags"))
+       (when mode
+         (error 'release-prep "mutually exclusive mode flags"))
        (set! mode 'verify)
        (loop (cdr rest))]
       [(string=? (car rest) "--root")
-       (unless (pair? (cdr rest)) (error 'release-prep "--root requires a directory"))
+       (unless (pair? (cdr rest))
+         (error 'release-prep "--root requires a directory"))
        (set! root (simplify-path (path->complete-path (cadr rest))))
        (loop (cddr rest))]
       [else (error 'release-prep "unknown argument: ~a" (car rest))]))

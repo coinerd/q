@@ -23,6 +23,9 @@
    (regexp-match? #rx"\\(v[0-9]+\\.[0-9]+\\.[0-9]+ W[0-9]\\)" line)
    ;; Pattern 4: "As of vX.Y.Z"
    (regexp-match? #rx"As of v[0-9]+\\.[0-9]+\\.[0-9]+" line)
+   ;; Pattern 4b: "historical vX.Y.Z" — e.g. "the historical v1.02.02 repair
+   ;; cycle" — history must never be rewritten to the current version.
+   (regexp-match? #rx"historical v[0-9]+\\.[0-9]+\\.[0-9]+" line)
    ;; Pattern 5: Parenthetical EOL — "(vX.Y.Z)" at line end
    (regexp-match? #rx"\\(v[0-9]+\\.[0-9]+\\.[0-9]+\\)[^)]*$" line)
    ;; Pattern 6: Temporal references — "introduced/added/since vX.Y.Z" (case-insensitive)

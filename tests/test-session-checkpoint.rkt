@@ -1,6 +1,6 @@
 #lang racket
 
-;; tests/test-session-checkpoint.rkt — v1.02.03 W1 (#10180).
+;; tests/test-session-checkpoint.rkt — v10203 W1 (#10180).
 ;;
 ;; Pins the incremental session-resume checkpoint contract of
 ;; runtime/session/session-checkpoint.rkt:

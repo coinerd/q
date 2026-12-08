@@ -6,7 +6,7 @@
 ;; @isolation process
 ;; @mutates fs
 
-;; tests/test-release-prep.rkt — v1.02.03 W3 (#10182) contract for
+;; tests/test-release-prep.rkt — v10203 W3 (#10182) contract for
 ;; scripts/release-prep.rkt (--regenerate-derived / --verify-derived).
 ;;
 ;; All cases run against a SYNTHETIC temp tree (never the real repository):
@@ -43,8 +43,7 @@
 (define-runtime-path release-prep "../scripts/release-prep.rkt")
 (define-runtime-path sha256-module "../util/sha256.rkt")
 
-(define sha256-hex
-  (dynamic-require sha256-module 'sha256-hex))
+(define sha256-hex (dynamic-require sha256-module 'sha256-hex))
 
 ;; The fixture's "current" version is the canonical one; its predecessor and
 ;; its simulated successor are derived arithmetically (patch component ± 1).
@@ -64,7 +63,8 @@
 (define (run-prep! root mode)
   (define out (open-output-string))
   (define code
-    (parameterize ([current-output-port out] [current-error-port out])
+    (parameterize ([current-output-port out]
+                   [current-error-port out])
       ((dynamic-require release-prep 'main-from-args) (list mode "--root" (path->string root)))))
   (values code (get-output-string out)))
 
@@ -91,17 +91,28 @@
    "├── tests/          Full test suite (999 files)\n"
    "The runtime ships 999 source modules.\n"))
 
+(define (fixture-current-entry version synchronized-version)
+  (string-append (format "## v~a — 2026-12-07\n\n" version)
+                 "Released 2026-12-07.\n\n"
+                 (format "> v~a: tracked as release milestone #908. Version surfaces and\n" version)
+                 (format "> governance artifacts are synchronized to v~a.\n\n" synchronized-version)
+                 "### Operational / Release\n\n"
+                 "- Activation states in this release: production selective verification\n"
+                 "  remains activated as the authoritative policy; D5 adoption and CL5\n"
+                 "  research workflows remain not activated. No scheduler state was\n"
+                 "  activated by this release.\n"))
+
+;; Historical NEWEST-LAST fixture entry: its synchronization record names its
+;; own version and must never be rewritten by the current entry's sync.
+(define (fixture-prior-entry prior-version)
+  (string-append (format "## v~a — 2026-11-07\n\n" prior-version)
+                 "Released 2026-11-07.\n\n"
+                 (format "> v~a: historical release. Governance artifacts are\n" prior-version)
+                 (format "> synchronized to v~a.\n\n" prior-version)))
+
 (define (fixture-changelog version synchronized-version)
-  (string-append
-   (format "## v~a — 2026-12-07\n\n" version)
-   "Released 2026-12-07.\n\n"
-   (format "> v~a: tracked as release milestone #908. Version surfaces and\n" version)
-   (format "> governance artifacts are synchronized to v~a.\n\n" synchronized-version)
-   "### Operational / Release\n\n"
-   "- Activation states in this release: production selective verification\n"
-   "  remains activated as the authoritative policy; D5 adoption and CL5\n"
-   "  research workflows remain not activated. No scheduler state was\n"
-   "  activated by this release.\n"))
+  (string-append (fixture-current-entry version synchronized-version)
+                 (fixture-prior-entry (patch-bumped-version version -1))))
 
 (define FROZEN-REGISTER "{\n \"schema\": \"wave-delivery-integrity-register/1\"\n}\n")
 (define FROZEN-REPRO "{\n \"schema\": \"wave-delivery-integrity-reproduction/1\"\n}\n")
@@ -132,27 +143,28 @@
   (define w6 (wave-dir-rel "artifacts/wave-delivery-integrity" V1 "w6"))
   (write-fixture! root (wave-file w0 "failure-register.json") FROZEN-REGISTER)
   (write-fixture! root (wave-file w0 "w4-reproduction.json") FROZEN-REPRO)
-  (write-fixture! root
-                  (wave-file w0 "provenance.json")
-                  (format "{\n \"schema\": \"artifact-provenance-matrix/1\",\n \"version\": \"~a\"\n}\n" V1))
-  (write-fixture! root
-                  (wave-file w0 "raw/plan-failure-mode-register.txt")
-                  FROZEN-PLAN-REGISTER)
+  (write-fixture!
+   root
+   (wave-file w0 "provenance.json")
+   (format "{\n \"schema\": \"artifact-provenance-matrix/1\",\n \"version\": \"~a\"\n}\n" V1))
+  (write-fixture! root (wave-file w0 "raw/plan-failure-mode-register.txt") FROZEN-PLAN-REGISTER)
   (write-fixture! root (string-append w0 "/SHA256SUMS") "stale\n")
   (write-fixture! root
                   (format "docs/reports/WAVE-DELIVERY-INTEGRITY-CONTRACT-v~a.md" V1)
                   (format "# Wave-delivery integrity contract v~a\n" V1))
-  (define gen-content "#!/usr/bin/env python3\n# fixture generator (release-prep never executes it)\n")
+  (define gen-content
+    "#!/usr/bin/env python3\n# fixture generator (release-prep never executes it)\n")
   (write-fixture! root (wave-file w5 "raw/matrix-gen.py") gen-content)
   (write-fixture! root
                   (wave-file w5 "provenance-matrix.json")
-                  (string-append
-                   "{\n"
-                   (format " \"generator\": {\n  \"path\": \"~a/raw/matrix-gen.py\",\n" w5)
-                   (format "  \"sha256\": \"~a\"\n },\n" (sha256-hex (string->bytes/utf-8 gen-content)))
-                   " \"recorded-head\": \"0123456789abcdef0123456789abcdef01234567\",\n"
-                   " \"schema\": \"artifact-provenance-matrix/1\"\n"
-                   "}\n"))
+                  (string-append "{\n"
+                                 (format " \"generator\": {\n  \"path\": \"~a/raw/matrix-gen.py\",\n"
+                                         w5)
+                                 (format "  \"sha256\": \"~a\"\n },\n"
+                                         (sha256-hex (string->bytes/utf-8 gen-content)))
+                                 " \"recorded-head\": \"0123456789abcdef0123456789abcdef01234567\",\n"
+                                 " \"schema\": \"artifact-provenance-matrix/1\"\n"
+                                 "}\n"))
   (write-fixture! root (string-append w5 "/SHA256SUMS") "stale\n")
   (write-fixture! root
                   (wave-file w6 "injection-matrix.json")
@@ -168,20 +180,23 @@
   (define pw0 (wave-dir-rel "artifacts/wave-delivery-integrity" V0 "w0"))
   (write-fixture! root (wave-file pw0 "failure-register.json") FROZEN-REGISTER)
   (write-fixture! root (wave-file pw0 "w4-reproduction.json") FROZEN-REPRO)
+  (write-fixture! root (wave-file pw0 "raw/plan-failure-mode-register.txt") FROZEN-PLAN-REGISTER)
+  (define (fxsha rel)
+    (sha256-hex (file->bytes (build-path root rel))))
   (write-fixture! root
-                  (wave-file pw0 "raw/plan-failure-mode-register.txt")
-                  FROZEN-PLAN-REGISTER)
-  (define (fxsha rel) (sha256-hex (file->bytes (build-path root rel))))
-  (write-fixture!
-   root
-   (string-append pw0 "/SHA256SUMS")
-   (string-append
-    (fxsha (wave-file pw0 "failure-register.json"))
-    "  " (wave-file pw0 "failure-register.json") "\n"
-    (fxsha (wave-file pw0 "raw/plan-failure-mode-register.txt"))
-    "  " (wave-file pw0 "raw/plan-failure-mode-register.txt") "\n"
-    (fxsha (wave-file pw0 "w4-reproduction.json"))
-    "  " (wave-file pw0 "w4-reproduction.json") "\n"))
+                  (string-append pw0 "/SHA256SUMS")
+                  (string-append (fxsha (wave-file pw0 "failure-register.json"))
+                                 "  "
+                                 (wave-file pw0 "failure-register.json")
+                                 "\n"
+                                 (fxsha (wave-file pw0 "raw/plan-failure-mode-register.txt"))
+                                 "  "
+                                 (wave-file pw0 "raw/plan-failure-mode-register.txt")
+                                 "\n"
+                                 (fxsha (wave-file pw0 "w4-reproduction.json"))
+                                 "  "
+                                 (wave-file pw0 "w4-reproduction.json")
+                                 "\n"))
   root)
 
 (define (wave-file dir-rel name)
@@ -189,22 +204,21 @@
 
 ;; Snapshot every file under root as rel → sha256 for byte-identity checks.
 (define (snapshot root)
-  (sort
-   (for/list ([f (in-directory root)] #:when (file-exists? f))
-     (cons (path->string (find-relative-path root f))
-           (sha256-hex (file->bytes f))))
-   string<?
-   #:key car))
+  (sort (for/list ([f (in-directory root)]
+                   #:when (file-exists? f))
+          (cons (path->string (find-relative-path root f)) (sha256-hex (file->bytes f))))
+        string<?
+        #:key car))
 
 ;; ============================================================
 ;; idempotence + determinism + metrics/changelog sync
 ;; ============================================================
 
 (define fixture (make-fixture!))
-(define sums-rel (string-append (wave-dir-rel "artifacts/wave-delivery-integrity" V1 "w0")
-                                "/SHA256SUMS"))
-(define provenance-rel (wave-file (wave-dir-rel "artifacts/wave-delivery-integrity" V1 "w0")
-                                 "provenance.json"))
+(define sums-rel
+  (string-append (wave-dir-rel "artifacts/wave-delivery-integrity" V1 "w0") "/SHA256SUMS"))
+(define provenance-rel
+  (wave-file (wave-dir-rel "artifacts/wave-delivery-integrity" V1 "w0") "provenance.json"))
 (define contract-doc (format "docs/reports/WAVE-DELIVERY-INTEGRITY-CONTRACT-v~a.md" V1))
 
 (test-case "regenerate fixes derived artifacts and verify passes"
@@ -290,14 +304,19 @@
 ;; ============================================================
 
 (define fixture3 (make-fixture! #:changelog-synced-version V0))
-(test-case "changelog sync updates only the version reference"
+(test-case "changelog sync updates only the current entry and never history"
   (define-values (code output) (run-prep! fixture3 "--regenerate-derived"))
   (check-equal? code 0 output)
-  (define expected
-    (string-replace (fixture-changelog V1 V0)
-                    (format "synchronized to v~a" V0)
-                    (format "synchronized to v~a" V1)))
+  (define expected (string-append (fixture-current-entry V1 V1) (fixture-prior-entry V0)))
   (check-equal? (file->string (build-path fixture3 "CHANGELOG.md")) expected)
+  ;; the current entry carries the new sync record; the historical entry's
+  ;; own synchronization record is NOT rewritten
+  (check-true (string-contains? (file->string (build-path fixture3 "CHANGELOG.md"))
+                                (format "synchronized to v~a" V1))
+              "the current entry is synchronized to the new version")
+  (check-true (string-contains? (file->string (build-path fixture3 "CHANGELOG.md"))
+                                (format "synchronized to v~a" V0))
+              "the prior release entry keeps its historical sync version")
   (check-true (string-contains? expected "remain not activated")
               "the activation language is carried over byte-identically"))
 
@@ -320,10 +339,9 @@
   (check-equal? code 0 output)
   (define readme (file->string (build-path fixture4 "README.md")))
   (for ([needle (in-list '("<<<<<<<" ">>>>>>>" "======="))])
-    (check-false
-     (for/or ([l (in-list (string-split readme "\n" #:trim? #f))])
-       (string-prefix? l needle))
-     (format "marker ~a must be removed" needle)))
+    (check-false (for/or ([l (in-list (string-split readme "\n" #:trim? #f))])
+                   (string-prefix? l needle))
+                 (format "marker ~a must be removed" needle)))
   (check-true (string-contains? readme "kept line A") "conflict sides are retained for review")
   (check-true (string-contains? readme "kept line B") "conflict sides are retained for review")
   (define-values (vcode voutput) (run-prep! fixture4 "--verify-derived"))
@@ -334,16 +352,13 @@
 ;; ============================================================
 
 (test-case "main-from-args rejects unknown arguments and flag combinations"
-  (check-exn
-   exn:fail?
-   (lambda ()
-     ((dynamic-require release-prep 'main-from-args) (list "--bogus"))))
-  (check-exn
-   exn:fail?
-   (lambda ()
-     ((dynamic-require release-prep 'main-from-args)
-      (list "--regenerate-derived" "--verify-derived" "--root" (path->string fixture2))))))
+  (check-exn exn:fail? (lambda () ((dynamic-require release-prep 'main-from-args) (list "--bogus"))))
+  (check-exn exn:fail?
+             (lambda ()
+               ((dynamic-require release-prep 'main-from-args)
+                (list "--regenerate-derived" "--verify-derived" "--root" (path->string fixture2))))))
 
 ;; Hygiene: remove the synthetic trees (this suite must leave no residue).
 (for ([root (in-list (list fixture fixture2 fixture3 fixture4))])
-  (with-handlers ([exn:fail? void]) (delete-directory/files root)))
+  (with-handlers ([exn:fail? void])
+    (delete-directory/files root)))

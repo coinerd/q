@@ -1,0 +1,37 @@
+v1.02.03 W3 gate evidence
+wave: W3 (#10182, PR #10186) — release preparation automation
+baseline: dff7b86085464d1e219854e431e63edff05d04ce (v1.02.02 tip)
+wave head: 4be78b1cc27ea14df1d0a1e09e5279c00f52b08c (CI 18/18 green)
+merge SHA: 80eb6f819f3892e7ad9d42ea1bfa8202b21b36a5 (squash; the commit that
+carries this tooling on the release branch)
+review: APPROVED
+
+Gate: G10 qualification & release discipline — "release preparation
+produces idempotent, deterministic version-derived artifacts with
+stale-artifact detection."
+
+Deliverables (all present on this tree at the merged head):
+  scripts/release-prep.rkt — one-operation regeneration + verification of
+    the version-derived release artifacts (--regenerate-derived /
+    --verify-derived): version surfaces, README metrics, docs/*.md version
+    sweep, tier-ownership matrix + workflow pin, quick-admission record and
+    its two hash pins, canonical SHA256SUMS for
+    artifacts/wave-delivery-integrity/v<q-version>-w{0,5,6} plus their
+    binding documents.
+  scripts/sync-version.rkt + scripts/bump-version.rkt — the delegation
+    surface used at the version bump.
+  tests/test-release-prep.rkt — contract suite on synthetic fixtures:
+    regenerate fixes derived artifacts and verify passes; regenerate twice
+    leaves a byte-identical tree; stale/missing inputs fail loudly and
+    synthesize nothing; merge-conflict markers removed.
+  docs/operations/release-runbook.md — release-prep section.
+
+Evidence honesty at w0-registration time: W3's verification is the tool
+run against the tree, not a benchmark cell — the numbers in this file are
+the deliverable inventory and the wave record, not measured timings. The
+determinism/idempotence property is enforced on every run by
+tests/test-release-prep.rkt (regenerate twice -> byte-identical tree) and
+exercised on this tree by release-prep itself during release preparation;
+no claim about its output is recorded here beyond the presence of the
+tool and its tests.
+CI: 18/18 completed, 0 failed on the wave head 4be78b1c.

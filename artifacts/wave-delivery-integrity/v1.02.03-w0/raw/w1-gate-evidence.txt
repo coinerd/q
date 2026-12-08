@@ -1,0 +1,56 @@
+v1.02.03 W1 gate evidence
+wave: W1 (#10180, PR #10184) — single-pass JSONL decode + validated
+checkpoint-based incremental session resume
+baseline: dff7b86085464d1e219854e431e63edff05d04ce (v1.02.02 tip)
+wave head: ff90e5bb371a73d52cef62f634ed33530628d0d2 (CI 18/18 green, final head)
+merge SHA: af62791b4f0385ccecbc45b73205889833a454d1 (squash)
+review: APPROVED after one major review fix (duplicate-id seed divergence,
+fixed with a fails-before/passes-after regression test)
+
+G7 single-pass decode, session-mode p50 wall (ms), 5 rounds x 3 iters
+(source: .planning/v10203-research/results/w1-session.json):
+  cell                              r0 baseline  W1    frozen target
+  session-load-8000                 863          500   <= 600 (MET)
+  session-index-rebuild-8000        1130         490   <= 850 (MET)
+  session-index-load-8000           702          386   <= 500 (MET)
+  session-index-from-messages-8000  257          238   n/a (G4 objective 120
+                                                        unchanged, NOT MET)
+  session-index-query-8000          689          384   n/a
+Paired r0 baseline: v10203-baseline-session-r0.json (same harness, mode
+session, racket 9.3, 4-core host).
+
+Parse-level equality (probe-decode r0, commit dff7b860, single-pass vs
+double-parse medians): jsexpr equal? #t at 1000/4000/8000/16000/32000
+entries; at 8000 entries double-parse 706.6 ms vs single-pass 394.3 ms.
+Corrupted-line counts identical by construction (failed parses counted as
+corrupted; identical warning behavior).
+
+G8 checkpoint resume at 8000 entries (source:
+.planning/v10203-research/results/w1-resume.json, commit field
+dff7b86085464d1e219854e431e63edff05d04ce = worktree base; wave = W1):
+  cell                    W1       frozen target
+  unchanged-resume        483.6    <= 650 (MET)
+  tail10 (+10) resume     627.5    <= 700 (MET)
+  full rebuild reference  614.1    n/a
+  checkpoint write        256.6    n/a
+  tail10-equal? = true; unchanged-equal? = true; both resume sources
+  report 'checkpoint.
+  The committed w1-resume.json records the +10 tail scenario; the r0 probe
+  (probe-resume-r0.json, commit dff7b860) additionally measured +1000-tail
+  resume at 8000 entries: total 736.1 ms (validate 1.8 + load 31.5 +
+  tail decode 76.5 + ext+save 210.2, decoded=1000, sidecar-equal? #t)
+  against the G8 <= 900 ms target.
+Fallback checks (w1-resume.json fallback-checks): truncated,
+replaced-different-content, corrupt-checkpoint, incompatible-version,
+deleted-checkpoint — all five report fallback = true, i.e. the exact
+full-rebuild path with unchanged results.
+
+Equivalence (source: w1-equivalence.json, wave W1, commit
+dff7b860... worktree perf/v1.02.03-w1-resume pre-merge head): 8/8 checks
+true (checkpoint write->resume equal, sidecar byte-identical unchanged,
+tail resume equal + byte-identical, wired build-index matches full rebuild,
+truncated fallback full, close writes checkpoint, post-close resume
+checkpoint, corrupt checkpoint invalidated not retried). Verify scripts:
+verify-w1-resume.rkt 17/17 PASS, verify-w1-close.rkt 5/5 PASS,
+verify-w1-fix3.rkt 6/6 PASS.
+CI: 18/18 completed, 0 failed on the wave head ff90e5bb.

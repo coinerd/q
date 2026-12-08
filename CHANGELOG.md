@@ -1,3 +1,96 @@
+## v1.02.03 — 2026-12-08
+
+Released 2026-12-08.
+
+> v1.02.03: tracked as release milestone #909. Delivers the incremental
+> session persistence and development-efficiency improvements selected by the
+> completed v1.02.03 research: single-pass JSONL decode with validated
+> checkpoint-based incremental session resume (safe fallback, exact results,
+> byte-identical sidecars), a bounded per-message token memo on the estimate
+> miss path qualified by the growing-context probe, and one-operation
+> regeneration and verification of the version-derived release artifacts.
+> The measured selective-eviction proposal was rejected by its own evidence
+> bar (the >= 10% integrated-benefit threshold does not clear in any measured
+> cell), so the bounded wholesale-reset cache is retained. The frozen G4
+> absolute targets remain unmet and are reported honestly: the 120 ms
+> from-messages-8000 objective is provably unreachable without also cutting
+> save-index! (composite save+fold floor 267.7 ms at 8000 entries).
+
+### User-Visible Changes
+
+- Session resume is substantially faster and decodes the durable log once:
+  session load at 8000 entries drops from 863 ms to 500 ms, full index
+  rebuild from 1130 ms to 490 ms, and index load from 702 ms to 386 ms
+  (paired r0 baselines, same harness and host).
+- Unchanged and small-tail resumes restore from a validated checkpoint
+  instead of a full rebuild: 484 ms unchanged and 628 ms for a +10-entry
+  tail at 8000 entries, against a 614 ms full rebuild, with byte-identical
+  sidecars and exact index equality; truncated, replaced, corrupt,
+  version-mismatched or deleted checkpoints fall back to the exact full path.
+- Repeated token estimation over an unchanged history prefix returns the
+  memoized per-message totals on the estimate miss path (measured warm p50
+  0.10–0.11 ms across the growing-context probe cells); token totals and
+  invalidation semantics are exact-equivalent to v1.02.02.
+- Release preparation is now one operation: `racket
+  scripts/release-prep.rkt --regenerate-derived` regenerates the
+  version-derived artifacts (tier-ownership matrix, quick-admission pins,
+  wave-integrity register SHA256SUMS, README metrics, docs version refs)
+  and `--verify-derived` detects stale artifacts with a file list before the
+  release workflow does.
+
+### Features
+
+- `runtime/session/session-checkpoint.rkt`: atomic checkpoint write, validated
+  incremental resume (`session-checkpoint-resume` returning `source` of
+  `'checkpoint` or `'full`), and `session-checkpoint-invalidate!`; the
+  durable log's hash chain remains the integrity authority and the checkpoint
+  is derived cache state only.
+- `util/jsonl.rkt`: `jsonl-read-from-port` parses each line exactly once
+  (failed parses count as corrupted lines with identical warning behavior).
+- `scripts/release-prep.rkt` with `--regenerate-derived` / `--verify-derived`,
+  wired into `scripts/sync-version.rkt` and `scripts/bump-version.rkt`, with
+  the contract suite `tests/test-release-prep.rkt` (idempotence,
+  determinism, stale detection on a synthetic tree).
+
+### Breaking / Behavior Changes
+
+- None. Provider output, token totals, index contents, sidecar bytes and
+  fallback results are exact-equivalent to v1.02.02; checkpoints are derived
+  cache state and every validation failure falls back to the unchanged
+  full-rebuild path.
+
+### Migration Notes
+
+- No migration is required. Sessions written by v1.02.02 resume unchanged;
+  checkpoints are written at session close and ignored (then rebuilt) when
+  invalid.
+
+### Testing
+
+- W1 equivalence: 8/8 checks (checkpoint write->resume equality, sidecar
+  byte-identity, tail scenarios, wired build-index equality, fallback
+  scenarios) plus 17/17, 5/5 and 6/6 verify-script passes; G7/G8 gate cells
+  met at their frozen targets (load-8000 500 ms <= 600, rebuild-8000
+  490 ms <= 850, load-8000 386 ms <= 500, unchanged-resume 484 ms <= 650,
+  +10-tail 628 ms <= 700).
+- W2 probe asserts: zero anomalies and zero token mismatches across all
+  growing-context cells; the eviction proposal is recorded as rejected by
+  its >= 10% evidence bar rather than silently dropped.
+- Protected CI passed 18/18 required checks on each wave's final reviewed
+  head (W1 `ff90e5bb`, W2 `719b5c72`, W3 `4be78b1c`).
+
+### Operational / Release
+
+- Version surfaces, README metrics, tier-ownership matrices and subsystem
+  manifest are synchronized to v1.02.03. The frozen CL5 coverage manifest
+  remains byte-identical because release governance binds its digest.
+- Release publication uses the annotated `v1.02.03` tag and the protected
+  workflow; provenance and milestone closure are verified from GitHub state.
+- Activation states in this release: comprehensive verification remains
+  activated as the authoritative policy; production selective verification,
+  D5 adoption and CL5 research workflows remain not activated. No scheduler
+  state was activated by this release.
+
 ## v1.02.02 — 2026-12-07
 
 Released 2026-12-07.

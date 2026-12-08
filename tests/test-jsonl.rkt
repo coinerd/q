@@ -231,7 +231,7 @@
   (check-equal? valid '())
   (check-equal? corrupted 0))
 
-;; v1.02.03 W1 (#10180): single-pass decode pins — the reader parses each
+;; v10203 W1 (#10180): single-pass decode pins — the reader parses each
 ;; line exactly once and its outputs are IDENTICAL to the former double
 ;; parse (jsonl-line-valid? filter + read-json re-parse).
 (define (double-parse-reference lines)
