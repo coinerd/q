@@ -26,6 +26,17 @@
          tiered-context-tier-a
          tiered-context-tier-b
          tiered-context-tier-c
+         make-tiered-context/ordered
+         tiered-context-cache
+         tiered-context-cache?
+         tiered-context-cache-source
+         tiered-context-cache-tier-b-count
+         tiered-context-cache-tier-c-count
+         tiered-context-cache-ws-messages
+         tiered-context-cache-compaction?
+         tiered-context-cache-tc
+         same-message-list?
+         extend-tiered-context
          build-tiered-context
          tiered-context->message-list
          build-tiered-context-with-hooks
@@ -244,6 +255,119 @@
                                   tier-b
                                   tier-c
                                   (provider-ordered-messages messages tier-a tier-b tier-c))]))
+
+;; v1.02.04 W2: cache metadata for a tiered context built from `source`.
+;; `extend-tiered-context` can reuse the expensive partitions when `source` is a
+;; strict prefix of a later history and all non-history inputs are unchanged.
+(struct tiered-context-cache (source tier-b-count tier-c-count ws-messages compaction? tc)
+  #:transparent)
+
+(define (same-message-list? a b)
+  (and (= (length a) (length b))
+       (let loop ([a a]
+                  [b b])
+         (cond
+           [(null? a) #t]
+           [(equal? (message-id (car a)) (message-id (car b))) (loop (cdr a) (cdr b))]
+           [else #f]))))
+
+(define (prefix-messages? prefix full)
+  (let loop ([p prefix]
+             [f full])
+    (cond
+      [(null? p) #t]
+      [(null? f) #f]
+      [(equal? (message-id (car p)) (message-id (car f))) (loop (cdr p) (cdr f))]
+      [else #f])))
+
+(define (tail-after-prefix prefix full)
+  (let loop ([p prefix]
+             [f full])
+    (if (null? p)
+        f
+        (loop (cdr p) (cdr f)))))
+
+(define (extend-tiered-context cache
+                               tail
+                               #:tier-b-count [tier-b-count #f]
+                               #:tier-c-count [tier-c-count DEFAULT-TIER-C-COUNT]
+                               #:ws-messages [ws-messages #f])
+  (define source (tiered-context-cache-source cache))
+  (define cached-ws (tiered-context-cache-ws-messages cache))
+  (define selected-ws (or ws-messages cached-ws))
+  (cond
+    [(or (tiered-context-cache-compaction? cache)
+         (not (eq? tier-b-count (tiered-context-cache-tier-b-count cache)))
+         (not (eq? tier-c-count (tiered-context-cache-tier-c-count cache)))
+         (not (same-message-list? cached-ws selected-ws))
+         (findf (lambda (m) (eq? (message-kind m) 'compaction-summary)) tail))
+     #f]
+    [else
+     (define tc (tiered-context-cache-tc cache))
+     (define tier-a (tiered-context-tier-a tc))
+     (define tier-b (tiered-context-tier-b tc))
+     (define tier-c (tiered-context-tier-c tc))
+     ;; Tier A may carry a GSD-positive working-set record twice (GSD pin +
+     ;; working-set pin). Collapse that duplicate here; the separate ws pin is
+     ;; retained below, matching the full builder's Tier A exactly.
+     (define cached-gsd (remove-duplicates (filter gsd-progress-message? tier-a) #:key message-id))
+     ;; Tier A also contains cheaply reclassifiable protected/user/system
+     ;; messages. Only GSD pins and working-set messages must be carried over
+     ;; verbatim; the rest re-enter the ordinary partition from `source`.
+     ;; Working-set records remain in the regular pool in the full builder;
+     ;; they are additionally pinned in Tier A. Removing them here would
+     ;; change dynamic tier counts and drop provider-visible records.
+     (define selected-keys
+       (for/hash ([m (in-list (append tier-b tier-c cached-gsd))])
+         (values (message-key m) #t)))
+     (define unpinned-prefix
+       (for/list ([m (in-list source)]
+                  #:unless (hash-ref selected-keys (message-key m) #f))
+         m))
+     (define cached-regular (append unpinned-prefix tier-b tier-c))
+     (define-values (_tail-compaction tail-regular)
+       (partition (lambda (m) (eq? (message-kind m) 'compaction-summary)) tail))
+     (define-values (tail-gsd tail-regular-2) (partition gsd-progress-message? tail-regular))
+     (define combined-gsd (append cached-gsd tail-gsd))
+     (define combined-regular (append cached-regular tail-regular-2))
+     (define protected-tool-results (deduplicate/messages (append combined-gsd selected-ws)))
+     (define protected-parent-ids
+       (for/list ([m (in-list protected-tool-results)]
+                  #:when (and (eq? (message-role m) 'tool) (message-parent-id m)))
+         (message-parent-id m)))
+     (define-values (protected-parents regular-without-parents)
+       (partition (lambda (m) (member (message-id m) protected-parent-ids)) combined-regular))
+     (define-values (sys-protected unpinned-raw)
+       (partition (lambda (m) (eq? (message-kind m) 'system-instruction)) regular-without-parents))
+     (define-values (pinned-user unpinned)
+       (partition (lambda (m) (eq? (message-role m) 'user)) unpinned-raw))
+     (define total (length unpinned))
+     (define effective-tier-b (or tier-b-count (compute-dynamic-tier-b-count total)))
+     (define effective-tier-c
+       (if (= tier-c-count DEFAULT-TIER-C-COUNT)
+           (compute-tier-c-count total)
+           tier-c-count))
+     (define tier-c-size (min effective-tier-c total))
+     (define new-tier-c
+       (if (> tier-c-size 0)
+           (take-right unpinned tier-c-size)
+           '()))
+     (define remaining-after-c
+       (if (> tier-c-size 0)
+           (drop-right unpinned tier-c-size)
+           unpinned))
+     (define tier-b-size (min effective-tier-b (length remaining-after-c)))
+     (define new-tier-b
+       (if (> tier-b-size 0)
+           (take-right remaining-after-c tier-b-size)
+           '()))
+     (define new-tier-a (append sys-protected pinned-user protected-parents combined-gsd selected-ws))
+     (define full-history (append source tail))
+     (make-tiered-context/ordered
+      new-tier-a
+      new-tier-b
+      new-tier-c
+      (provider-ordered-messages full-history new-tier-a new-tier-b new-tier-c))]))
 
 ;; build-tiered-context-with-hooks : variant with hook dispatch
 (define (build-tiered-context-with-hooks messages

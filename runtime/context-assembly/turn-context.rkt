@@ -43,7 +43,19 @@
                   tiered-context-tier-a
                   tiered-context-tier-b
                   tiered-context-tier-c)
-         (only-in "../context-assembly/context-floor.rkt" tiered-context-with-tier-a)
+         (only-in "../context-assembly/context-floor.rkt"
+                  tiered-context-with-tier-a
+                  build-tiered-context
+                  make-tiered-context/ordered
+                  tiered-context-cache
+                  tiered-context-cache-compaction?
+                  tiered-context-cache-source
+                  tiered-context-cache-tier-b-count
+                  tiered-context-cache-tier-c-count
+                  tiered-context-cache-ws-messages
+                  tiered-context-cache-tc
+                  same-message-list?
+                  extend-tiered-context)
          (only-in "../context-assembly/operational-checkpoint.rkt"
                   make-empty-checkpoint
                   checkpoint-set-repo-root
@@ -154,11 +166,82 @@
 (define (without-operational-checkpoint messages)
   (filter (lambda (m) (not (equal? (message-id m) OP-CHECKPOINT-ID))) messages))
 
+;; ------------------------------------------------------------------
+;; v1.02.04 W2 — session-scoped incremental assembly cache
+;; ------------------------------------------------------------------
+
+(struct assembly-input-key
+        (config-fingerprint ws-object
+                            tier-b-count
+                            tier-c-count
+                            max-tokens
+                            project-dir
+                            ws
+                            task-state
+                            conclusions
+                            ca-options
+                            recent-tool-calls
+                            reflection-evt
+                            state-aware?)
+  #:transparent)
+
+(struct checkpoint-context-cache (source config authority repo outcomes pending) #:transparent)
+(struct assembly-context-cache (key tc-cache checkpoint-cache) #:transparent)
+
+(define assembly-caches (make-weak-hasheq))
+
+;; Incremental reuse only pays for histories long enough to amortize the
+;; prefix/config key work. Short tool batches and single-tool missions stay on
+;; the direct path so provider-visible latency is never regressed.
+(define MIN-INCREMENTAL-HISTORY 8)
+
+(define (prefix-messages? prefix full)
+  (let loop ([p prefix]
+             [f full])
+    (cond
+      [(null? p) #t]
+      [(null? f) #f]
+      [(equal? (message-id (car p)) (message-id (car f))) (loop (cdr p) (cdr f))]
+      [else #f])))
+
+(define (tail-after-prefix prefix full)
+  (let loop ([p prefix]
+             [f full])
+    (if (null? p)
+        f
+        (loop (cdr p) (cdr f)))))
+
+(define (same-assembly-input-key? a b)
+  (and (equal? (assembly-input-key-config-fingerprint a) (assembly-input-key-config-fingerprint b))
+       (eq? (assembly-input-key-ws-object a) (assembly-input-key-ws-object b))
+       (eq? (assembly-input-key-tier-b-count a) (assembly-input-key-tier-b-count b))
+       (eq? (assembly-input-key-tier-c-count a) (assembly-input-key-tier-c-count b))
+       (equal? (assembly-input-key-max-tokens a) (assembly-input-key-max-tokens b))
+       (equal? (assembly-input-key-project-dir a) (assembly-input-key-project-dir b))
+       (same-message-list? (assembly-input-key-ws a) (assembly-input-key-ws b))
+       (eq? (assembly-input-key-task-state a) (assembly-input-key-task-state b))
+       (eq? (assembly-input-key-conclusions a) (assembly-input-key-conclusions b))
+       (equal? (assembly-input-key-ca-options a) (assembly-input-key-ca-options b))
+       (eq? (assembly-input-key-recent-tool-calls a) (assembly-input-key-recent-tool-calls b))
+       (eq? (assembly-input-key-reflection-evt a) (assembly-input-key-reflection-evt b))
+       (eq? (assembly-input-key-state-aware? a) (assembly-input-key-state-aware? b))))
+
+(define (has-compaction-summary? messages)
+  (and (findf (lambda (m) (eq? (message-kind m) 'compaction-summary)) messages) #t))
+
 (define (path-value->string value)
   (cond
     [(path? value) (path->string value)]
     [(string? value) value]
     [else #f]))
+
+(define (assembly-config-fingerprint config)
+  (list (path-value->string (config-repo-root config))
+        (path-value->string (config-planning-root config))
+        (path-value->string (config-project-dir config))
+        (config-tier-b-count config)
+        (config-tier-c-count config)
+        (config-max-tokens config)))
 
 (define (argument-ref arguments key)
   (and (hash? arguments)
@@ -203,10 +286,17 @@
 ;; Return the most recent canonical coordinates proven by successful,
 ;; correlated tool results. Failed or merely requested calls confer no
 ;; authority.
-(define (successful-coordinate-discoveries messages planning-root)
-  (define pending (make-hash))
-  (define latest-authority #f)
-  (define latest-repo #f)
+(define (coordinate-discoveries-from messages
+                                     planning-root
+                                     initial-authority
+                                     initial-repo
+                                     #:pending [initial-pending #f])
+  (define pending
+    (if initial-pending
+        (hash-copy initial-pending)
+        (make-hash)))
+  (define latest-authority initial-authority)
+  (define latest-repo initial-repo)
   (for ([m (in-list messages)])
     (when (eq? (message-role m) 'assistant)
       (for ([part (in-list (message-content m))]
@@ -235,7 +325,11 @@
            (define discovered (absolute-result-path (tool-result-part-content part)))
            (when discovered
              (set! latest-repo discovered))]))))
-  (values latest-authority latest-repo))
+  (values latest-authority latest-repo pending))
+
+(define (successful-coordinate-discoveries messages planning-root)
+  (define-values (authority repo _pending) (coordinate-discoveries-from messages planning-root #f #f))
+  (values authority repo))
 
 (define (recent-tool-result-classes messages)
   (define outcomes
@@ -275,9 +369,9 @@
               (>= (count (lambda (seen) (string=? seen item)) next-history) 3)))
        (loop (cdr remaining) next-history (if crosses? item base-corrected))])))
 
-(define (checkpoint-with-recent-errors checkpoint messages)
-  (define outcomes (recent-tool-result-classes messages))
-  (define-values (episode _corrected) (checkpoint-error-episode outcomes))
+(define (checkpoint-with-recent-errors checkpoint messages #:outcomes [outcomes #f])
+  (define outcome-list (or outcomes (recent-tool-result-classes messages)))
+  (define-values (episode _corrected) (checkpoint-error-episode outcome-list))
   (cond
     [(null? episode) checkpoint]
     [(string=? (last episode) "success") checkpoint]
@@ -287,11 +381,9 @@
      (for/fold ([cp checkpoint]) ([_i (in-range equivalent-count)])
        (checkpoint-set-error cp latest))]))
 
-(define (fresh-operational-checkpoint config messages)
+(define (checkpoint-from-discoveries config authority discovered-repo outcomes)
   (define fallback-repo (path-value->string (config-repo-root config)))
   (define fallback-planning (path-value->string (config-planning-root config)))
-  (define-values (authority discovered-repo)
-    (successful-coordinate-discoveries messages fallback-planning))
   (define discovered-planning
     (and authority
          (let ([parent (path-only (string->path authority))]) (and parent (path->string parent)))))
@@ -309,7 +401,16 @@
     (if authority
         (checkpoint-set-planning-authority with-planning authority)
         with-planning))
-  (checkpoint-with-recent-errors with-authority messages))
+  (checkpoint-with-recent-errors with-authority #f #:outcomes outcomes))
+
+(define (fresh-operational-checkpoint config messages)
+  (define fallback-planning (path-value->string (config-planning-root config)))
+  (define-values (authority discovered-repo)
+    (successful-coordinate-discoveries messages fallback-planning))
+  (checkpoint-from-discoveries config
+                               authority
+                               discovered-repo
+                               (recent-tool-result-classes messages)))
 
 ;; Pure context assembly: no side effects, no session mutation.
 ;; Returns (values assembled-messages hook-result tiered-context).
@@ -321,7 +422,8 @@
                                #:state-aware? [state-aware? #f]
                                #:ca-options [ca-options #f]
                                #:recent-tool-calls [recent-tool-calls '()]
-                               #:reflection-event [reflection-evt #f])
+                               #:reflection-event [reflection-evt #f]
+                               #:session [session #f])
   (define config config-raw)
   ;; An assembled checkpoint may be passed back as history by compatibility
   ;; callers. It is ephemeral: discard it before every fresh assembly.
@@ -329,47 +431,143 @@
   (define tier-b-count (config-tier-b-count config))
   (define tier-c-count (config-tier-c-count config))
   (define max-tokens (config-max-tokens config))
+  (define project-dir (config-project-dir config))
   (define ws (config-working-set config))
-  (define ws-messages-promise
-    (delay
-      (if ws
-          (working-set-resolve-messages ws history message-id)
-          '())))
-  (define ws-messages (force ws-messages-promise))
+  (define ws-messages
+    (if ws
+        (working-set-resolve-messages ws history message-id)
+        '()))
   (define state-aware-enabled
     (or state-aware?
         (current-task-state-aware-assembly?)
         (and ca-options (context-assembly-options-task-state-aware? ca-options))))
-  (define-values (tc hook-result)
+  (define fallback-planning (path-value->string (config-planning-root config)))
+  (define effective-ws-box (box ws-messages))
+  (define cache-key
+    (and session
+         (>= (length history) MIN-INCREMENTAL-HISTORY)
+         (not hook-dispatcher)
+         (not reflection-evt)
+         (assembly-input-key (assembly-config-fingerprint config)
+                             ws
+                             tier-b-count
+                             tier-c-count
+                             max-tokens
+                             project-dir
+                             ws-messages
+                             task-state
+                             conclusions
+                             ca-options
+                             recent-tool-calls
+                             reflection-evt
+                             state-aware-enabled)))
+  (define cached (and cache-key (hash-ref assembly-caches session #f)))
+  (define cache-usable?
+    (and cached
+         (same-assembly-input-key? cache-key (assembly-context-cache-key cached))
+         (prefix-messages? (tiered-context-cache-source (assembly-context-cache-tc-cache cached))
+                           history)
+         (prefix-messages?
+          (checkpoint-context-cache-source (assembly-context-cache-checkpoint-cache cached))
+          history)))
+  (define (make-tc-cache tc ws-to-cache)
+    (tiered-context-cache history
+                          tier-b-count
+                          tier-c-count
+                          ws-to-cache
+                          (has-compaction-summary? history)
+                          tc))
+  (define (apply-cache! key tc-cache cp-cache)
+    (when key
+      (hash-set! assembly-caches session (assembly-context-cache key tc-cache cp-cache))))
+  (define (full-assembly)
+    (define base-box (box #f))
+    (define-values (tc hook-result)
+      (cond
+        ;; v0.76.3: State-aware assembly when enabled (global flag, per-session rollout, or explicit options)
+        [(and state-aware-enabled task-state)
+         (values (build-tiered-context/state-aware history
+                                                   #:tier-b-count tier-b-count
+                                                   #:tier-c-count tier-c-count
+                                                   #:working-set-messages ws-messages
+                                                   #:task-state task-state
+                                                   #:conclusions conclusions
+                                                   #:ca-options ca-options
+                                                   #:recent-tool-calls recent-tool-calls
+                                                   #:project-dir project-dir
+                                                   #:session-config config
+                                                   #:reflection-event reflection-evt
+                                                   #:base-context-box base-box
+                                                   #:effective-ws-box effective-ws-box)
+                 #f)]
+        ;; Standard assembly path
+        [else
+         (build-tiered-context-with-hooks history
+                                          #:hook-dispatcher hook-dispatcher
+                                          #:tier-b-count tier-b-count
+                                          #:tier-c-count tier-c-count
+                                          #:max-tokens max-tokens
+                                          #:working-set-messages ws-messages)]))
+    (define-values (authority discovered-repo pending)
+      (coordinate-discoveries-from history fallback-planning #f #f))
+    (define outcomes (recent-tool-result-classes history))
+    (define checkpoint (checkpoint-from-discoveries config authority discovered-repo outcomes))
+    (define tc-cache (make-tc-cache (or (unbox base-box) tc) (unbox effective-ws-box)))
+    (define cp-cache
+      (checkpoint-context-cache history config authority discovered-repo outcomes pending))
+    (apply-cache! cache-key tc-cache cp-cache)
+    (values tc hook-result tc-cache cp-cache checkpoint))
+  (define-values (tc hook-result _tc-cache _cp-cache checkpoint)
     (cond
-      ;; v0.76.3: State-aware assembly when enabled (global flag, per-session rollout, or explicit options)
-      [(and state-aware-enabled task-state)
-       (define project-dir (config-project-dir config))
-       (define sa-tc
-         (build-tiered-context/state-aware history
-                                           #:tier-b-count tier-b-count
-                                           #:tier-c-count tier-c-count
-                                           #:working-set-messages ws-messages
-                                           #:task-state task-state
-                                           #:conclusions conclusions
-                                           #:ca-options ca-options
-                                           #:recent-tool-calls recent-tool-calls
-                                           #:project-dir project-dir
-                                           #:session-config config
-                                           #:reflection-event reflection-evt))
-       (values sa-tc #f)]
-      ;; Standard assembly path
-      [else
-       (build-tiered-context-with-hooks history
-                                        #:hook-dispatcher hook-dispatcher
-                                        #:tier-b-count tier-b-count
-                                        #:tier-c-count tier-c-count
-                                        #:max-tokens max-tokens
-                                        #:working-set-messages ws-messages)]))
+      [cache-usable?
+       (define tc-cached (assembly-context-cache-tc-cache cached))
+       (define cp-cached (assembly-context-cache-checkpoint-cache cached))
+       (define tail (tail-after-prefix (tiered-context-cache-source tc-cached) history))
+       (define extended-tc
+         (extend-tiered-context tc-cached
+                                tail
+                                #:tier-b-count tier-b-count
+                                #:tier-c-count tier-c-count))
+       (if extended-tc
+           (let ()
+             (define-values (tail-authority tail-repo pending)
+               (coordinate-discoveries-from tail
+                                            fallback-planning
+                                            (checkpoint-context-cache-authority cp-cached)
+                                            (checkpoint-context-cache-repo cp-cached)
+                                            #:pending (checkpoint-context-cache-pending cp-cached)))
+             (define tail-outcomes (recent-tool-result-classes tail))
+             (define all-outcomes
+               (append (checkpoint-context-cache-outcomes cp-cached) tail-outcomes))
+             (define outcomes (take-right all-outcomes (min 8 (length all-outcomes))))
+             (define checkpoint
+               (checkpoint-from-discoveries config tail-authority tail-repo outcomes))
+             (define tc-on-hit
+               (if (and state-aware-enabled task-state)
+                   (build-tiered-context/state-aware history
+                                                     #:tier-b-count tier-b-count
+                                                     #:tier-c-count tier-c-count
+                                                     #:working-set-messages ws-messages
+                                                     #:task-state task-state
+                                                     #:conclusions conclusions
+                                                     #:ca-options ca-options
+                                                     #:recent-tool-calls recent-tool-calls
+                                                     #:project-dir project-dir
+                                                     #:session-config config
+                                                     #:reflection-event reflection-evt
+                                                     #:base-context extended-tc
+                                                     #:effective-ws-box effective-ws-box)
+                   extended-tc))
+             (define new-tc-cache (make-tc-cache extended-tc (unbox effective-ws-box)))
+             (define new-cp-cache
+               (checkpoint-context-cache history config tail-authority tail-repo outcomes pending))
+             (apply-cache! cache-key new-tc-cache new-cp-cache)
+             (values tc-on-hit #f new-tc-cache new-cp-cache checkpoint))
+           (full-assembly))]
+      [else (full-assembly)]))
   ;; Use the tiered-context constructor helper rather than prepending only to
   ;; the provider list. This keeps Tier A telemetry and provider ordering in
   ;; agreement.
-  (define checkpoint (fresh-operational-checkpoint config history))
   (define final-tc
     (tiered-context-with-tier-a tc (inject-checkpoint-message checkpoint (tiered-context-tier-a tc))))
   (values (tiered-context->message-list final-tc) hook-result final-tc))

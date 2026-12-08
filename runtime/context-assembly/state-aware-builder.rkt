@@ -120,7 +120,10 @@
                                           #:ca-options [ca-options #f]
                                           #:session-config [session-config #f]
                                           #:project-dir [project-dir #f]
-                                          #:reflection-event [reflection-event #f])
+                                          #:reflection-event [reflection-event #f]
+                                          #:base-context [base-context #f]
+                                          #:base-context-box [base-context-box #f]
+                                          #:effective-ws-box [effective-ws-box #f])
   ;; Accept both fsm-state structs and bare symbols
   (define state-name (coerce-task-state task-state))
   (define ws-level (and state-name (context-level-for-state state-name 'working-set)))
@@ -334,13 +337,20 @@
           (define tel (cdr injected))
           (trace-cb 'memory-inject (memory-telemetry->jsexpr tel))))))
 
+  ;; Expose the state-adjusted working set so callers reuse the same pins.
+  (when effective-ws-box
+    (set-box! effective-ws-box effective-ws))
   ;; Build base context with adjusted working-set
   (define base-tc
-    (build-tiered-context messages
-                          #:tier-b-count tier-b-count
-                          #:tier-c-count tier-c-count
-                          #:working-set-messages effective-ws
-                          #:trace trace-cb))
+    (or base-context
+        (build-tiered-context messages
+                              #:tier-b-count tier-b-count
+                              #:tier-c-count tier-c-count
+                              #:working-set-messages effective-ws
+                              #:trace trace-cb)))
+  ;; v1.02.04 W2: expose the expensive base partition to the session cache.
+  (when base-context-box
+    (set-box! base-context-box base-tc))
 
   ;; v0.75.6: Prepend state-awareness preamble to tier-a
   ;; v0.78.3 G7: Use budgeted conclusions (not raw) for preamble
@@ -478,10 +488,10 @@
               (format "\n\nProvenance sources (unverified, ~a of ~a, lowest ranked):\n~a"
                       (length top)
                       (length visible-provenance)
-                      (string-join
-                       (for/list ([c (in-list top)])
-                         (format "  - [Source provenance] (unverified) ~a" (task-conclusion-text c)))
-                       "\n"))))))
+                      (string-join (for/list ([c (in-list top)])
+                                     (format "  - [Source provenance] (unverified) ~a"
+                                             (task-conclusion-text c)))
+                                   "\n"))))))
      (define reflection-reminder
        (if (and reflection-event (not worker?))
            "\n\nReminder: You recently received large tool results. Use record_conclusion to save key findings before taking more actions."
