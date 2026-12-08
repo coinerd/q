@@ -60,32 +60,35 @@
   (for/or ([item (in-list spec)])
     (eq? (car item) 'tools)))
 
-;; tool-call content item for one scripted tool call
-(define (tool-call-item name tc i)
+;; Tool-call ids must be unique across provider turns: the harness matches
+;; started/completed events by id, and a repeated id would collapse separate
+;; tool windows into one. `prefix` is the provider call ordinal.
+(define (tool-call-item name tc i prefix)
   (hasheq 'type
           "tool_call"
           'id
-          (format "call-~a-~a" name i)
+          (format "call-~a-~a-~a" name prefix i)
           'name
           (list-ref tc 0)
           'arguments
           (jsexpr->string (list-ref tc 1))))
 
 ;; tool-call stream delta for one scripted tool call
-(define (tool-call-delta tc i)
+(define (tool-call-delta tc i prefix)
   (make-stream-chunk
    #f
    (hasheq 'index
            i
            'id
-           (format "call-~a-~a" 'turn i)
+           (format "call-turn-~a-~a" prefix i)
            'function
            (hasheq 'name (list-ref tc 0) 'arguments (jsexpr->string (list-ref tc 1))))
    #f
    #f))
 
-;; spec->response : turn-spec string? -> (values content usage stop-reason)
-(define (spec->response spec name)
+;; spec->response : turn-spec string? exact-nonnegative-integer?
+;;                 -> (values content usage stop-reason)
+(define (spec->response spec name prefix)
   (define grouped
     (for/list ([item (in-list spec)])
       (cond
@@ -93,12 +96,12 @@
         [(eq? (car item) 'tools)
          (for/list ([tc (in-list (cadr item))]
                     [i (in-naturals)])
-           (tool-call-item name tc i))]
+           (tool-call-item name tc i prefix))]
         [else '()])))
   (values (append* grouped) (spec-usage spec) (if (spec-has-tools? spec) 'tool-calls 'stop)))
 
-;; spec->chunks : turn-spec -> (listof stream-chunk)
-(define (spec->chunks spec)
+;; spec->chunks : turn-spec exact-nonnegative-integer? -> (listof stream-chunk)
+(define (spec->chunks spec prefix)
   (define grouped
     (for/list ([item (in-list spec)])
       (cond
@@ -106,7 +109,7 @@
         [(eq? (car item) 'tools)
          (for/list ([tc (in-list (cadr item))]
                     [i (in-naturals)])
-           (tool-call-delta tc i))]
+           (tool-call-delta tc i prefix))]
         [else '()])))
   (append (append* grouped)
           (list (make-stream-chunk #f
@@ -154,8 +157,9 @@
     (make-provider (lambda () name)
                    (lambda () (hasheq 'streaming #t 'token-counting #t))
                    (lambda (req)
+                     (define prefix (unbox (prov-state-count-box st)))
                      (define spec (next-spec!))
-                     (define-values (content usage stop) (spec->response spec name))
+                     (define-values (content usage stop) (spec->response spec name prefix))
                      (record-usage! st usage)
                      (define t0 (current-inexact-milliseconds))
                      (define resp (make-model-response content usage name stop))
@@ -163,8 +167,9 @@
                      (record-call! st t0 t1)
                      resp)
                    (lambda (req)
+                     (define prefix (unbox (prov-state-count-box st)))
                      (define spec (next-spec!))
-                     (define chunks (spec->chunks spec))
+                     (define chunks (spec->chunks spec prefix))
                      (record-usage! st (spec-usage spec))
                      (define t0 (current-inexact-milliseconds))
                      (generator ()
