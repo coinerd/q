@@ -178,8 +178,9 @@
   (unbox (prov-state-count-box (scripted-provider-state sp))))
 
 (define (provider-wait-ms sp)
-  (for/sum ([r (in-list (unbox (prov-state-records-box (scripted-provider-state sp))))])
-           (hash-ref r 'wait-ms)))
+  (exact->inexact (for/sum ([r
+                             (in-list (unbox (prov-state-records-box (scripted-provider-state sp))))])
+                           (hash-ref r 'wait-ms))))
 
 ;; Records newest-first internally; expose oldest-first.
 (define (provider-call-records sp)

@@ -10,7 +10,9 @@
 ;;   4. runs the mission prompts through the production session loop;
 ;;   5. computes phase metrics: provider-wait vs tool-coverage vs q-local
 ;;      overhead, dispatch latencies, turn gaps, CPU/GC/memory, request and
-;;      token counts, and the deterministic outcome check.
+;;      token counts, and the deterministic outcome check. Provider-wait is
+;;      measured at the provider boundary: for streaming responses it includes
+;;      per-chunk q-side reducer work between generator pulls.
 
 (require racket/file
          racket/format
@@ -67,6 +69,7 @@
       (define name (event-event evt))
       (when (member name
                     '("tool.execution.started" "tool.execution.completed"
+                                               "tool.execution.correlated-completed"
                                                "turn.completed"
                                                "model.stream.completed"
                                                "context.assembled"
@@ -74,13 +77,21 @@
                                                "session.started"
                                                "tool.dispatch.timeout"))
         (define payload (event-payload evt))
+        ;; Typed events serialize camelCase JSON keys; raw session events
+        ;; use the q-internal hyphenated keys. Normalize both here.
+        (define (payload-ref hyphen camel)
+          (and (hash? payload) (hash-ref payload hyphen (hash-ref payload camel #f))))
         (define entry
           (hasheq 'name
                   name
                   'ts
                   (event-time evt)
                   'tool-call-id
-                  (and (hash? payload) (hash-ref payload 'tool-call-id #f))))
+                  (payload-ref 'tool-call-id 'toolCallId)
+                  'tool-name
+                  (payload-ref 'tool-name 'toolName)
+                  'duration-ms
+                  (payload-ref 'duration-ms 'durationMs)))
         (set-box! log-box (cons entry (unbox log-box))))))
   (define (entries)
     (reverse (unbox log-box)))
@@ -182,21 +193,23 @@
 (define (provider-wait-total records)
   (for/sum ([r (in-list records)]) (hash-ref r 'wait-ms)))
 
-;; tool intervals: pair started/completed events positionally (same bus,
-;; ordered delivery, both on the millisecond clock). The completed event
-;; carries duration-ms; the interval is [start, start+duration].
+;; Tool intervals are matched by tool-call-id, not position: completion
+;; order differs from start order in parallel batches. The correlated
+;; completion event carries the authoritative duration-ms.
 (define (tool-intervals events)
   (define starts
-    (for/list ([e (in-list events)]
-               #:when (equal? (hash-ref e 'name) "tool.execution.started"))
-      (hash-ref e 'ts)))
-  (define durations
-    (for/list ([e (in-list events)]
-               #:when (equal? (hash-ref e 'name) "tool.execution.completed"))
-      (hash-ref e 'duration-ms 0)))
-  (for/list ([s (in-list starts)]
-             [d (in-list durations)])
-    (cons s (+ s (max 0 (or d 0))))))
+    (for/hash ([e (in-list events)]
+               #:when (and (equal? (hash-ref e 'name) "tool.execution.started")
+                           (hash-ref e 'tool-call-id #f)))
+      (values (hash-ref e 'tool-call-id) (hash-ref e 'ts))))
+  (for/list ([e (in-list events)]
+             #:when (equal? (hash-ref e 'name) "tool.execution.correlated-completed"))
+    (define id (hash-ref e 'tool-call-id #f))
+    (define start (and id (hash-ref starts id #f)))
+    (define duration (hash-ref e 'duration-ms 0))
+    (if (and start (real? duration))
+        (cons start (+ start (max 0 duration)))
+        (cons 0 0))))
 
 ;; ------------------------------------------------------------
 ;; Mission execution
@@ -326,31 +339,45 @@
   (define cpu1 (current-process-milliseconds))
   (define gc1 (current-gc-milliseconds))
 
-  ;; Outcome validation: expected text must appear in the last final text.
+  ;; Outcome validation: final-texts is newest-first, so the last prompt's
+  ;; text is `car`. Cancellation and spawn workloads get structural checks
+  ;; in addition to the scripted final text.
   (define expected (mission-spec-final-text spec))
-  (define last-text (and (pair? final-texts) (last final-texts)))
-  (define expected-ok?
-    (cond
-      [(not expected) #t]
-      [else (and (string? last-text) (string-contains? last-text expected))]))
-
+  (define last-text (and (pair? final-texts) (car final-texts)))
   (define all-events (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
   (define all-provider-records
     (append* (map (lambda (r) (provider-call-records (hash-ref (unbox r) 'provider))) runtimes)))
+  (define spawn-count
+    (for/sum ([e (in-list all-events)] #:when
+                                       (and (equal? (hash-ref e 'name) "tool.execution.started")
+                                            (equal? (hash-ref e 'tool-name #f) "spawn-subagent")))
+             1))
+  (define text-ok?
+    (cond
+      [(not expected) #t]
+      [else (and (string? last-text) (string-contains? last-text expected))]))
+  (define spawn-ok? (>= spawn-count (mission-spec-expected-min-spawns spec)))
+  (define cancel-ok?
+    (or (not (exact-nonnegative-integer? cancel-after))
+        (<= (length all-provider-records) (+ cancel-after 2))))
+  (define expected-ok? (and text-ok? spawn-ok? cancel-ok?))
 
   (define metrics
-    (compute-metrics name
-                     round
-                     all-events
-                     all-provider-records
-                     mission-start
-                     mission-end
-                     init-ms
-                     (hash-ref (unbox (car runtimes)) 'resume-ms)
-                     (- cpu1 cpu0)
-                     (- gc1 gc0)
-                     expected-ok?
-                     last-text))
+    (compute-metrics
+     name
+     round
+     all-events
+     all-provider-records
+     mission-start
+     mission-end
+     init-ms
+     (hash-ref (unbox (car runtimes)) 'resume-ms)
+     (- cpu1 cpu0)
+     (- gc1 gc0)
+     (for/sum ([r (in-list runtimes)]) (provider-input-tokens (hash-ref (unbox r) 'provider)))
+     (for/sum ([r (in-list runtimes)]) (provider-output-tokens (hash-ref (unbox r) 'provider)))
+     expected-ok?
+     last-text))
   (unless keep-dirs?
     (for ([r (in-list runtimes)])
       (with-handlers ([exn:fail? (lambda (_) (void))])
@@ -371,6 +398,8 @@
                          resume-ms
                          cpu-ms
                          gc-ms
+                         input-tokens
+                         output-tokens
                          expected-ok?
                          final-text)
   (define tool-starts
@@ -403,6 +432,10 @@
           tool-coverage
           'tool-count
           (length intervals)
+          'provider-input-tokens
+          input-tokens
+          'provider-output-tokens
+          output-tokens
           'q-local-overhead-ms
           (- total-wall provider-wait tool-coverage)
           'dispatch-latency-mean-ms
@@ -410,17 +443,13 @@
           'dispatch-latency-p50-ms
           (median dispatch-lat)
           'dispatch-latency-max-ms
-          (if (null? dispatch-lat)
-              #f
-              (apply max dispatch-lat))
+          (let ([reals (filter real? dispatch-lat)]) (and (pair? reals) (apply max reals)))
           'turn-gap-mean-ms
           (mean gaps)
           'turn-gap-p50-ms
           (median gaps)
           'turn-gap-max-ms
-          (if (null? gaps)
-              #f
-              (apply max gaps))
+          (let ([reals (filter real? gaps)]) (and (pair? reals) (apply max reals)))
           'turn-gaps-ms
           gaps
           'cpu-ms

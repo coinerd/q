@@ -34,6 +34,7 @@
 ;;                   then resume by id and run the rest
 ;; cancel-after-tool-events — #f or n: cancel the token after n tool starts
 ;; final-text      — exact expected final assistant text (determinism check)
+;; expected-min-spawns — structural assertion for subagent workloads
 (struct mission-spec
         (name description
               max-iterations
@@ -43,7 +44,8 @@
               prompts
               resume?
               cancel-after-tool-events
-              final-text)
+              final-text
+              expected-min-spawns)
   #:transparent)
 
 ;; ------------------------------------------------------------
@@ -131,18 +133,22 @@
 ;; script for a spawn mission: parent spawns one child per turn, children
 ;; answer in a single text turn (sequential, deterministic).
 (define (spawn-script n dir)
+  ;; Each spawn response is followed by a separate pure-text response for
+  ;; the child. A provider response merges all of its items into one turn,
+  ;; so combining the tool call and child text would halve the child count.
   (define turns
-    (for/list ([i (in-range n)])
-      (list (list 'tools
-                  (list (list "spawn-subagent"
-                              (hasheq 'task
-                                      (format "Child task ~a: read NOTES.md and summarize." i)
-                                      'max-turns
-                                      1))))
-            (usage 250)
-            ;; child's single turn: text answer (consumed right after the spawn)
-            (list 'text (format "Child ~a done: notes summarize the service API." i))
-            (usage 250))))
+    (append-map
+     (lambda (i)
+       (list (list (list 'tools
+                         (list (list "spawn-subagent"
+                                     (hasheq 'task
+                                             (format "Child task ~a: read NOTES.md and summarize." i)
+                                             'max-turns
+                                             1))))
+                   (usage 250))
+             (list (list 'text (format "Child ~a done: notes summarize the service API." i))
+                   (usage 250))))
+     (range n)))
   (append turns
           (list (list (list 'text (format "Spawn mission complete: ~a children finished." n))
                       (usage 250)))))
@@ -176,7 +182,8 @@
                        prompts
                        [resume? #f]
                        [cancel-after #f]
-                       [final-text #f])
+                       [final-text #f]
+                       [expected-min-spawns 0])
   (mission-spec name
                 description
                 max-iterations
@@ -186,7 +193,8 @@
                 prompts
                 resume?
                 cancel-after
-                final-text))
+                final-text
+                expected-min-spawns))
 
 (define (all-workload-names)
   '(turns-10 turns-50
@@ -269,7 +277,8 @@
                     (list "Delegate the notes summary to two subagents, then report.")
                     #f
                     #f
-                    "Spawn mission complete: 2 children finished.")]
+                    "Spawn mission complete: 2 children finished."
+                    2)]
     [(subagents-4)
      (mission-spec* 'subagents-4
                     "Sequential multi-agent mission with 4 subagents"
@@ -280,7 +289,8 @@
                     (list "Delegate the notes summary to four subagents, then report.")
                     #f
                     #f
-                    "Spawn mission complete: 4 children finished.")]
+                    "Spawn mission complete: 4 children finished."
+                    4)]
     [(subagents-8)
      (mission-spec* 'subagents-8
                     "Sequential multi-agent mission with 8 subagents"
@@ -291,7 +301,8 @@
                     (list "Delegate the notes summary to eight subagents, then report.")
                     #f
                     #f
-                    "Spawn mission complete: 8 children finished.")]
+                    "Spawn mission complete: 8 children finished."
+                    8)]
     [(growing-context-30)
      (mission-spec* 'growing-context-30
                     "30-turn mission with monotonically growing context"
@@ -338,7 +349,7 @@
                     "Repository modification and verification complete.")]
     [(concurrent-2)
      (mission-spec* 'concurrent-2
-                    "Two concurrent sessions, four interleaved prompts"
+                    "Two independent sessions, four round-robin prompts (responsiveness probe)"
                     12
                     #f
                     setup-notes-project
