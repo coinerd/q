@@ -4,8 +4,8 @@
 ;; @suite default
 ;; @boundary unit
 
-;; v1.02.04 W2: incremental context assembly must be observationally identical
-;; to a full assembly for growing, branching, and compacted histories.
+;; W2: incremental context assembly must be observationally identical to a full
+;; assembly for growing, branching, and compacted histories.
 
 (require rackunit
          racket/list
@@ -31,7 +31,8 @@
                   text-part?
                   text-part-text)
          (only-in "../runtime/working-set.rkt" make-working-set working-set-add!)
-         (only-in "../util/hook-types.rkt" hook-pass))
+         (only-in "../util/hook-types.rkt" hook-pass)
+         (only-in "../util/version.rkt" q-version))
 
 (define (msg id role kind parts [parent-id #f])
   (make-message id parent-id role kind parts 0 (hasheq)))
@@ -46,7 +47,7 @@
         'message
         (list (make-tool-call-part (string-append "call-" id)
                                    "read"
-                                   (hasheq 'path "/repo/.planning/PLAN-v1.02.04.md"))))
+                                   (hasheq 'path (format "/repo/.planning/PLAN-v~a.md" q-version)))))
    (msg (string-append "result-" id)
         'tool
         'tool-result
