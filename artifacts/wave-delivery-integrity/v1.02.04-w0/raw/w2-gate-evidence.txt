@@ -1,0 +1,34 @@
+v1.02.04 W2 gate evidence
+wave: W2 (#10190, PR #10194) — incremental context assembly
+baseline: 5c489c47b74dae78e17a6c93729d2238bd3f38b8 (v1.02.03 tip)
+reviewed content head: 11c3144a1021de2237db9a71f2e0734268654ec8
+CI head: decc0414f845c83da85ed7368801ed6c74db2200 (derived metadata added;
+content tree identical to reviewed head)
+review: APPROVED at exact content head and at the derived-metadata head
+merge SHA: 7b505d97d01e5137dfc849f6ae06bef855fd9811 (squash)
+
+Frozen gates G11-G14:
+  turns-100 q-local p50        28224.9 ms -> 13034.7 ms  ratio 0.462  PASS
+  turns-50 q-local p50          4003.1 ms ->  2346.0 ms  ratio 0.586  PASS
+  growing-context-30 wall      1502.7 ms ->  1055.8 ms  ratio 0.703  PASS
+  resume wall                   209.1 ms ->   182.0 ms  ratio 0.870  PASS
+  subagents-2/4/8 wall ratios            0.963 / 1.027 / 0.854     PASS
+  turns-10/tools-seq/tools-par  0.582 / 0.956 / 0.963               PASS
+  cancel/repo-edit wall         1.051 / 1.035                       PASS
+  concurrent-2 wall             1.101 official; focused recheck 0.805 (short
+                                histories never engage the cache)
+  VmHWM max                     596724 -> 618572 KB, ratio 1.037     PASS
+
+Exactness: session-scoped weak cache keyed by a stable config/working-set
+fingerprint plus stable message-id prefixes; unchanged prefixes reuse base
+tiers and checkpoint coordinate state and assemble only the new tail; forks,
+compaction, tier-count/working-set changes, short histories, hooks and
+reflection events fall back to the exact full path. Working-set records remain
+in the regular pool, state-aware effective working sets are cached, pending
+checkpoint discoveries cross the boundary, and GSD pins are deduplicated to
+match full Tier A.
+
+Focused verification: 11 incremental tests; 101-test impact set; 243-test
+./qt quick --changed HEAD impact run; release-prep --verify-derived OK.
+
+Full record: .planning/v10204-research/results/w2-evidence.md.

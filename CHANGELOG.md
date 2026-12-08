@@ -1,3 +1,93 @@
+## v1.02.04 — 2026-12-08
+
+Released 2026-12-08.
+
+> v1.02.04: tracked as release milestone #910. Delivers measured agent
+> execution and orchestration efficiency for complete autonomous coding
+> missions. A reproducible in-repo mission harness established the frozen
+> baseline and attributed the dominant integrated cost to repeated full-history
+> context assembly. W1 per-message derived-fact memoization was rejected by its
+> own paired evidence; W2 incremental context assembly reuses unchanged history
+> prefixes through a session-scoped bounded cache and falls back to the exact
+> full path on every fork, compaction, configuration, working-set, hook or
+> reflection change. G4's historical absolute targets remain unmet and are
+> reported unchanged.
+
+### User-Visible Changes
+
+- Long autonomous missions do substantially less q-local work per turn. In the
+  frozen 5-round paired mission benchmark, `turns-100` q-local overhead drops
+  from 28224.9 ms to 13034.7 ms (0.462×) and wall time from 28299.5 ms to
+  13115.1 ms (0.463×); `turns-50` q-local drops from 4003.1 ms to 2346.0 ms
+  (0.586×).
+- Growing-context missions improve from 1502.7 ms to 1055.8 ms wall (0.703×)
+  and from 1353.1 ms to 900.7 ms q-local (0.666×). Provider wait, tool results,
+  mission outcomes and terminal-state semantics are unchanged.
+- Short missions, tool batches, subagents, resume, cancellation, repository
+  edits and two concurrent sessions stay within their frozen no-regression
+  gates; the incremental path is deliberately bypassed for histories shorter
+  than eight messages.
+
+### Features
+
+- `q/benchmarks/mission/`: deterministic scripted-provider mission harness with
+  13 representative workloads, provider-wait/tool-coverage/q-local accounting,
+  CPU/GC/VmHWM measurement, deterministic outcome checks and a `--compare`
+  ratio CLI. This is the reproducible evidence source for the frozen gates.
+- `runtime/context-assembly/turn-context.rkt`: session-scoped weak assembly
+  cache keyed by a stable configuration/working-set fingerprint and history
+  prefixes compared by stable message id. Prefix hits reuse the tiered context
+  and checkpoint coordinate state and assemble only the new tail.
+- `runtime/context-assembly/context-floor.rkt`: exact tail extension that keeps
+  working-set records in the regular pool, rebuilds dynamic tier counts and
+  provider ordering over the assembled history, and deduplicates GSD pins to
+  match the full builder exactly.
+- `runtime/context-assembly/state-aware-builder.rkt`: reports the state-adjusted
+  working set so cached and fresh paths use the same effective working set.
+
+### Bug Fixes
+
+- None. This release is a measured performance delivery with no behavior change.
+
+### Breaking / Behavior Changes
+
+- None. Assembled message lists, provider request counts and ordering, tool
+  results, session persistence bytes, event ordering and final outcomes are
+  exact-equivalent to v1.02.03 for equivalent missions. Every cache invalidation
+  case falls back to the unchanged full assembly path.
+
+### Migration Notes
+
+- No migration is required. Existing sessions and checkpoints remain valid; the
+  new assembly cache is derived state keyed to the live session and is discarded
+  on any unsafe change.
+
+### Testing
+
+- W0: 13/13 mission workloads pass in every baseline round; independent review
+  APPROVED at exact heads; protected CI 18/18 before merge.
+- W1: focused tests passed but paired runs were 1.06×–1.20× slower than the
+  immediate baseline; the code was rejected and is not released.
+- W2: 11 incremental exactness/regression tests, 101-test focused impact set,
+  243-test `./qt quick --changed HEAD` impact run, independent review APPROVED
+  after two REQUEST_CHANGES cycles, protected CI 18/18 on the exact reviewed
+  content. Official paired evidence and resource bounds are recorded in
+  `results/w2-evidence.md`.
+- Frozen gates G11–G15 are mapped in `.planning/VALIDATION-V1.02.04.md`;
+  G1–G10 and the coverage manifest are unchanged.
+
+### Operational / Release
+
+- Version-derived artifacts are synchronized to v1.02.04 with the one-operation
+  `release-prep --regenerate-derived` / `--verify-derived` workflow; the
+  changelog, README metrics, docs version references, tier matrix, quick
+  admission pins and wave-integrity registers are regenerated and verified.
+- Comprehensive verification remains activated as the authoritative policy;
+  production selective verification, D5 adoption and CL5 research workflows
+  remain not activated. No scheduler state was activated by this release.
+- Release workflow, asset digests, provenance and milestone closure are
+  verified from GitHub state after publication.
+
 ## v1.02.03 — 2026-12-08
 
 Released 2026-12-08.

@@ -1,0 +1,31 @@
+{
+ "artifacts": [
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w5/raw/w1-gate-evidence.txt",
+   "sha256": "672a4dfc1068c39d98e188f445d98bdfc93e66653fad82cf475ff72ead88ef2d"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w5/raw/w2-gate-evidence.txt",
+   "sha256": "2faccb57e0b7c5aef29ad2c737d7b8ec8c2c0d2ac13c94816bbc7f0d32bf9c84"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w5/raw/w3-gate-evidence.txt",
+   "sha256": "8240424f5096720a8b4a338f97471c7c56257c8900667a5b5fcb9223bff70827"
+  }
+ ],
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; byte-identity required for the current wave",
+  "provenance-heads": "current-wave head/sha/commit/tree fields must resolve and be ancestors of the wave tip",
+  "sha256sums-binding": "per-line digest comparison plus directory coverage"
+ },
+ "generator": {
+  "path": "artifacts/wave-delivery-integrity/v1.02.04-w5/raw/matrix-gen.py",
+  "sha256": "d870f6b041f748c860d0af7bbcc1a837527f1a392d38776cd17d7e2d8ea584d7"
+ },
+ "issue": 10191,
+ "milestone": 910,
+ "plan": "96ff1ea7467a2edad72106b6429beba55e7919b04bbda6c422e7f0b088fc8a68",
+ "recorded-head": "7b505d97d01e5137dfc849f6ae06bef855fd9811",
+ "schema": "artifact-provenance-matrix/1",
+ "wave": "W5"
+}

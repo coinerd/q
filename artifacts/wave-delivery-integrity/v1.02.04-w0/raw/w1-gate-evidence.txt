@@ -1,0 +1,18 @@
+v1.02.04 W1 gate evidence
+wave: W1 (#10189, no PR/merge) — turn-local memoization of per-message
+derived facts
+baseline: 5c489c47b74dae78e17a6c93729d2238bd3f38b8 (v1.02.03 tip)
+status: REJECTED by paired evidence; no code released
+
+A bounded weak-hash per-message facts cache was implemented and wired into
+gsd-progress-message?, successful-coordinate-discoveries and
+recent-tool-result-classes. Focused tests passed, but interleaved same-host
+runs were consistently SLOWER than the immediate baseline: full wiring 32.55 s
+vs 29.08 s p50 on turns-100 (1.12x), progress-only wiring 38.10 s vs 31.64 s
+(1.20x). Lock-free hits and removal of contract wrappers did not recover the
+loss: the cache still visited every message every turn, replacing cheap scans
+with hash/lifetime overhead on live-session objects.
+
+Verdict: candidate rejected under its own evidence bar. The module and its
+tests are not in the release. Full record:
+.planning/v10204-research/results/w1-rejection.md.
