@@ -1,0 +1,80 @@
+{
+ "artifacts": [
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w0/raw/plan-failure-mode-register.txt",
+   "sha256": "f49652f6a644dca0d6f910e638a82a3a4def1bd0ac577ca6534bc7a681fe5d7d"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w0/raw/r1-integration-evidence.txt",
+   "sha256": "bb8db58297734f7aa3232a57de87109c72aea56d43a579a2fd495b2a17571a9c"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w0/raw/w1-gate-evidence.txt",
+   "sha256": "672a4dfc1068c39d98e188f445d98bdfc93e66653fad82cf475ff72ead88ef2d"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w0/raw/w2-gate-evidence.txt",
+   "sha256": "2faccb57e0b7c5aef29ad2c737d7b8ec8c2c0d2ac13c94816bbc7f0d32bf9c84"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.02.04-w0/raw/w3-gate-evidence.txt",
+   "sha256": "8240424f5096720a8b4a338f97471c7c56257c8900667a5b5fcb9223bff70827"
+  }
+ ],
+ "baseline": "5c489c47b74dae78e17a6c93729d2238bd3f38b8",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G4 historical absolute targets remain unmet and are reported as such; G11-G15 are mapped in VALIDATION-V1.02.04.md",
+  "merge-evidence": "each released wave must have a green CI head and a squash-merge SHA"
+ },
+ "milestone": 910,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.02.04",
+ "waves": [
+  {
+   "ci": "18/18",
+   "head": "eafc06f2aa3b0b8ae4e82d0842215ccbaaab6125",
+   "issue": 10188,
+   "merge": "cee65de2c22a1e1eb83a455dd3dda032ba18b507",
+   "pr": 10193,
+   "review": "APPROVED",
+   "wave": "W0"
+  },
+  {
+   "ci": "n/a",
+   "head": null,
+   "issue": 10189,
+   "merge": null,
+   "pr": null,
+   "review": "REJECTED",
+   "wave": "W1"
+  },
+  {
+   "ci": "18/18",
+   "head": "decc0414f845c83da85ed7368801ed6c74db2200",
+   "issue": 10190,
+   "merge": "7b505d97d01e5137dfc849f6ae06bef855fd9811",
+   "pr": 10194,
+   "review": "APPROVED",
+   "wave": "W2"
+  },
+  {
+   "ci": "n/a",
+   "head": null,
+   "issue": 10192,
+   "merge": null,
+   "pr": null,
+   "review": "NOT NEEDED",
+   "wave": "W3"
+  },
+  {
+   "ci": "pending",
+   "head": null,
+   "issue": 10191,
+   "merge": null,
+   "pr": null,
+   "review": "pending",
+   "wave": "R1"
+  }
+ ]
+}

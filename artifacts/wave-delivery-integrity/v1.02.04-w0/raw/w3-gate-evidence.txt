@@ -1,0 +1,12 @@
+v1.02.04 W3 gate evidence
+wave: W3 (#10192, no PR/merge) — evidence-gated residual reductions
+status: CLOSED AS NOT NEEDED
+
+The wave was opened conditionally: adopt per-prompt build-index! incrementalization
+or residual state-aware extras only if W2 left G11/G13 unmet or showed a remaining
+hot cell of at least 10% of a representative mission's q-local time.
+
+W2 met G11-G14: turns-100 q-local ratio 0.462, turns-50 0.586,
+growing-context-30 wall 0.703, subagents all within 1.10x, resume 0.870,
+VmHWM 1.037x. No residual hot cell above the evidence bar was adopted. Issue
+#10192 was closed with the paired evidence and no W3 code is released.

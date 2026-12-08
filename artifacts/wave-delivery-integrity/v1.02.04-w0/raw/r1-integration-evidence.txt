@@ -1,0 +1,21 @@
+v1.02.04 R1/W4 integration evidence — STATUS: IN PROGRESS
+
+This register was created during W4 integrated qualification. The milestone
+wave record currently carries ci=pending, merge=null, pr=null and
+review=pending for R1/W4; this file records the integration plan and the
+already-final W0/W2 evidence before the release PR is merged.
+
+Integration sources already captured:
+  - W0 PR #10193: reviewed head eafc06f2aa3b0b8ae4e82d0842215ccbaaab6125,
+    CI 18/18, merge cee65de2c22a1e1eb83a455dd3dda032ba18b507.
+  - W2 PR #10194: reviewed content head 11c3144a1021de2237db9a71f2e0734268654ec8,
+    CI/delivery head decc0414f845c83da85ed7368801ed6c74db2200, APPROVED, merged
+    as 7b505d97d01e5137dfc849f6ae06bef855fd9811.
+  - Official paired benchmark record:
+    .planning/v10204-research/results/w2-paired-final2/ (5 interleaved rounds).
+  - Gate mapping: .planning/VALIDATION-V1.02.04.md.
+
+Remaining R1 steps: protected CI 18/18 on the exact reviewed W2 delivery head,
+stage2 merge and exact merge-SHA CI check, version-derived artifact regeneration
+and verification, protected CI 18/18 on the release head, release workflow 9/9,
+asset/provenance verification, milestone #910 closure and HANDOFF update.
