@@ -31,8 +31,9 @@ Released 2026-12-09.
   tail; preserve exact selection, join order, 200-character truncation and `#f`
   for `n=0`.
 - `benchmarks/mission/`: deterministic request-addressed provider responses,
-  200/400-turn workloads, a raised consecutive-tool cap for long probes only,
-  and a bounded provider-failure characterization harness.
+  200/400-turn workloads, a mission-benchmark consecutive-tool cap raised to
+  1000 so long probes can complete, and a bounded provider-failure
+  characterization harness.
 
 ## v1.02.04 — 2026-12-08
 
