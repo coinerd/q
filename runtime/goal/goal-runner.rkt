@@ -24,6 +24,7 @@
                   evaluation-result?
                   evaluation-result-achieved?
                   evaluation-result-reason
+                  evaluation-result-model-used
                   evaluation-result-token-cost
                   check-result?
                   check-result-label
@@ -67,7 +68,15 @@
          current-goal-session-log-path
          current-simulated-prompt-sink
          current-repo-base-sha
-         current-working-tree-hash)
+         current-working-tree-hash
+         stale-success-downgrade-reason)
+
+;; v1.02.06 W1 (issue #10206): stable reason prefix recorded when a
+;; stale-evidence turn downgrades an optimistic evaluator success. The
+;; fixed string lets the no-progress detector terminate the loop when every
+;; turn is downgraded for the same reason.
+(define stale-success-downgrade-reason
+  "re-verification required: stale verification evidence was injected and no deterministic check ran this turn")
 
 ;; v0.99.78 W6: test instrumentation for simulated prompts. Default is a
 ;; no-op; production behavior is unchanged.
@@ -368,12 +377,13 @@
   ;; moved since capture), inject a re-verify instruction into this turn so
   ;; the agent re-runs verification on the current code state instead of
   ;; accepting the old result.
+  ;; v1.02.06 W1 (#10206): the injected instruction list is also consulted
+  ;; after evaluation — see stale-success-downgrade-reason below.
+  (define stale-instrs (stale-evidence-instructions))
   (define prompt-with-evidence-guidance
-    (let ()
-      (define stale-instrs (stale-evidence-instructions))
-      (if (null? stale-instrs)
-          prompt
-          (string-append prompt "\n\n" (string-join stale-instrs "\n")))))
+    (if (null? stale-instrs)
+        prompt
+        (string-append prompt "\n\n" (string-join stale-instrs "\n"))))
   ;; Run the prompt through the agent, bounded by the wall-clock turn cap
   ;; (G-4 v0.99.78). The prompt fn runs in a worker thread under a private
   ;; custodian so a blocking tool call cannot stall the loop forever: on
@@ -440,7 +450,7 @@
   ;; bound the goal-loop froze for 600s+ per evaluation (observed live).
   ;; G-4 (W0): on turn timeout, record a synthetic not-achieved evaluation
   ;; instead of evaluating an empty transcript.
-  (define eval-result
+  (define raw-eval-result
     (cond
       [turn-timed-out?
        (make-evaluation-result #:achieved? #f
@@ -493,6 +503,20 @@
             (make-evaluation-result #:achieved? #f
                                     #:reason (format "evaluator timeout after ~a s" eval-timeout-secs)
                                     #:model-used evaluator-model)]))]))
+  ;; v1.02.06 W1 (issue #10206): stale-evidence success guard. When a
+  ;; re-verify instruction was injected this turn AND no deterministic
+  ;; check ran this turn, an optimistic evaluator verdict cannot confirm
+  ;; success on the current code state: downgrade it to not achieved
+  ;; with a re-verification reason. Token/model accounting is preserved;
+  ;; fresh check evidence captured this turn keeps the success valid.
+  (define eval-result
+    (if (and (pair? stale-instrs) (null? check-results) (evaluation-result-achieved? raw-eval-result))
+        (make-evaluation-result #:achieved? #f
+                                #:reason stale-success-downgrade-reason
+                                #:check-results check-results
+                                #:model-used (evaluation-result-model-used raw-eval-result)
+                                #:token-cost (evaluation-result-token-cost raw-eval-result))
+        raw-eval-result))
 
   ;; Emit goal.evaluated
   (on-event 'goal-evaluated
