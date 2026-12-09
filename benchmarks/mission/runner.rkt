@@ -32,6 +32,7 @@
                   make-cancellation-token
                   cancel-token!)
          (only-in "../../util/event/event-bus.rkt" make-event-bus subscribe!)
+         (only-in "../../util/iteration/decision.rkt" current-max-consecutive-tool-calls)
          (only-in "../../util/event/event.rkt"
                   event?
                   event-event
@@ -320,7 +321,8 @@
     (define rtd (list-ref runtimes (modulo pi concurrent)))
     (define p-start (current-inexact-milliseconds))
     (define-values (_rt-next result)
-      (parameterize ([current-directory project])
+      (parameterize ([current-directory project]
+                     [current-max-consecutive-tool-calls 1000])
         (run-prompt! (hash-ref (unbox rtd) 'rt) prompt)))
     (define p-end (current-inexact-milliseconds))
     (set! final-texts (cons (extract-result-text result) final-texts))
