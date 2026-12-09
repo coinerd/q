@@ -296,8 +296,8 @@ q/
 | Metric | Value |
 |--------|-------|
 | Test files | 1756 |
-| Source modules | 1035 |
-| Source lines | 262768 |
+| Source modules | 1036 |
+| Source lines | 262913 |
 | Test lines | 384484 |
 | Test assertions | 55419 |
 | Tests passing | 5835+ | `racket scripts/run-tests.rkt` results |
