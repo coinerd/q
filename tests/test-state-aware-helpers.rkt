@@ -95,7 +95,7 @@
    (define msgs (list (make-text-message 'assistant "only one")))
    (define result (extract-recent-text msgs 10))
    (check-true (string-contains? result "only one")))
- (test-case "v1.02.05 W1: only the trailing N role messages contribute text"
+ (test-case "W1: only the trailing N role messages contribute text"
    (define msgs
      (list (make-text-message 'assistant "oldest")
            (make-text-message 'system "ignored")
@@ -105,8 +105,8 @@
    (check-true (string-contains? result "second-newest"))
    (check-true (string-contains? result "newest"))
    (check-false (string-contains? result "oldest")))
- (test-case "v1.02.05 W1: tail extraction is byte-identical to the original semantics"
-   ;; Differential check against the pre-v1.02.05 implementation. The original
+ (test-case "W1: tail extraction is byte-identical to the original semantics"
+   ;; Differential check against the pre-fix implementation. The original
    ;; took the reversed (newest-first) tail, so order and the ". " separator
    ;; are part of the observable provider payload and must not drift.
    (define (reference-extract messages n)
@@ -136,7 +136,7 @@
      (check-equal? (extract-recent-text msgs n)
                    (reference-extract msgs n)
                    (format "byte-exact tail extraction for n=~a" n))))
- (test-case "v1.02.05 W1: long histories do not scan messages outside the tail"
+ (test-case "W1: long histories do not scan messages outside the tail"
    ;; The earlier implementation materialised text for every assistant/user
    ;; message before taking the last N, making every incremental assembly
    ;; linear in total history length. 200k shared messages with 500-char text
