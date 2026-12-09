@@ -35,6 +35,43 @@ Released 2026-12-09.
   1000 so long probes can complete, and a bounded provider-failure
   characterization harness.
 
+### Bug Fixes
+
+- None. The W1 fix removes history-proportional text materialization from the
+  incremental cache-hit path without changing the exact assembled output.
+
+### Breaking / Behavior Changes
+
+- None. The newest-first tail order, `". "` separator, 200-character truncation,
+  `#f` for `n=0` and negative-`n` guard are byte-exact against the prior
+  implementation. Provider payloads, message order, dynamic tiers, working set,
+  GSD pins, reflection, checkpoints and final outcomes are unchanged.
+
+### Migration Notes
+
+- No migration is required. Existing sessions and checkpoints remain valid; the
+  change is internal to incremental context assembly and falls back to the
+  unchanged full path on every invalidation.
+
+### Testing
+
+- W0: corrected 13-workload × 5-round baseline and deterministic provider-failure
+  characterization; all benchmark rounds `ok`.
+- W1: failing-first work-bound and byte-exact differential tests, 129/129 focused
+  tests, paired 5-round mission benchmark, and a contention-free short-workload
+  recheck (maximum wall ratio 1.082×).
+- Independent exact-head reviewer APPROVED all three final heads after a first
+  round caught and corrected a newest-first ordering regression.
+- `racket scripts/release-prep.rkt --verify-derived` is green and idempotent.
+  Mandatory protected CI is the final merge gate.
+
+### Operational / Release
+
+- Version surfaces, README status/metrics, workflow pins, quick-admission hashes,
+  tier-ownership matrix and wave-integrity registers are synchronized to
+  v1.02.05. Resume-restoration and provider-resilience production changes were
+  deliberately not activated because no failure was demonstrated.
+
 ## v1.02.04 — 2026-12-08
 
 Released 2026-12-08.
