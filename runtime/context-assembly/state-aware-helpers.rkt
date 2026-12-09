@@ -84,7 +84,7 @@
         ;; every incremental assembly pay for the whole history. The bounded
         ;; queue still walks the history (cheap role checks) but only
         ;; materialises text for the selected tail, preserving the original
-        ;; oldest-to-newest join order.
+        ;; newest-first join order.
         ;; acc is oldest-first; append the new message and drop the oldest
         ;; once the bounded window is full.
         (define selected-tail
@@ -96,7 +96,10 @@
             (if (< count n)
                 (values (append acc (list m)) (add1 count))
                 (values (append (cdr acc) (list m)) count))))
-        (define recent (map recent-message-text selected-tail))
+        ;; The original implementation took the tail from (reverse messages),
+        ;; so the joined text is newest-first. Reverse the oldest-first queue
+        ;; here to preserve that exact provider-visible ordering.
+        (define recent (map recent-message-text (reverse selected-tail)))
         (define joined (string-join (filter (lambda (s) (> (string-length s) 0)) recent) ". "))
         (if (> (string-length joined) 0)
             (substring joined 0 (min (string-length joined) 200))

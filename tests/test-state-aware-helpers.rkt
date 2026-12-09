@@ -17,7 +17,12 @@
                   text-part
                   text-part?
                   text-part-text)
-         (only-in "../util/message/message.rkt" make-message message-id message-role message-content)
+         (only-in "../util/message/message.rkt"
+                  make-message
+                  message?
+                  message-id
+                  message-role
+                  message-content)
          (only-in "../runtime/context-assembly/task-conclusion.rkt"
                   task-conclusion
                   task-conclusion?
@@ -100,6 +105,37 @@
    (check-true (string-contains? result "second-newest"))
    (check-true (string-contains? result "newest"))
    (check-false (string-contains? result "oldest")))
+ (test-case "v1.02.05 W1: tail extraction is byte-identical to the original semantics"
+   ;; Differential check against the pre-v1.02.05 implementation. The original
+   ;; took the reversed (newest-first) tail, so order and the ". " separator
+   ;; are part of the observable provider payload and must not drift.
+   (define (reference-extract messages n)
+     (define assistant-msgs
+       (for/list ([m (in-list messages)]
+                  #:when (and (message? m) (memq (message-role m) '(assistant user))))
+         (define content-parts (message-content m))
+         (for/fold ([acc ""])
+                   ([part (in-list (if (list? content-parts)
+                                       content-parts
+                                       '()))])
+           (if (text-part? part)
+               (string-append acc (if (string=? acc "") "" " ") (text-part-text part))
+               acc))))
+     (define recent (take (reverse assistant-msgs) (min n (length assistant-msgs))))
+     (define joined (string-join (filter (lambda (s) (> (string-length s) 0)) recent) ". "))
+     (if (> (string-length joined) 0)
+         (substring joined 0 (min (string-length joined) 200))
+         #f))
+   (define msgs
+     (list (make-text-message 'assistant (make-string 250 #\x))
+           (make-text-message 'system "ignored")
+           (make-text-message 'user "")
+           (make-text-message 'assistant "second-newest")
+           (make-text-message 'user "newest")))
+   (for ([n '(0 1 2 3 10)])
+     (check-equal? (extract-recent-text msgs n)
+                   (reference-extract msgs n)
+                   (format "byte-exact tail extraction for n=~a" n))))
  (test-case "v1.02.05 W1: long histories do not scan messages outside the tail"
    ;; The earlier implementation materialised text for every assistant/user
    ;; message before taking the last N, making every incremental assembly
