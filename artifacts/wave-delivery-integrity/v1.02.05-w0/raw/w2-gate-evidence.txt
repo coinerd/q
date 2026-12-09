@@ -1,0 +1,15 @@
+v1.02.05 W2 / G18 resume non-regression
+=======================================
+
+No W2 production change was selected. Mapping in V1.02.05-RESEARCH.md found no
+demonstrated repeated full-history restoration defect: session-lifecycle.rkt
+reopens the session and the incremental cache is session-scoped.
+
+Corrected r0 (5 rounds)          W1 candidate (5 rounds)
+resume-continue wall p50         230.7 ms                 227.0 ms
+resume-continue q-local p50      217.4 ms                 216.8 ms
+resume-continue gap p50           16.9 ms                  15.3 ms
+
+All rounds status ok; outcome and index bytes unchanged. G18 acceptance is
+non-regression (the stricter 196.1 ms target applies only if a W2 change is
+selected), so G18 PASS.

@@ -1,3 +1,77 @@
+## v1.02.05 — 2026-12-09
+
+Released 2026-12-09.
+
+> v1.02.05: tracked as release milestone #911. Long-mission critical-path and
+> resume-resilience campaign on the v1.02.04 baseline `b452255cf`. The W0
+> profiling harness is activated for deterministic scaling and provider-failure
+> characterization. W1 bounded incremental tail extraction is activated after
+> its frozen paired gates passed. Checkpoint/resume restoration and provider
+> resilience production changes are **not activated**: no demonstrated failure
+> exists in either area. G1–G15 dispositions, including G4 NOT MET, remain
+> unchanged; all derived docs are synchronized to v1.02.05.
+
+### User-Visible Changes
+
+- Long and growing contexts do less q-local work per turn. In the paired
+  5-round mission benchmark, `turns-100` q-local overhead drops from 12,755.1 ms
+  to 7,313.8 ms (0.573×), `turns-200` from 106,983.4 ms to 56,336.0 ms (0.527×),
+  and the corrected 400-turn baseline from 903,954.5 ms to 459,687.0 ms (0.509×).
+  Median `turns-100` turn gap at index 98 drops from 347.9 ms to 197.6 ms.
+- Short missions, resume, subagents, cancellation, repository edits and two
+  concurrent sessions remain within their no-regression gates in a contention-free
+  10-round recheck (maximum wall ratio 1.082×).
+- Provider payload/order, dynamic tiers, working set, GSD pins, reflection and
+  fresh operational checkpoint semantics are unchanged.
+
+### Implementation
+
+- `runtime/context-assembly/state-aware-helpers.rkt`: keep a bounded oldest-first
+  queue of the last assistant/user messages and materialize text only for that
+  tail; preserve exact selection, join order, 200-character truncation and `#f`
+  for `n=0`.
+- `benchmarks/mission/`: deterministic request-addressed provider responses,
+  200/400-turn workloads, a mission-benchmark consecutive-tool cap raised to
+  1000 so long probes can complete, and a bounded provider-failure
+  characterization harness.
+
+### Bug Fixes
+
+- None. The W1 fix removes history-proportional text materialization from the
+  incremental cache-hit path without changing the exact assembled output.
+
+### Breaking / Behavior Changes
+
+- None. The newest-first tail order, `". "` separator, 200-character truncation,
+  `#f` for `n=0` and negative-`n` guard are byte-exact against the prior
+  implementation. Provider payloads, message order, dynamic tiers, working set,
+  GSD pins, reflection, checkpoints and final outcomes are unchanged.
+
+### Migration Notes
+
+- No migration is required. Existing sessions and checkpoints remain valid; the
+  change is internal to incremental context assembly and falls back to the
+  unchanged full path on every invalidation.
+
+### Testing
+
+- W0: corrected 13-workload × 5-round baseline and deterministic provider-failure
+  characterization; all benchmark rounds `ok`.
+- W1: failing-first work-bound and byte-exact differential tests, 129/129 focused
+  tests, paired 5-round mission benchmark, and a contention-free short-workload
+  recheck (maximum wall ratio 1.082×).
+- Independent exact-head reviewer APPROVED all three final heads after a first
+  round caught and corrected a newest-first ordering regression.
+- `racket scripts/release-prep.rkt --verify-derived` is green and idempotent.
+  Mandatory protected CI is the final merge gate.
+
+### Operational / Release
+
+- Version surfaces, README status/metrics, workflow pins, quick-admission hashes,
+  tier-ownership matrix and wave-integrity registers are synchronized to
+  v1.02.05. Resume-restoration and provider-resilience production changes were
+  deliberately not activated because no failure was demonstrated.
+
 ## v1.02.04 — 2026-12-08
 
 Released 2026-12-08.

@@ -1,0 +1,27 @@
+v1.02.05 R1 integration evidence
+================================
+
+Baseline: v1.02.04 b452255cf61c9da7bd9332ff8624e37c16c8a418 (milestone #910).
+Campaign: milestone #911; PR #10201 (W0 harness), PR #10202 (W1 production fix).
+
+Primary paired run (5 interleaved rounds, Racket 9.3 CS):
+  .planning/v10205-research/results/baseline/v10204-baseline-r0-corrected.json
+  .planning/v10205-research/results/candidates/w1-memory-query-tail.json
+Corrected 400-turn r0 (2 rounds):
+  .planning/v10205-research/results/baseline/v10204-baseline-r0-turns400.json
+All workloads in both primary runs are status ok.
+
+The long candidate run overlapped the corrected 400-turn r0 run on the shared
+4-CPU host. Short/noisy workloads were therefore rechecked without that
+contention, 10 rounds per tree:
+  .planning/v10205-research/results/focused/short-{r0,w1}.json
+
+Focused wall p50 ratios (W1 / corrected r0), all <= 1.10:
+  turns-10 0.965; tools-seq-8 1.082; tools-par-8 1.030;
+  cancel-mid-mission 1.012; repo-edit-verify 1.051; concurrent-2 1.008;
+  subagents-2 0.943; subagents-4 1.055; subagents-8 1.025;
+  growing-context-30 0.915; resume-continue 1.014.
+
+The focused recheck is the authority for short-workload non-regression; the
+primary paired run is the authority for G16/G17. Local results do not replace
+the protected mandatory CI lanes.
