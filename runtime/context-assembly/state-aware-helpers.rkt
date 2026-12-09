@@ -64,24 +64,43 @@
 ;; Takes a list of messages and count N, returns concatenated text of the last N
 ;; assistant/user messages truncated to 200 chars. Returns #f if no text found.
 (define (extract-recent-text messages n)
-  (define assistant-msgs
-    (for/list ([m (in-list messages)]
-               #:when (and (message? m) (memq (message-role m) '(assistant user))))
-      (define content-parts (message-content m))
-      (define text
-        (for/fold ([acc ""])
-                  ([part (in-list (if (list? content-parts)
-                                      content-parts
-                                      '()))])
-          (if (text-part? part)
-              (string-append acc (if (string=? acc "") "" " ") (text-part-text part))
-              acc)))
-      text))
-  (define recent (take (reverse assistant-msgs) (min n (length assistant-msgs))))
-  (define joined (string-join (filter (lambda (s) (> (string-length s) 0)) recent) ". "))
-  (if (> (string-length joined) 0)
-      (substring joined 0 (min (string-length joined) 200))
-      #f))
+  (when (negative? n)
+    (raise-argument-error 'extract-recent-text "exact-nonnegative-integer?" n))
+  (if (zero? n)
+      #f
+      (let ()
+        (define (recent-message-text m)
+          (define content-parts (message-content m))
+          (for/fold ([acc ""])
+                    ([part (in-list (if (list? content-parts)
+                                        content-parts
+                                        '()))])
+            (if (text-part? part)
+                (string-append acc (if (string=? acc "") "" " ") (text-part-text part))
+                acc)))
+        ;; v1.02.05 W1: keep only the last N assistant/user message values
+        ;; while scanning. The previous implementation materialised text for
+        ;; every assistant/user message before taking the tail, which made
+        ;; every incremental assembly pay for the whole history. The bounded
+        ;; queue still walks the history (cheap role checks) but only
+        ;; materialises text for the selected tail, preserving the original
+        ;; oldest-to-newest join order.
+        ;; acc is oldest-first; append the new message and drop the oldest
+        ;; once the bounded window is full.
+        (define selected-tail
+          (for/fold ([acc '()]
+                     [count 0]
+                     #:result acc)
+                    ([m (in-list messages)]
+                     #:when (and (message? m) (memq (message-role m) '(assistant user))))
+            (if (< count n)
+                (values (append acc (list m)) (add1 count))
+                (values (append (cdr acc) (list m)) count))))
+        (define recent (map recent-message-text selected-tail))
+        (define joined (string-join (filter (lambda (s) (> (string-length s) 0)) recent) ". "))
+        (if (> (string-length joined) 0)
+            (substring joined 0 (min (string-length joined) 200))
+            #f))))
 
 ;; ============================================================
 ;; State guidance table (pure constant)
@@ -227,15 +246,11 @@
     (and (pair? oids) (ormap (lambda (oid) (equal? msg-id-val oid)) oids)))
   (define matching-insight
     (for/first ([c (in-list conclusions)]
-                #:when (and (task-conclusion? c)
-                            (origin-matches? c)
-                            (not (provenance-kind? c))))
+                #:when (and (task-conclusion? c) (origin-matches? c) (not (provenance-kind? c))))
       c))
   (define matching-provenance
     (for/first ([c (in-list conclusions)]
-                #:when (and (task-conclusion? c)
-                            (origin-matches? c)
-                            (provenance-kind? c)))
+                #:when (and (task-conclusion? c) (origin-matches? c) (provenance-kind? c)))
       c))
   (cond
     [matching-insight
@@ -248,12 +263,13 @@
                    (current-seconds)
                    (hasheq))]
     [matching-provenance
-     (make-message (message-id ws-msg)
-                   #f
-                   'system
-                   'system-instruction
-                   (list (make-text-part (format "[Source provenance replaces context] (unverified) ~a"
-                                                 (task-conclusion-text matching-provenance))))
-                   (current-seconds)
-                   (hasheq))]
+     (make-message
+      (message-id ws-msg)
+      #f
+      'system
+      'system-instruction
+      (list (make-text-part (format "[Source provenance replaces context] (unverified) ~a"
+                                    (task-conclusion-text matching-provenance))))
+      (current-seconds)
+      (hasheq))]
     [else ws-msg]))
