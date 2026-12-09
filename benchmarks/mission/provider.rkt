@@ -34,6 +34,7 @@
           [provider-call-records (-> scripted-provider? (listof hash?))]
           [provider-input-tokens (-> scripted-provider? exact-nonnegative-integer?)]
           [provider-output-tokens (-> scripted-provider? exact-nonnegative-integer?)]
+          [sanitize-provider-preview (-> string? string?)]
           [scripted-provider-impl (-> scripted-provider? any/c)]))
 
 (struct scripted-provider (impl state) #:transparent)
@@ -49,6 +50,26 @@
          name))
 
 (define default-usage (hasheq 'inputTokens 100 'outputTokens 20))
+
+;; Provider previews are sanitized, bounded descriptions of the request and
+;; response. They are evidence of the scripted boundary, not raw bodies.
+;; pregexp (not regexp) is required for bounded repetition in Racket.
+(define preview-secret-pattern
+  #px"(?i:(api[-_]?key|apikey|secret|password|passphrase|credential|authorization|bearer)\\s*[:=]?\\s*[^\\s]{0,64}|[A-Za-z0-9_-]{32,})")
+(define preview-bearer-pattern #px"(?i:\\bBearer\\s+\\S+)")
+(define preview-max-chars 160)
+
+(define (sanitize-provider-preview s)
+  (define redacted
+    (regexp-replace* preview-secret-pattern
+                     (regexp-replace* preview-bearer-pattern s "[redacted]")
+                     "[redacted]"))
+  (if (<= (string-length redacted) preview-max-chars)
+      redacted
+      (string-append (substring redacted 0 preview-max-chars) "...")))
+
+(define (bounded-preview v)
+  (sanitize-provider-preview (with-output-to-string (lambda () (write v)))))
 
 ;; spec-usage : turn-spec -> usage hash
 (define (spec-usage spec)
@@ -128,12 +149,22 @@
             (+ (unbox (prov-state-out-tok-box st))
                (hash-ref usage 'outputTokens (hash-ref usage 'output_tokens 0)))))
 
-(define (record-call! st t0 t1)
+(define (record-call! st t0 t1 request-preview response-preview)
   (set-box! (prov-state-count-box st) (add1 (unbox (prov-state-count-box st))))
-  (set-box!
-   (prov-state-records-box st)
-   (cons (hasheq 'index (unbox (prov-state-count-box st)) 't-start t0 't-end t1 'wait-ms (- t1 t0))
-         (unbox (prov-state-records-box st)))))
+  (set-box! (prov-state-records-box st)
+            (cons (hasheq 'index
+                          (unbox (prov-state-count-box st))
+                          't-start
+                          t0
+                          't-end
+                          t1
+                          'wait-ms
+                          (- t1 t0)
+                          'request-preview
+                          request-preview
+                          'response-preview
+                          response-preview)
+                  (unbox (prov-state-records-box st)))))
 
 (define (make-scripted-provider script #:name [name "scripted-bench"])
   (define st
@@ -181,7 +212,7 @@
                      (define t0 (current-inexact-milliseconds))
                      (define resp (make-model-response content usage name stop))
                      (define t1 (current-inexact-milliseconds))
-                     (record-call! st t0 t1)
+                     (record-call! st t0 t1 (bounded-preview req) (bounded-preview content))
                      resp)
                    (lambda (req)
                      (define prefix (unbox (prov-state-count-box st)))
@@ -192,7 +223,11 @@
                      (generator ()
                                 (for ([ch (in-list chunks)])
                                   (yield ch))
-                                (record-call! st t0 (current-inexact-milliseconds))
+                                (record-call! st
+                                              t0
+                                              (current-inexact-milliseconds)
+                                              (bounded-preview req)
+                                              (bounded-preview chunks))
                                 (yield #f)))))
   (scripted-provider impl st))
 

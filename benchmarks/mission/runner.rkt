@@ -51,6 +51,11 @@
 
 (provide (contract-out
           [run-mission (->* (mission-spec? exact-nonnegative-integer?) (#:keep-dirs? boolean?) hash?)]
+          [run-mission/checkout
+           (->* (mission-spec? exact-nonnegative-integer?)
+                (#:keep-dirs? boolean?)
+                (values hash? path? path? (listof any/c)))]
+          [remove-mission-dirs (-> path-string? path-string? void?)]
           [aggregate-workload (->* ((listof hash?)) (#:rounds exact-nonnegative-integer?) hash?)]
           [read-vmhwm-kb (-> exact-nonnegative-integer?)]
           [median (-> (listof real?) (or/c real? #f))]
@@ -274,8 +279,12 @@
                       ""))]
     [else (format "~a" result)]))
 
-;; run-mission: execute one round of one workload, return metrics hash.
-(define (run-mission spec round #:keep-dirs? [keep-dirs? #f])
+;; run-mission/checkout: execute one round of one workload and return
+;; (values metrics project sessions runtimes). With #:keep-dirs? #f (default)
+;; the sessions are closed and the temp dirs removed before returning, and
+;; the returned handles are dead; with #t the caller owns cleanup
+;; (close-session! per runtime + remove-mission-dirs).
+(define (run-mission/checkout spec round #:keep-dirs? [keep-dirs? #f])
   (define name (mission-spec-name spec))
   (define-values (project sessions) (make-temp-mission-dirs))
   ((mission-spec-setup spec) project)
@@ -332,7 +341,7 @@
       (close-session! (runtime-rt-session rt-cur))
       (define r-start (current-inexact-milliseconds))
       (unless (string? sid)
-        (error 'run-mission "resume workload: no session id captured"))
+        (error 'run-mission/checkout "resume workload: no session id captured"))
       (define rt-resumed (open-session rt-cur sid))
       (hash-set! (unbox rtd) 'rt rt-resumed)
       (hash-set! (unbox rtd) 'resume-ms (- (current-inexact-milliseconds) r-start))))
@@ -386,6 +395,13 @@
         (close-session! (runtime-rt-session (hash-ref (unbox r) 'rt))))))
   (unless keep-dirs?
     (remove-mission-dirs project sessions))
+  (values metrics project sessions runtimes))
+
+;; run-mission: behavior-preserving wrapper around run-mission/checkout that
+;; discards the checkout handles and returns only the metrics hash.
+(define (run-mission spec round #:keep-dirs? [keep-dirs? #f])
+  (define-values (metrics _project _sessions _runtimes)
+    (run-mission/checkout spec round #:keep-dirs? keep-dirs?))
   metrics)
 
 ;; compute-metrics: assemble the metrics hash from raw event log + provider
