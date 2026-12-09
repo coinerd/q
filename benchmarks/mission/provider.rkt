@@ -21,7 +21,9 @@
          racket/contract
          (only-in racket/list append* last)
          (only-in "../../llm/provider.rkt" make-provider)
-         (only-in "../../llm/model.rkt" make-model-response make-stream-chunk))
+         (only-in "../../llm/model.rkt" make-model-response make-stream-chunk)
+         racket/port
+         racket/string)
 
 (provide (contract-out
           [make-scripted-provider
@@ -153,12 +155,27 @@
        (set-box! (prov-state-script-box st) (cdr remaining))
        (set-box! (prov-state-fallback-box st) spec)
        spec]))
+  ;; Spawned children inherit the parent provider struct. Their responses must
+  ;; be addressed by the request, otherwise a timing-dependent child turn can
+  ;; consume a parent script slot and make mission outcomes nondeterministic.
+  ;; The child role prompt marker is unique to subagent sessions; the task text
+  ;; supplies the deterministic child index.
+  (define (child-spec req)
+    (define rendered (with-output-to-string (lambda () (write req))))
+    (and (string-contains? rendered "You are a focused assistant executing a specific delegated task")
+         (let ([m (regexp-match #rx"Child task ([0-9]+)" rendered)])
+           (and m
+                (list (list 'text
+                            (format "Child ~a done: notes summarize the service API."
+                                    (string->number (cadr m)))))))))
+  (define (spec-for-request! req)
+    (or (child-spec req) (next-spec!)))
   (define impl
     (make-provider (lambda () name)
                    (lambda () (hasheq 'streaming #t 'token-counting #t))
                    (lambda (req)
                      (define prefix (unbox (prov-state-count-box st)))
-                     (define spec (next-spec!))
+                     (define spec (spec-for-request! req))
                      (define-values (content usage stop) (spec->response spec name prefix))
                      (record-usage! st usage)
                      (define t0 (current-inexact-milliseconds))
@@ -168,7 +185,7 @@
                      resp)
                    (lambda (req)
                      (define prefix (unbox (prov-state-count-box st)))
-                     (define spec (next-spec!))
+                     (define spec (spec-for-request! req))
                      (define chunks (spec->chunks spec prefix))
                      (record-usage! st (spec-usage spec))
                      (define t0 (current-inexact-milliseconds))

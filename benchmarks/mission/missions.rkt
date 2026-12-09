@@ -131,24 +131,19 @@
    (list (list 'text "Repository modification and verification complete.") (usage 300))))
 
 ;; script for a spawn mission: parent spawns one child per turn, children
-;; answer in a single text turn (sequential, deterministic).
+;; answer from request-addressed provider responses (sequential, deterministic).
+;; Child turns must not consume parent script slots: the inherited provider
+;; serves both sessions and their relative timing is not part of the contract.
 (define (spawn-script n dir)
-  ;; Each spawn response is followed by a separate pure-text response for
-  ;; the child. A provider response merges all of its items into one turn,
-  ;; so combining the tool call and child text would halve the child count.
   (define turns
-    (append-map
-     (lambda (i)
-       (list (list (list 'tools
-                         (list (list "spawn-subagent"
-                                     (hasheq 'task
-                                             (format "Child task ~a: read NOTES.md and summarize." i)
-                                             'max-turns
-                                             1))))
-                   (usage 250))
-             (list (list 'text (format "Child ~a done: notes summarize the service API." i))
-                   (usage 250))))
-     (range n)))
+    (for/list ([i (in-range n)])
+      (list (list 'tools
+                  (list (list "spawn-subagent"
+                              (hasheq 'task
+                                      (format "Child task ~a: read NOTES.md and summarize." i)
+                                      'max-turns
+                                      1))))
+            (usage 250))))
   (append turns
           (list (list (list 'text (format "Spawn mission complete: ~a children finished." n))
                       (usage 250)))))
@@ -199,6 +194,8 @@
 (define (all-workload-names)
   '(turns-10 turns-50
              turns-100
+             turns-200
+             turns-400
              tools-seq-8
              tools-par-8
              subagents-2
@@ -241,6 +238,28 @@
                     #f
                     setup-notes-project
                     (lambda (d) (read-loop-script 100 d))
+                    (list turns-prompt)
+                    #f
+                    #f
+                    "Mission complete: all turns executed.")]
+    [(turns-200)
+     (mission-spec* 'turns-200
+                    "Single-agent mission, 200 provider turns (scaling probe)"
+                    210
+                    #f
+                    setup-notes-project
+                    (lambda (d) (read-loop-script 200 d))
+                    (list turns-prompt)
+                    #f
+                    #f
+                    "Mission complete: all turns executed.")]
+    [(turns-400)
+     (mission-spec* 'turns-400
+                    "Single-agent mission, 400 provider turns (scaling probe)"
+                    410
+                    #f
+                    setup-notes-project
+                    (lambda (d) (read-loop-script 400 d))
                     (list turns-prompt)
                     #f
                     #f
