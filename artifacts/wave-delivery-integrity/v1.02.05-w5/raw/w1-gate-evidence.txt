@@ -1,0 +1,22 @@
+v1.02.05 W1 / G16-G17 gate evidence
+===================================
+
+Frozen r0: .planning/v10205-research/results/baseline/v10204-baseline-r0-corrected.json
+400-turn r0: .planning/v10205-research/results/baseline/v10204-baseline-r0-turns400.json
+Candidate: .planning/v10205-research/results/candidates/w1-memory-query-tail.json
+Harness: Racket 9.3 CS, 5 interleaved rounds for r0 and candidate (2 rounds for the 400-turn r0).
+
+workload        r0 q-local p50  W1 q-local p50  ratio   r0 gap p50  W1 gap p50
+turns-100       12,755.1 ms     7,313.8 ms      0.573x  92.9 ms     62.3 ms
+turns-200       106,983.4 ms    56,336.0 ms     0.527x  363.8 ms    197.6 ms
+turns-400       903,954.5 ms    459,687.0 ms    0.509x  1,522.3 ms  820.4 ms
+
+G16: turns-100 q-local 7,313.8 ms <= 10,204 ms; median turn gap at index 98
+     197.6 ms <= 200 ms (r0 347.9 ms); all 5 rounds status ok. PASS.
+G17: 200- and 400-turn q-local and late-turn gap improve at matched prefixes;
+     all corrected 400-turn rounds are ok after the benchmark cap repair. PASS.
+
+The only production change is the bounded tail extraction in
+runtime/context-assembly/state-aware-helpers.rkt. Provider payload/order,
+dynamic tiers, working set, GSD pins, reflection and checkpoint semantics are
+unchanged.

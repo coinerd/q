@@ -1,0 +1,58 @@
+{
+ "baseline": "b452255cf61c9da7bd9332ff8624e37c16c8a418",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G16-G20 are recorded in .planning/v10205-research/VALIDATION-V1.02.05.md from paired JSON evidence",
+  "merge-evidence": "each released wave requires a green CI head and a squash-merge SHA"
+ },
+ "milestone": 911,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.02.05",
+ "waves": [
+  {
+   "ci": "pending",
+   "head": "9ac4e8576250a61fdf43406dae37b402f6b149bd",
+   "issue": 10196,
+   "merge": null,
+   "pr": 10201,
+   "review": "pending",
+   "wave": "W0"
+  },
+  {
+   "ci": "pending",
+   "head": "df07bc7f12b050a8a5c07a89a7c4ddf4dc02ade6",
+   "issue": 10197,
+   "merge": null,
+   "pr": 10202,
+   "review": "pending",
+   "wave": "W1"
+  },
+  {
+   "ci": "n/a",
+   "head": null,
+   "issue": 10198,
+   "merge": null,
+   "pr": null,
+   "review": "NOT NEEDED",
+   "wave": "W2"
+  },
+  {
+   "ci": "n/a",
+   "head": null,
+   "issue": 10199,
+   "merge": null,
+   "pr": null,
+   "review": "NOT NEEDED",
+   "wave": "W3"
+  },
+  {
+   "ci": "pending",
+   "head": null,
+   "issue": 10200,
+   "merge": null,
+   "pr": null,
+   "review": "pending",
+   "wave": "R1"
+  }
+ ]
+}

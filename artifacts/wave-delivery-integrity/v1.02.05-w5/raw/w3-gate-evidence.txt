@@ -1,0 +1,16 @@
+v1.02.05 W3 / G19 provider-failure characterization
+===================================================
+
+Source: .planning/v10205-research/results/provider/failures-r0.json
+Harness: benchmarks/mission/provider-failures.rkt (W0 commit 564e45934)
+
+Scenario                 Outcome    attempts  retries  cancelled
+rate-limit-recovers      success          2        1      #f
+transient-5xx-recovers   success          3        2      #f
+auth-not-retried         auth             1        0      #f
+rate-limit-exhausts      error            3        2      #f
+cancel-during-backoff    cancelled        1        1      #t
+
+Verdict: typed retry/cancellation behavior is bounded in every scenario;
+no unauthorized replay occurred and no production provider code was changed.
+The harness itself is test-only and lives under benchmarks/mission/.
