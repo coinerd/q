@@ -1,4 +1,4 @@
-<!-- verified-against: 1.02.05 --># Getting Started
+<!-- verified-against: 1.02.06 --># Getting Started
 
 Welcome to q, a Racket-based coding agent.
 

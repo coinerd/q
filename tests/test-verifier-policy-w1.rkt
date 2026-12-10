@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
 
-;; tests/test-verifier-policy-w1.rkt — v1.02.06 W1 verifier-policy
+;; tests/test-verifier-policy-w1.rkt — V106 W1 verifier-policy
 ;; qualification scenarios (issue #10206).
 ;;
 ;; Qualifies the GSD verification gate policy through the real gate:

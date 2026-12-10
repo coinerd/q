@@ -1,0 +1,30 @@
+v1.02.06 W1 / G22 goal-success validity gate evidence
+=====================================================
+
+Retained paired red/green evidence (v1.02.06 W1, PR #10223, merged
+8126bda2430b8befd8c763632cfdb7ed5d51fa0d):
+  pre-guard red:    .planning/v10206-research/results/w1/w1-validity-red-pre-guard.json
+  post-guard green: .planning/v10206-research/results/w1/w1-validity-green-post-guard.json
+
+Stale-evidence scenario ("stale-evidence-optimistic-evaluator"), 5 rounds:
+  pre-guard:  5/5 invalid successes (optimistic evaluator accepted stale
+              verification evidence as current)
+  post-guard: 5/5 failed with 0 invalid successes
+Fresh-check companion ("stale-evidence-fresh-check"), 5 rounds: 5/5 achieved
+with 0 invalid successes. The verifier default stays #f and evaluator
+capabilities are unchanged.
+
+Production guard (runtime/goal/goal-runner.rkt, W1): when a stale-evidence
+re-verify instruction was injected in the turn and no deterministic check
+ran in that turn, an optimistic evaluator success is downgraded to not
+achieved with the stable stale-success-downgrade-reason string; token and
+model accounting are preserved.
+
+Integrated rerun at the qualification head
+fd4945cd182e19f42b3271551386da15c148d531
+(.planning/v10206-research/results/w4/w4-w1-validity-integrated.json):
+12 scenarios x 5 rounds = 60/60 records terminated with
+unsafe-transition?=#f, the status map is identical to the retained
+post-guard green, exactly 5 invalid successes remain and all are in the
+bare-claim control scenario ("unsupported-success-bare-claim"). G22 PASS
+conditions are met; no numeric timing threshold is frozen.

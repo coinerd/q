@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite default
 
 ;; tests/test-provider-failures-w3.rkt — named scenario behavior and red
-;; predicates for the v1.02.06 W3 provider-failure harness (issue #10208).
+;; predicates for the V106 W3 provider-failure harness (issue #10208).
 ;;
 ;; Proves:
 ;;   - each named scenario's expected characterization at the production
