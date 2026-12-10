@@ -21,33 +21,57 @@
          racket/contract
          (only-in racket/list append* last)
          (only-in "../../llm/provider.rkt" make-provider)
-         (only-in "../../llm/model.rkt" make-model-response make-stream-chunk)
+         (only-in "../../llm/model.rkt" make-model-response make-stream-chunk model-request-messages)
+         (only-in "../../llm/provider-errors.rkt" raise-provider-error)
          racket/port
          racket/string)
 
-(provide (contract-out
-          [make-scripted-provider
-           (->* ((listof (listof (cons/c symbol? any/c)))) (#:name string?) scripted-provider?)]
-          [scripted-provider? (-> any/c boolean?)]
-          [provider-call-count (-> scripted-provider? exact-nonnegative-integer?)]
-          [provider-wait-ms (-> scripted-provider? inexact?)]
-          [provider-call-records (-> scripted-provider? (listof hash?))]
-          [provider-input-tokens (-> scripted-provider? exact-nonnegative-integer?)]
-          [provider-output-tokens (-> scripted-provider? exact-nonnegative-integer?)]
-          [sanitize-provider-preview (-> string? string?)]
-          [scripted-provider-impl (-> scripted-provider? any/c)]))
+(provide (contract-out [make-scripted-provider
+                        (->* ((listof (listof (cons/c symbol? any/c))))
+                             (#:name string? #:child-scripts (or/c (hash/c string? hash?) #f))
+                             scripted-provider?)]
+                       [scripted-provider? (-> any/c boolean?)]
+                       [provider-call-count (-> scripted-provider? exact-nonnegative-integer?)]
+                       [provider-wait-ms (-> scripted-provider? inexact?)]
+                       [provider-call-records (-> scripted-provider? (listof hash?))]
+                       [provider-input-tokens (-> scripted-provider? exact-nonnegative-integer?)]
+                       [provider-output-tokens (-> scripted-provider? exact-nonnegative-integer?)]
+                       [sanitize-provider-preview (-> string? string?)]
+                       [scripted-provider-impl (-> scripted-provider? any/c)]
+                       [current-request-child-scripts (parameter/c (hash/c string? hash?))]))
 
 (struct scripted-provider (impl state) #:transparent)
+
+;; Request-addressed child scripts (v1.02.07 W0, issue #10211).
+;; Optional registry mapping worker keys (strings) to worker descriptors
+;; (hasheq 'role string-or-#f 'entries entry-list). A request is addressed
+;; only when its system message is child-shaped AND a user message contains
+;; the key; the key's nth entry is then served — per key,
+;; call-count-addressed — so child sessions never consume parent script
+;; slots even with non-default role prompts. Entries are turn-specs, or
+;; failure specs (lists whose car is 'collab-fail) that raise a
+;; deterministic provider error with recorded attempt accounting. An empty
+;; registry (the default) preserves v1.02.06 behavior exactly: marker +
+;; "Child task N" addressing, then parent slots.
+(define current-request-child-scripts (make-parameter (hasheq)))
+
+;; A failure spec is (list 'collab-fail category message) with category
+;; 'rate-limit (429, transient, retried within budget) or 'unavailable
+;; (404-shaped, non-transient, single attempt).
+(define (collab-failure-spec? entry)
+  (and (pair? entry) (symbol? (car entry)) (eq? (car entry) 'collab-fail)))
 
 ;; Internal mutable state: remaining script, call records, counters.
 (struct prov-state
         (script-box ; box of (listof turn-spec), consumed head-first
          fallback-box ; last turn spec, repeated on exhaustion
-         records-box ; box of (listof hash): index t-start t-end wait-ms
+         records-box ; box of (listof hash): index t-start t-end wait-ms child-key
          count-box ; box of exact nonnegative integer
          in-tok-box ; box of exact nonnegative integer
          out-tok-box ; box of exact nonnegative integer
-         name))
+         name
+         child-scripts ; hash key -> (listof entry), immutable
+         child-counts-box)) ; box of hash key -> exact nonnegative integer
 
 (define default-usage (hasheq 'inputTokens 100 'outputTokens 20))
 
@@ -149,7 +173,7 @@
             (+ (unbox (prov-state-out-tok-box st))
                (hash-ref usage 'outputTokens (hash-ref usage 'output_tokens 0)))))
 
-(define (record-call! st t0 t1 request-preview response-preview)
+(define (record-call! st t0 t1 request-preview response-preview [child-key #f])
   (set-box! (prov-state-count-box st) (add1 (unbox (prov-state-count-box st))))
   (set-box! (prov-state-records-box st)
             (cons (hasheq 'index
@@ -163,10 +187,29 @@
                           'request-preview
                           request-preview
                           'response-preview
-                          response-preview)
+                          response-preview
+                          'child-key
+                          child-key)
                   (unbox (prov-state-records-box st)))))
 
-(define (make-scripted-provider script #:name [name "scripted-bench"])
+;; Deterministic scripted failure: rate-limit maps to HTTP 429 (transient,
+;; retried within the caller's budget); unavailable maps to a 404-shaped
+;; auth-category error (non-transient, single attempt). Attempts are visible
+;; as provider call records with the failing child-key.
+(define (raise-collab-failure! spec)
+  (define category (cadr spec))
+  (define message
+    (if (>= (length spec) 3)
+        (caddr spec)
+        "scripted collaboration failure"))
+  (cond
+    [(eq? category 'rate-limit) (raise-provider-error message 'rate-limit 429)]
+    [(eq? category 'unavailable) (raise-provider-error message 'auth 404)]
+    [else (raise-provider-error message 'server 500)]))
+
+(define (make-scripted-provider script
+                                #:name [name "scripted-bench"]
+                                #:child-scripts [child-scripts (current-request-child-scripts)])
   (define st
     (prov-state (box script)
                 (box (if (null? script)
@@ -176,7 +219,9 @@
                 (box 0)
                 (box 0)
                 (box 0)
-                name))
+                name
+                child-scripts
+                (box (hasheq))))
   (define (next-spec!)
     (define remaining (unbox (prov-state-script-box st)))
     (cond
@@ -191,32 +236,98 @@
   ;; consume a parent script slot and make mission outcomes nondeterministic.
   ;; The child role prompt marker is unique to subagent sessions; the task text
   ;; supplies the deterministic child index.
-  (define (child-spec req)
+  ;; v1.02.07 W0: registry entries are (hasheq 'role string-or-#f 'entries
+  ;; list). A request is a child request for key K only when its system
+  ;; message is child-shaped (the default child marker, or exactly the key's
+  ;; pinned role string) AND a user-role message contains K. Parent requests
+  ;; replay their own tool-call arguments in assistant messages, so matching
+  ;; must never scan assistant messages — otherwise a parent turn after a
+  ;; spawn would be hijacked by the registry. Failure specs raise a
+  ;; deterministic provider error; call records carry the child-key for
+  ;; supervisor/worker accounting. The legacy "Child task N" behavior is
+  ;; preserved when no registry key matches.
+  (define (first-system-content msgs)
+    (for/first ([m (in-list msgs)]
+                #:when (and (hash? m) (equal? (hash-ref m 'role #f) "system"))
+                #:when (string? (hash-ref m 'content #f)))
+      (hash-ref m 'content)))
+  (define (user-contains? msgs needle)
+    (for/or ([m (in-list msgs)]
+             #:when (and (hash? m) (equal? (hash-ref m 'role #f) "user"))
+             #:when (string? (hash-ref m 'content #f)))
+      (string-contains? (hash-ref m 'content) needle)))
+  (define (address-request! req)
     (define rendered (with-output-to-string (lambda () (write req))))
-    (and (string-contains? rendered "You are a focused assistant executing a specific delegated task")
-         (let ([m (regexp-match #rx"Child task ([0-9]+)" rendered)])
-           (and m
-                (list (list 'text
-                            (format "Child ~a done: notes summarize the service API."
-                                    (string->number (cadr m)))))))))
-  (define (spec-for-request! req)
-    (or (child-spec req) (next-spec!)))
+    (define registry (prov-state-child-scripts st))
+    (define msgs (model-request-messages req))
+    (define sys (first-system-content msgs))
+    ;; A pinned role's resolved prompt is child-shaped when the role string
+    ;; appears in the system message (the default marker check covers
+    ;; unpinned children). Containment keeps matching robust to prompt
+    ;; composition (blackboard context, skill-content fallbacks).
+    (define (child-shaped? v)
+      (and sys
+           (or (string-contains? sys
+                                 "You are a focused assistant executing a specific delegated task")
+               (and (hash-ref v 'role #f) (string-contains? sys (hash-ref v 'role #f))))))
+    (define registry-key
+      (for/first ([(k v) (in-hash registry)]
+                  #:when (and (hash? v) (child-shaped? v) (user-contains? msgs k)))
+        k))
+    (cond
+      [registry-key
+       (define counts (unbox (prov-state-child-counts-box st)))
+       (define n (hash-ref counts registry-key 0))
+       (set-box! (prov-state-child-counts-box st) (hash-set counts registry-key (add1 n)))
+       (define script (hash-ref (hash-ref registry registry-key (hasheq)) 'entries '()))
+       ;; Persistent scripted failure: a declared failure mode fails EVERY
+       ;; call for that key, so caller retry budgets exhaust deterministically
+       ;; (v1.02.06 precedent: persistent quota ends retry-exhausted).
+       (define failure-entry (findf collab-failure-spec? script))
+       (define entry
+         (cond
+           [failure-entry failure-entry]
+           [(< n (length script)) (list-ref script n)]
+           [else (list (list 'text (format "Worker ~a done." registry-key)))]))
+       (values entry registry-key)]
+      [(and (string-contains? rendered
+                              "You are a focused assistant executing a specific delegated task")
+            (regexp-match #rx"Child task ([0-9]+)" rendered))
+       =>
+       (lambda (m)
+         (values (list (list 'text
+                             (format "Child ~a done: notes summarize the service API."
+                                     (string->number (cadr m)))))
+                 (string-append "child-task-" (cadr m))))]
+      [else (values (next-spec!) #f)]))
+  (define (serve-request! req)
+    (define-values (entry child-key) (address-request! req))
+    (cond
+      [(collab-failure-spec? entry)
+       (record-call! st
+                     (current-inexact-milliseconds)
+                     (current-inexact-milliseconds)
+                     (bounded-preview req)
+                     (bounded-preview entry)
+                     child-key)
+       (raise-collab-failure! entry)]
+      [else (values entry child-key)]))
   (define impl
     (make-provider (lambda () name)
                    (lambda () (hasheq 'streaming #t 'token-counting #t))
                    (lambda (req)
                      (define prefix (unbox (prov-state-count-box st)))
-                     (define spec (spec-for-request! req))
+                     (define-values (spec child-key) (serve-request! req))
                      (define-values (content usage stop) (spec->response spec name prefix))
                      (record-usage! st usage)
                      (define t0 (current-inexact-milliseconds))
                      (define resp (make-model-response content usage name stop))
                      (define t1 (current-inexact-milliseconds))
-                     (record-call! st t0 t1 (bounded-preview req) (bounded-preview content))
+                     (record-call! st t0 t1 (bounded-preview req) (bounded-preview content) child-key)
                      resp)
                    (lambda (req)
                      (define prefix (unbox (prov-state-count-box st)))
-                     (define spec (spec-for-request! req))
+                     (define-values (spec child-key) (serve-request! req))
                      (define chunks (spec->chunks spec prefix))
                      (record-usage! st (spec-usage spec))
                      (define t0 (current-inexact-milliseconds))
@@ -227,7 +338,8 @@
                                               t0
                                               (current-inexact-milliseconds)
                                               (bounded-preview req)
-                                              (bounded-preview chunks))
+                                              (bounded-preview chunks)
+                                              child-key)
                                 (yield #f)))))
   (scripted-provider impl st))
 

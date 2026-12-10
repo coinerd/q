@@ -81,7 +81,8 @@
                                                "context.assembled"
                                                "session.updated"
                                                "session.started"
-                                               "tool.dispatch.timeout"))
+                                               "tool.dispatch.timeout"
+                                               "subagent.terminal"))
         (define payload (event-payload evt))
         ;; Typed events serialize camelCase JSON keys; raw session events
         ;; use the q-internal hyphenated keys. Normalize both here.
@@ -98,7 +99,25 @@
                   (payload-ref 'tool-name 'toolName)
                   'duration-ms
                   (payload-ref 'duration-ms 'durationMs)))
-        (set-box! log-box (cons entry (unbox log-box))))))
+        ;; v1.02.07 W0 (#10211): typed subagent terminal fields when present,
+        ;; consumed by the collaboration harness for delegation outcomes.
+        ;; Existing entries keep their exact shape; these keys only appear on
+        ;; subagent.terminal events.
+        (define entry*
+          (if (equal? name "subagent.terminal")
+              (hash-set* entry
+                         'terminal-status
+                         (payload-ref 'terminal-status 'terminalStatus)
+                         'subagent-session-id
+                         (payload-ref 'session-id 'sessionId)
+                         'child-id
+                         (payload-ref 'child-id 'childId)
+                         'turns-used
+                         (payload-ref 'turns-used 'turnsUsed)
+                         'content-digest
+                         (payload-ref 'content-digest 'contentDigest))
+              entry))
+        (set-box! log-box (cons entry* (unbox log-box))))))
   (define (entries)
     (reverse (unbox log-box)))
   (values tap entries))
