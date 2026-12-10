@@ -6,7 +6,7 @@
 
 ;; BOUNDARY: integration
 
-;; tests/test-collaboration-eval.rkt — focused tests for the v1.02.07 W0
+;; tests/test-collaboration-eval.rkt — focused tests for the W0
 ;; collaboration evaluation harness (issue #10211).
 ;;
 ;; Covers: frozen schema constants, acceptance predicate P1, duplicate
@@ -28,7 +28,7 @@
          (only-in "../llm/model.rkt" make-model-request model-response-content))
 
 ;; ------------------------------------------------------------
-;; Schema constants (frozen — SCHEMA-V1.02.07.md)
+;; Schema constants (frozen in the v10207-research planning schema document)
 ;; ------------------------------------------------------------
 
 (test-case "collab-additive-keys match the frozen schema exactly"

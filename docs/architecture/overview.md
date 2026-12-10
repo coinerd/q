@@ -1,4 +1,4 @@
-<!-- verified-against: 1.02.06 -->
+<!-- verified-against: 1.02.07 -->
 # Architecture Overview
 
 > **Navigation**: [Layer Diagram](#layer-diagram) · [Module Ownership](#module-ownership-map) ·
@@ -62,6 +62,7 @@ inline comment that defines their role:
 | `main.rkt` | Wiring | "Thin facade: CLI parsing to runtime construction to mode dispatch. All business logic lives in wiring/ and interface modules." |
 | `wiring/run-modes.rkt` | Wiring | "Runtime construction and mode dispatch facade - extracted from main.rkt." |
 | `runtime/agent-session.rkt` | Runtime | "Session lifecycle orchestration (facade) - ties together session store, core loop, provider, tool registry, and event bus." |
+| `runtime/collaboration/contribution.rkt` | Runtime | "Contribution acceptance authority for delegated work - terminal classification, acceptance evaluation, conflict-resolution validity, fallback authority, and correlation-bound append-only ledger events." |
 | `runtime/session/session-lifecycle.rkt` | Runtime | "Session prompt execution lifecycle - extracted from agent-session.rkt. Core prompt execution pipeline: context building, iteration dispatch, run-prompt!." |
 | `agent/iteration/main-loop.rkt` | Agent | "Main iteration loop orchestrator." |
 | `runtime/context/context-assembly.rkt` | Runtime | "Unified context assembly pipeline - thin facade re-exporting from budgeting, selection, serialization." |

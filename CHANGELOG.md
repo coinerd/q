@@ -1,3 +1,104 @@
+## v1.02.07 — 2026-12-10
+
+Released 2026-12-10.
+
+> v1.02.07: tracked as release milestone #913. **Activated** in this release: the
+> minimal task-scoped delegation handoff (W1), supervisor routing to registered
+> executor/verifier roles with registry role pins and auditable role-source/model
+> terminal fields (W2), and the runtime contribution acceptance authority with
+> correlation-bound append-only ledger events (W3). **Not activated**: controlled
+> real-model productivity evaluation (no authorized run; recorded as missing
+> evidence, never claimed), automatic decomposition, dynamic model routing and
+> scheduling heuristics (conditional candidates without demonstrated necessity). Productive multi-agent
+> collaboration on the existing supervisor, registry, spawn, blackboard,
+> capability and session infrastructure. The collaboration evaluation schema
+> and exact acceptance predicates (P1-P8) were frozen before baseline
+> execution (SCHEMA-V1.02.07.md). W1 activates a minimal task-scoped
+> delegation handoff (bounded correlation + objective block). W2 activates
+> supervisor routing to registered executor/verifier roles, registry role
+> pins in spawn planning (stable per session), auditable role-source/model
+> terminal fields, and SDK-path default agent registration. W3 adds the
+> runtime contribution acceptance authority (terminal classification,
+> acceptance evaluation, conflict-resolution validity, fallback authority)
+> with append-only correlation-bound ledger events. Deterministic evidence
+> (scripted-deterministic) and controlled real-model evidence remain separate
+> artifact families; no real-model productivity claim is made from fixtures.
+
+### User-Visible Changes
+
+- Delegated subagent work is now attributable: every child role prompt
+  carries a bounded delegation handoff (correlation id + objective), and
+  terminal outcomes record model and role binding source.
+- A spawn request naming a registered role (executor, verifier, planner,
+  tool-gateway) resolves that role's pinned system prompt for the whole
+  worker session; role binding is auditable via subagent.terminal events.
+- Embedded/SDK runtimes now register the default agent roles (previously
+  CLI-only), making registry role pins resolvable outside the CLI.
+- Delegated-work acceptance is decided by the runtime contribution authority:
+  a child success claim alone is never accepted — independent verification,
+  owned artifact presence, correlation match and no stale-guard rejection are
+  required — and unavailable evidence (404/429/cancelled review) defaults to
+  reject-unverified, never approval, never silent retry.
+- Acceptance decisions are recorded as append-only task-ledger events with
+  correlation ids and content digests using the canonical verification
+  event kinds.
+
+### Breaking / Behavior Changes
+
+- Delegated subagent terminal events now carry model-digest and role-source;
+  consumers reading subagent.terminal payloads see the new keys (raw model
+  strings are never included, by design). Registry role pins change the
+  resolved role prompt for spawn requests that name a registered role;
+  requests using literal prompts or skills are unchanged.
+- Embedded/SDK runtimes now register the default agent roles; CLI behavior is
+  unchanged.
+
+### Migration Notes
+
+- No migration is required. Session stores, ledgers and checkpoints remain
+  valid; spawn contracts are backward compatible (role strings that are not
+  registered resolve as before). Acceptance ledger events use the existing
+  canonical verification event kinds, so ledger replay is unchanged.
+
+### Testing
+
+- W0: collaboration baseline 5 rounds x 11 scenarios = 95 delegation records;
+  55 accepted, 10 duplicates accounted, 40 discarded by cause, 0 human
+  interventions, 95/95 typed terminal outcomes and clean retirements;
+  collaboration-eval suite 24/24.
+- W1+W2: delegation suite 10/10 (handoff bounds, registry pin stability,
+  supervisor routing, capability guards); supervisor sub-role contract
+  3 -> 4 with registry-integration coverage.
+- W3: contribution suite 10/10 (terminal classification, acceptance
+  conjunction, ledger round-trip integrity); task-memory projection
+  regression green.
+- Integrated W4 qualification: retained evidence classes re-qualified
+  (coding 4/4 verified, validity 0 invalid successes, recovery 0 progress
+  lost, provider failures 0 red), milestone-gate 75/75; wave-integrity
+  permanence rehearsal verdict PERMANENT (13/13 refused) on this tree.
+
+### Operational / Release
+
+- Version surfaces, README status/metrics, tier-ownership matrix and
+  wave-delivery-integrity registers are synchronized to v1.02.07.
+  Controlled real-model productivity evaluation was not executed (recorded
+  as missing evidence; no productivity claim is made from fixtures).
+  Automatic decomposition, dynamic model routing and scheduling heuristics
+  remain conditional candidates and were not activated. Release publication
+  is a separately authorized phase and has not run.
+
+### Evaluation
+
+- New deterministic collaboration harness (benchmarks/eval/collaboration*.rkt):
+  11 scenarios x N rounds with delegation records (ownership, correlation,
+  terminal outcome, verification status, model identity, role pin, budget,
+  supervisor overhead) and aggregates. Baseline: 5 rounds, 95 delegation
+  records, 55 accepted, 10 duplicates accounted, 40 discarded by cause,
+  0 human interventions, 95/95 typed terminal outcomes and clean retirements.
+- Retained evidence classes re-qualified on the release candidate: coding
+  (4 tasks verified), goal-validity (0 invalid successes), recovery (0
+  progress lost), provider failures (deterministic terminal outcomes).
+
 ## v1.02.06 — 2026-12-10
 
 Released 2026-12-10.
