@@ -42,6 +42,12 @@
                   unavailable-evidence-fallback
                   contribution-decision-event)
          (only-in "../../runtime/task-memory/outcome-capture.rkt" make-capture-context)
+         (only-in "../../runtime/task-memory/types.rkt"
+                  task-ledger-event?
+                  task-ledger-event-correlation-id
+                  task-ledger-event-event-kind
+                  task-ledger-event-payload
+                  task-ledger-event-content-digest)
          (only-in "../../runtime/task-memory/codec.rkt" ledger-event->json json->ledger-event)
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
          (only-in "../../runtime/session/session-types.rkt" agent-session-session-id)
