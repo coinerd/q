@@ -356,7 +356,6 @@
       (define duplicates (length (filter (lambda (d) (hash-ref d 'duplicate?)) delegations)))
       (define terminations (terminal-entries events))
       (define clean-retirements (count (lambda (d) (hash-ref d 'retirement-clean?)) delegations))
-      (define-values (_rt-next _r2) (values (car rts) (length rts)))
       ;; Mission metrics, preserved verbatim.
       (hasheq '@mission
               metrics
@@ -462,11 +461,15 @@
   ;; P2 grouping keys on PRODUCED artifacts: the first worker (spawn order)
   ;; that actually produced an artifact for a duplicated objective is the
   ;; winner; a failed first member never disqualifies the sole producer.
+  (define produced-by-index
+    (for/list ([w (in-list workers)])
+      (define p (collab-worker-artifact-path w))
+      (and p (file-exists? (build-path project p)))))
   (define first-produced-by-objective
     (for/fold ([acc (hasheq)])
               ([w (in-list workers)]
                [j (in-naturals)]
-               #:when (collab-worker-artifact-path w))
+               #:when (list-ref produced-by-index j))
       (define k (collab-worker-objective-key w))
       (if (hash-has-key? acc k)
           acc
@@ -720,8 +723,9 @@
             (eq? (hash-ref (hash-ref r '@mission #f) 'status #f) 'ok))))
 
 ;; JSON conversion for write-json: hash keys stay symbols (write-json's
-;; key contract); values normalize: symbols -> strings, rationals ->
-;; inexact, paths -> strings. '@mission metrics flatten under 'mission.
+;; key contract, including '@mission); values normalize — exact integers
+;; stay integers, other reals serialize inexact, symbols -> strings,
+;; paths -> strings.
 (define (collab-record->jsexpr v)
   ;; write-json requires symbol hash keys, so keys pass through unchanged
   ;; (including '@mission). Exact integers stay integers; other reals
