@@ -77,15 +77,31 @@
     ;; ── Envelope handling ──
 
     (test-case "handle-envelope accepts valid shell-exec envelope"
+      ;; W2 contract: the executor validates a bounded work order and
+      ;; returns a typed receipt
       (define exec (make-executor-role))
-      (define envelope (make-mas-envelope 'supervisor 'executor 'shell-exec "payload"))
+      (define envelope
+        (make-mas-envelope 'supervisor
+                           'executor
+                           'shell-exec
+                           (hasheq 'action
+                                   'validate
+                                   'work-order
+                                   (hasheq 'objective "run checks" 'correlation-id "c-exec"))))
       (define result (agent-role-handle-envelope exec envelope))
       (check-equal? (hash-ref result 'status) 'ok)
       (check-equal? (hash-ref result 'role) 'executor))
 
     (test-case "handle-envelope accepts valid file-write envelope"
       (define exec (make-executor-role))
-      (define envelope (make-mas-envelope 'supervisor 'executor 'file-write "payload"))
+      (define envelope
+        (make-mas-envelope 'supervisor
+                           'executor
+                           'file-write
+                           (hasheq 'action
+                                   'validate
+                                   'work-order
+                                   (hasheq 'objective "write fixture" 'correlation-id "c-write"))))
       (define result (agent-role-handle-envelope exec envelope))
       (check-equal? (hash-ref result 'status) 'ok))
 
