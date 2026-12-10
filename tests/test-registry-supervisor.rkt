@@ -45,11 +45,11 @@
         (check-true (verifier-role? (hash-ref sub-roles 'verifier)))
         (check-true (tool-gateway-role? (hash-ref sub-roles 'tool-gateway)))))
 
-    (test-case "supervisor with registry OFF has 3 sub-roles"
+    (test-case "supervisor with registry OFF has 4 sub-roles (planner, verifier, executor, tool-gateway)"
       (parameterize ([current-use-registry #f])
         (define sv (make-supervisor-role))
         (define sub-roles (supervisor-role-sub-roles sv))
-        (check-equal? (hash-count sub-roles) 3)))
+        (check-equal? (hash-count sub-roles) 4)))
 
     ;; ── Registry path (registry ON, but no roles registered) ──
 
@@ -98,11 +98,11 @@
 
     ;; ── Behavioral equivalence ──
 
-    (test-case "both paths produce valid supervisors with 3 sub-roles"
+    (test-case "both paths produce valid supervisors with 4 sub-roles"
       ;; Registry OFF
       (parameterize ([current-use-registry #f])
         (define sv-off (make-supervisor-role))
-        (check-equal? (hash-count (supervisor-role-sub-roles sv-off)) 3))
+        (check-equal? (hash-count (supervisor-role-sub-roles sv-off)) 4))
       ;; Registry ON with full registration
       (reset-registry!)
       (register-agent! 'planner "1.0" make-planner-role)
@@ -110,7 +110,7 @@
       (register-agent! 'tool-gateway "1.0" make-tool-gateway-role)
       (parameterize ([current-use-registry #t])
         (define sv-on (make-supervisor-role))
-        (check-equal? (hash-count (supervisor-role-sub-roles sv-on)) 3))
+        (check-equal? (hash-count (supervisor-role-sub-roles sv-on)) 4))
       (reset-registry!))
 
     ;; ── Idempotency ──
