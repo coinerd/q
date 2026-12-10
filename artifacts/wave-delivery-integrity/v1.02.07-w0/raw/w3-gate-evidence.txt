@@ -1,23 +1,2 @@
-v1.02.06 W3 / G24 provider-failure characterization evidence
-============================================================
-
-No W3 production change was adopted; retry, cancellation and replay
-authority are unchanged. Retained paired evidence (PR #10225, merged
-fd4945cd182e19f42b3271551386da15c148d531):
-  baseline:      .planning/v10206-research/results/w3/w3-provider-failures-baseline.json
-  post-decision: .planning/v10206-research/results/w3/w3-provider-failures-post-decision.json
-
-5 scenarios x 5 interleaved rounds = 25/25 green in both retained runs:
-0 red and 0 inconclusive rounds, no replay after cancel, identity and
-request bytes stable, campaign budget recorded as configuration only.
-
-Integrated rerun at the qualification head
-fd4945cd182e19f42b3271551386da15c148d531
-(.planning/v10206-research/results/w4/w4-w3-provider-failures-integrated.json):
-25/25 ok and terminated, aggregate 5 rows all-green with 0 red and
-0 inconclusive rounds, every record invariant-violation?=#f with
-no-replay-after-cancel?=#t and identity/request-bytes stable. The legacy
-benchmarks/mission/provider-failures.rkt boundary regression is
-structurally identical to the retained w3 record (host wall-clock timing
-excluded from the comparison). G24 PASS conditions are met; no production
-change is adopted in v1.02.06.
+v1.02.07 W3 gate evidence: PR #10229 merged 431bd4d96; CI 18/18 at aafacf8b;
+review APPROVED; contribution-w3 10/10; ledger round-trip per scenario round.
