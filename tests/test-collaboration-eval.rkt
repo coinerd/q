@@ -1,5 +1,11 @@
 #lang racket
 
+;; @speed slow
+;; @suite default
+;; @boundary integration
+
+;; BOUNDARY: integration
+
 ;; tests/test-collaboration-eval.rkt — focused tests for the v1.02.07 W0
 ;; collaboration evaluation harness (issue #10211).
 ;;
@@ -315,8 +321,9 @@
   (define dupes (filter (lambda (d) (hash-ref d 'duplicate?)) delegations))
   (check-eq? (length accepted) 1)
   (check-eq? (length dupes) 1)
-  ;; the winner is the first worker in deterministic spawn order
-  (check-equal? (hash-ref (car accepted) 'worker-id) "worker-ann")
+  ;; the winner is the first producing worker in deterministic spawn order
+  ;; (delegation ids d0 = worker-ann, d1 = worker-bob)
+  (check-equal? (hash-ref (car accepted) 'delegation-id) "duplicate-research-r0-d0")
   (check-eq? (hash-ref (car dupes) 'discarded-work) 'duplicate))
 
 (test-case "conflicting-changes resolves deterministically with the first writer intact"
@@ -327,7 +334,10 @@
   (define delegations (hash-ref record 'delegations))
   (define accepted (filter (lambda (d) (hash-ref d 'accepted-contribution?)) delegations))
   (check-eq? (length accepted) 1)
-  (check-equal? (hash-ref (car accepted) 'worker-id) "worker-paul")
+  ;; the winner is the producing first writer (d0 = worker-paul); the
+  ;; conflicting writer's divergent write failed closed at the capability gate
+  (check-equal? (hash-ref (car accepted) 'delegation-id) "conflicting-changes-r0-d0")
+  (check-true (string? (hash-ref (car accepted) 'artifact-path)))
   ;; the conflicting loser carries the conflict markers
   (define loser (findf (lambda (d) (not (hash-ref d 'accepted-contribution?))) delegations))
   (check-true (hash-ref loser 'conflict?))
@@ -338,8 +348,10 @@
   (define scenario (lookup-collab-scenario 'failed-worker))
   (define record (run-collab-scenario scenario 0))
   (define delegations (hash-ref record 'delegations))
-  (define failed (findf (lambda (d) (equal? (hash-ref d 'worker-id) "worker-xray")) delegations))
-  (define healthy (findf (lambda (d) (equal? (hash-ref d 'worker-id) "worker-yuan")) delegations))
+  (define failed
+    (findf (lambda (d) (equal? (hash-ref d 'delegation-id) "failed-worker-r0-d0")) delegations))
+  (define healthy
+    (findf (lambda (d) (equal? (hash-ref d 'delegation-id) "failed-worker-r0-d1")) delegations))
   (check-eq? (hash-ref failed 'child-outcome) 'failed)
   (check-false (hash-ref failed 'accepted-contribution?))
   (check-eq? (hash-ref failed 'retirement-clean?) #t)
@@ -349,7 +361,9 @@
   (define scenario (lookup-collab-scenario 'quota-exhausted-worker))
   (define record (run-collab-scenario scenario 0))
   (define delegations (hash-ref record 'delegations))
-  (define quota (findf (lambda (d) (equal? (hash-ref d 'worker-id) "worker-quota")) delegations))
+  (define quota
+    (findf (lambda (d) (equal? (hash-ref d 'delegation-id) "quota-exhausted-worker-r0-d0"))
+           delegations))
   (check-eq? (hash-ref quota 'child-outcome) 'quota-exhausted)
   ;; bounded child-loop retry policy: max-retries 2 total for the persistent
   ;; scripted 429 (persistent quota ends retry-exhausted; never an
@@ -393,9 +407,10 @@
   (check-equal? (hash-ref d 'role-pin) "executor")
   (check-equal? (hash-ref d 'model-requested) "pinned-model-a")
   (check-equal? (hash-ref d 'model-effective) "scripted-deterministic")
-  ;; deterministic fixtures record the scripted identity as the explicit
-  ;; configuration, so the identity predicate holds
-  (check-false (hash-ref d 'model-substituted?)))
+  ;; honest per the P5 formula: the fixture cannot honor the explicit pin
+  ;; (the scripted provider serves every session), so the substitution flag
+  ;; records the gap instead of hiding it behind a hardwired override
+  (check-true (hash-ref d 'model-substituted?)))
 
 (test-case "cancellation produces a typed cancelled outcome with bounded traffic"
   (define scenario (lookup-collab-scenario 'cancelled-worker))

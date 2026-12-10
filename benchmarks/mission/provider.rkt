@@ -258,7 +258,7 @@
       (string-contains? (hash-ref m 'content) needle)))
   (define (address-request! req)
     (define rendered (with-output-to-string (lambda () (write req))))
-    (define registry (prov-state-child-scripts st))
+    (define registry (or (prov-state-child-scripts st) (hasheq)))
     (define msgs (model-request-messages req))
     (define sys (first-system-content msgs))
     ;; A pinned role's resolved prompt is child-shaped when the role string

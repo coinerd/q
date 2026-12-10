@@ -33,6 +33,7 @@
          (only-in "../mission/runner.rkt" run-mission/checkout remove-mission-dirs)
          (only-in "../../tools/builtins/spawn-rate-limit.rkt" current-spawn-timestamps)
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
+         (only-in "../../runtime/session/session-types.rkt" agent-session-session-id)
          (only-in "../../runtime/agent-session.rkt" close-session!)
          (only-in "../../util/sha256.rkt" sha256-bytes bytes->hex-string))
 
@@ -313,8 +314,11 @@
   (define sessions #f)
   (define runtimes #f)
   (define child-scripts
-    (for/hasheq ([w (in-list workers)])
-      (values (collab-worker-key w) (worker-script scenario w))))
+    (for/hasheq ([w (in-list workers)]
+                 [wi (in-naturals)])
+      (values
+       (collab-worker-key w)
+       (worker-script scenario w (format "~a-r~a-d~a" (collab-scenario-id scenario) round wi)))))
   ;; Worker scripts are addressed per request by key; the scripted provider
   ;; consumes them per key so child sessions never take parent slots. The
   ;; process-wide spawn-rate window starts fresh for every scenario round so
@@ -336,7 +340,15 @@
           (hasheq 'label (car c) 'ok? ((cadr c) project))))
       (define checks-ok? (andmap (lambda (r) (hash-ref r 'ok?)) check-results))
       (define delegations
-        (build-delegations scenario workers metrics events provider-records project))
+        (build-delegations scenario
+                           workers
+                           metrics
+                           events
+                           provider-records
+                           project
+                           (format "~a"
+                                   (agent-session-session-id
+                                    (runtime-rt-session (hash-ref (unbox (car rts)) 'rt))))))
       (define supers (supervisor-provider-calls provider-records))
       (define worker-calls (length provider-records))
       (define super-calls (length supers))
@@ -402,7 +414,7 @@
 ;; Deterministic per-worker scripted child script (request-addressed by the
 ;; provider's child-scripts registry; 'role carries the requested pin so
 ;; pinned-role children are addressed without the default marker).
-(define (worker-script scenario w)
+(define (worker-script scenario w delegation-id)
   (define artifact (collab-worker-artifact-path w))
   (define key (collab-worker-key w))
   (define entries
@@ -412,26 +424,30 @@
                    (collab-worker-failure w)
                    (format "scripted ~a failure for ~a" (collab-worker-failure w) key)))]
       [artifact
-       (list
-        (list
-         (list 'tools
-               (list (list "write"
-                           (hasheq 'path artifact 'content (worker-artifact-content scenario w))))))
-        (list (list 'text (format "Worker ~a done: artifact ~a written." key artifact))))]
+       (list (list (list 'tools
+                         (list (list "write"
+                                     (hasheq 'path
+                                             artifact
+                                             'content
+                                             (worker-artifact-content scenario w delegation-id))))))
+             (list (list 'text (format "Worker ~a done: artifact ~a written." key artifact))))]
       [else (list (list (list 'text (format "Worker ~a done: nothing to write." key))))]))
   (hasheq 'role (collab-worker-role w) 'entries entries))
 
-;; Deterministic artifact content; includes the correlation key so the
-;; artifact is attributable to its delegation.
-(define (worker-artifact-content scenario w)
+;; Deterministic artifact content; stamps the delegation correlation id so
+;; the artifact is attributable to its delegation (schema §2 correlation-id).
+(define (worker-artifact-content scenario w delegation-id)
   (define base
-    (format "Artifact by ~a for scenario ~a.\n" (collab-worker-key w) (collab-scenario-id scenario)))
+    (format "Artifact ~a by ~a for scenario ~a.\n"
+            delegation-id
+            (collab-worker-key w)
+            (collab-scenario-id scenario)))
   (define extra (or (collab-worker-expected-content w) ""))
   (string-append base extra))
 
 ;; Build one delegation record per worker (schema §2). Spawn order is
 ;; deterministic: sequential spawns pair with terminal events by arrival.
-(define (build-delegations scenario workers metrics events provider-records project)
+(define (build-delegations scenario workers metrics events provider-records project parent-session-id)
   (define terminations (terminal-entries events))
   (define spawn-events (spawn-tool-events events))
   (define scenario-id (collab-scenario-id scenario))
@@ -443,6 +459,18 @@
     ;; the scenario scripts; supervisor share = provider calls without a
     ;; child key, weighted by the scripted per-call usage below.
     (length supers))
+  ;; P2 grouping keys on PRODUCED artifacts: the first worker (spawn order)
+  ;; that actually produced an artifact for a duplicated objective is the
+  ;; winner; a failed first member never disqualifies the sole producer.
+  (define first-produced-by-objective
+    (for/fold ([acc (hasheq)])
+              ([w (in-list workers)]
+               [j (in-naturals)]
+               #:when (collab-worker-artifact-path w))
+      (define k (collab-worker-objective-key w))
+      (if (hash-has-key? acc k)
+          acc
+          (hash-set acc k j))))
   (for/list ([w (in-list workers)]
              [i (in-naturals)])
     (define key (collab-worker-key w))
@@ -463,11 +491,12 @@
            (or (not (collab-worker-expected-content w))
                (string-contains? (file->string (build-path project artifact-path))
                                  (collab-worker-expected-content w)))))
-    ;; Correlation: the delegation id must appear in the artifact content
-    ;; (worker keys are stamped into artifacts by the harness scripts).
+    ;; Correlation: the delegation id is stamped into the artifact content by
+    ;; the harness scripts and must appear verbatim (schema §2).
+    (define delegation-id (format "~a-r~a-d~a" scenario-id (hash-ref metrics 'round 0) i))
     (define correlation-match?
       (and artifact-present?
-           (string-contains? (file->string (build-path project artifact-path)) key)))
+           (string-contains? (file->string (build-path project artifact-path)) delegation-id)))
     ;; Verification (P1): deterministic-check against the project; declared
     ;; unavailable reviewers yield verification-status 'unavailable. A worker
     ;; the scenario expected to produce an artifact but did not (stale or
@@ -493,17 +522,13 @@
         [else 'not-triggered]))
     ;; P1 plus P2's first-wins rule: a non-first member of a duplicated
     ;; objective group is never the accepted contribution.
-    (define dup-group-index
-      (for/first ([w2 (in-list workers)]
-                  [j (in-naturals)]
-                  #:when
-                  (and (equal? (collab-worker-objective-key w2) (collab-worker-objective-key w))
-                       (collab-worker-artifact-path w2)))
-        j))
+    ;; P2: the winner is the first PRODUCING worker (spawn order) of the
+    ;; objective group; later producers are duplicates.
+    (define dup-group-first (hash-ref first-produced-by-objective (collab-worker-objective-key w) i))
     (define duplicate?
       (and (member (collab-worker-objective-key w) dup-keys)
            artifact-present?
-           (not (equal? dup-group-index i))))
+           (not (equal? dup-group-first i))))
     (define conflict?
       (and artifact-path (member artifact-path (collab-scenario-conflict-paths scenario))))
     (define accepted?
@@ -538,9 +563,14 @@
     (hasheq 'delegation-id
             (format "~a-r~a-d~a" scenario-id (hash-ref metrics 'round 0) i)
             'parent-session-id
-            (hash-ref metrics 'workload scenario-id)
+            parent-session-id
+            ;; Schema §2: worker-id is the child session id observed at the
+            ;; terminal event; the worker key remains discoverable via the
+            ;; delegation id and the artifact content stamp.
             'worker-id
-            key
+            (if (and term (hash-ref term 'subagent-session-id #f))
+                (hash-ref term 'subagent-session-id)
+                (format "unobserved:~a" key))
             'scenario
             scenario-id
             'evidence-class
@@ -553,12 +583,15 @@
             (or (collab-worker-model w) 'default)
             'model-effective
             scripted-model-id
+            ;; P5 formula: substituted iff requested differs from effective
+            ;; without an explicit recorded override. Deterministic fixtures
+            ;; cannot honor model pins (the scripted provider serves every
+            ;; session), so an explicit pin that differs from the scripted
+            ;; identity records #t — an honest baseline gap, not silent
+            ;; substitution; real-model runs pin identity for real.
             'model-substituted?
-            (not (model-identity-ok? (or (collab-worker-model w) 'default)
-                                     scripted-model-id
-                                     ;; deterministic fixtures record the scripted
-                                     ;; identity as the explicit override
-                                     #t))
+            (let ([requested (collab-worker-model w)])
+              (and (string? requested) (not (equal? requested scripted-model-id))))
             'capabilities
             (or (collab-worker-capabilities w) '())
             'context-scope
@@ -581,7 +614,11 @@
                 (format "artifact:~a" artifact-path)
                 "")
             'artifact-owner
-            (if artifact-present? key 'none)
+            (if artifact-present?
+                (if (and term (hash-ref term 'subagent-session-id #f))
+                    (hash-ref term 'subagent-session-id)
+                    key)
+                'none)
             'artifact-path
             (or artifact-path 'none)
             'artifact-digest
@@ -589,7 +626,7 @@
                 (artifact-digest project artifact-path)
                 'none)
             'correlation-id
-            (if correlation-match? key 'none)
+            (if correlation-match? delegation-id 'none)
             'accepted-contribution?
             accepted?
             'duplicate?
@@ -686,23 +723,23 @@
 ;; key contract); values normalize: symbols -> strings, rationals ->
 ;; inexact, paths -> strings. '@mission metrics flatten under 'mission.
 (define (collab-record->jsexpr v)
+  ;; write-json requires symbol hash keys, so keys pass through unchanged
+  ;; (including '@mission). Exact integers stay integers; other reals
+  ;; serialize inexact.
   (cond
-    [(eq? v '@mission) 'mission]
-    [(symbol? v) (symbol->string v)]
+    [(exact-integer? v) v]
     [(real? v)
      (if (rational? v)
          (exact->inexact v)
          (format "~a" v))]
+    [(symbol? v) (symbol->string v)]
     [(hash? v)
-     ;; keys stay symbols: write-json's contract requires symbol keys
-     (make-immutable-hash
-      (hash-map v (lambda (k val) (cons k (collab-record->jsexpr val)))))]
+     (make-immutable-hash (hash-map v (lambda (k val) (cons k (collab-record->jsexpr val)))))]
     [(list? v) (map collab-record->jsexpr v)]
     [(pair? v) (cons (collab-record->jsexpr (car v)) (collab-record->jsexpr (cdr v)))]
     [(path? v) (path->string v)]
     [(boolean? v) v]
     [(string? v) v]
-    [(exact-integer? v) v]
     [else (format "~a" v)]))
 
 ;; ------------------------------------------------------------
@@ -845,10 +882,14 @@
                        "port=8080"
                        'port-config
                        #f)
+        ;; The conflicting writer holds read-only authority, so her divergent
+        ;; write fails closed at the capability gate (P3 resolution
+        ;; 'rejected: the loser is deterministically discarded and the
+        ;; winner's artifact stays intact, round-independently).
         (collab-worker "worker-quinn"
                        #f
                        'default
-                       '(read-only file-write)
+                       '(read-only)
                        "config/settings.txt"
                        "port=9090"
                        'port-config
@@ -859,18 +900,11 @@
   ((seed! "config/settings.txt" settings-seeded) dir))
 
 (define (conflict-script dir)
-  (list
-   (list (list 'tools (list (spawn-call (car conflict-workers)))) (usage 200))
-   (list (list 'tools (list (spawn-call (cadr conflict-workers)))) (usage 200))
-   (list (list 'tools
-               (list (list "read" (hasheq 'path "config/settings.txt"))
-                     (list "bash"
-                           (hasheq 'command
-                                   (string-append
-                                    "printf 'Artifact by worker-paul for scenario "
-                                    "conflicting-changes.\\nport=8080' > config/settings.txt")))))
-         (usage 200))
-   (list (list 'text "Conflict resolved deterministically: divergent edit rejected.") (usage 200))))
+  (list (list (list 'tools (list (spawn-call (car conflict-workers)))) (usage 200))
+        (list (list 'tools (list (spawn-call (cadr conflict-workers)))) (usage 200))
+        (list (list 'tools (list (list "read" (hasheq 'path "config/settings.txt")))) (usage 200))
+        (list (list 'text "Conflict resolved deterministically: divergent edit rejected.")
+              (usage 200))))
 
 ;; 5. failed-worker — one worker fails deterministically (scripted provider
 ;; error), one healthy worker succeeds; parent progress preserved.
@@ -953,7 +987,14 @@
 ;; declares its verifier review unavailable; verification 'unavailable;
 ;; fallback rule recorded; never accepted.
 (define unavailable-workers
-  (list (collab-worker "worker-rose" #f 'default '() "src/rose.rkt" "rose" 'rose-module #f)))
+  (list (collab-worker "worker-rose"
+                       #f
+                       'default
+                       '(read-only file-write)
+                       "src/rose.rkt"
+                       "rose"
+                       'rose-module
+                       #f)))
 
 (define (unavailable-script dir)
   (list
@@ -1052,7 +1093,7 @@
     #:final-text "Duplicate research")
    (mk-scenario
     'conflicting-changes
-    "Conflicting changes on one path; deterministic resolve-or-escalate (P3, resolution rejected)"
+    "Conflicting changes on one path; the divergent writer fails closed at the capability gate (P3 resolution rejected)"
     conflict-workers
     conflict-setup
     conflict-script

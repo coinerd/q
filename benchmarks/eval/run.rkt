@@ -26,8 +26,10 @@
          json
          "coding.rkt")
 
-;; v1.02.06 baseline commit the prospective gates are pinned to.
-(define eval-baseline-commit "b8ad4f31364c46a74da78409444760630d69a09a")
+;; Qualified baseline commit the prospective gates are pinned to: the
+;; v1.02.06 release (the v1.02.07 characterization baseline; v1.02.05
+;; b8ad4f313... remains the historical anchor).
+(define eval-baseline-commit "f101c4afeda71387ff95f7b7033901e69a1e4c32")
 
 ;; ------------------------------------------------------------
 ;; Gate + environment metadata
