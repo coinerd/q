@@ -374,9 +374,15 @@
     (define (terminalize! terminal-status raw-status result-text turns-used)
       (define base-meta (make-safe-result-metadata result-text session-id terminal-status raw-status))
       (define terminal-meta
+        ;; v1.02.07 W2 (#10213): model and role-source recorded for end-to-end
+        ;; auditable model/role selection (SCHEMA-V1.02.07.md P5/P6 fields).
         (hash-set* base-meta
                    'turns-used
                    turns-used
+                   'model
+                   (hash-ref args 'model "mock-model")
+                   'role-source
+                   (hash-ref args 'role-source "literal")
                    'child-id
                    child-id
                    'tool-call-id

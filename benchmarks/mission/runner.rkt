@@ -115,7 +115,11 @@
                          'turns-used
                          (payload-ref 'turns-used 'turnsUsed)
                          'content-digest
-                         (payload-ref 'content-digest 'contentDigest))
+                         (payload-ref 'content-digest 'contentDigest)
+                         'model
+                         (payload-ref 'model 'model)
+                         'role-source
+                         (payload-ref 'role-source 'roleSource))
               entry))
         (set-box! log-box (cons entry* (unbox log-box))))))
   (define (entries)

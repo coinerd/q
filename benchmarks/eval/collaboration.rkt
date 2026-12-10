@@ -32,6 +32,9 @@
          (only-in "../mission/provider.rkt" current-request-child-scripts provider-call-records)
          (only-in "../mission/runner.rkt" run-mission/checkout remove-mission-dirs)
          (only-in "../../tools/builtins/spawn-rate-limit.rkt" current-spawn-timestamps)
+         (only-in "../../tools/builtins/spawn-execution-plan.rkt"
+                  delegation-handoff-block
+                  DELEGATION-HANDOFF-MAX-CHARS)
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
          (only-in "../../runtime/session/session-types.rkt" agent-session-session-id)
          (only-in "../../runtime/agent-session.rkt" close-session!)
@@ -580,8 +583,15 @@
             evidence-class-deterministic
             'role-pin
             (or (collab-worker-role w) 'none)
+            ;; P6 observability: the spawn path reports its binding source in
+            ;; the subagent.terminal event; 'registry-pin means the registered
+            ;; role factory resolved the worker session's role prompt. The
+            ;; payload value may be a symbol (raw session event) or a string.
             'role-pin-resolved?
-            (role-pin-resolved-for? w #f)
+            (and term
+                 (member (hash-ref term 'role-source #f)
+                         (list 'registry-pin "registry-pin"))
+                 #t)
             'model-requested
             (or (collab-worker-model w) 'default)
             'model-effective
@@ -597,10 +607,17 @@
               (and (string? requested) (not (equal? requested scripted-model-id))))
             'capabilities
             (or (collab-worker-capabilities w) '())
+            ;; P1/P7 context accounting: the W1 minimal task-scoped handoff
+            ;; block (correlation + bounded objective) is injected into every
+            ;; child role prompt; the recorded size uses a placeholder
+            ;; correlation id so accounting is deterministic across rounds.
             'context-scope
-            'none
+            'minimal-handoff
             'context-chars
-            0
+            (string-length
+             (delegation-handoff-block
+              (format "Task for ~a: produce your artifact per NOTES.md." key)
+              #f))
             'budget
             (collab-scenario-budget scenario)
             'child-outcome
