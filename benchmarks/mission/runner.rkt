@@ -116,8 +116,8 @@
                          (payload-ref 'turns-used 'turnsUsed)
                          'content-digest
                          (payload-ref 'content-digest 'contentDigest)
-                         'model
-                         (payload-ref 'model 'model)
+                         'model-digest
+                         (payload-ref 'model-digest 'modelDigest)
                          'role-source
                          (payload-ref 'role-source 'roleSource))
               entry))

@@ -58,6 +58,8 @@
                   message-id)
          (only-in "../../util/tool/tool-types.rkt" make-tool-call tool-call-id tool-result-content)
          (only-in "../../util/ids.rkt" generate-id)
+         file/sha1
+         racket/port
          (only-in "../../util/json/json-helpers.rkt" ensure-hash-args)
          (only-in "../../util/error/error-sanitizer.rkt" sanitize-error-message)
          (only-in "../../util/capability.rkt" valid-capability? capability-authorized?)
@@ -379,8 +381,12 @@
         (hash-set* base-meta
                    'turns-used
                    turns-used
-                   'model
-                   (hash-ref args 'model "mock-model")
+                   ;; Auditable identity without raw-value leakage: the
+                   ;; model string is digest-bound here (secrets must never
+                   ;; enter event payloads; the full identity lives in the
+                   ;; digest-bound plan snapshot).
+                   'model-digest
+                   (sha1 (open-input-string (hash-ref args 'model "mock-model")))
                    'role-source
                    (hash-ref args 'role-source "literal")
                    'child-id
