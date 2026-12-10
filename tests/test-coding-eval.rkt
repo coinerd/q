@@ -6,7 +6,7 @@
 
 ;; BOUNDARY: integration
 
-;; tests/test-coding-eval.rkt — TDD tests for the v1.02.06 W0 coding-eval
+;; tests/test-coding-eval.rkt — TDD tests for the V106 W0 coding-eval
 ;; harness (issue #10205).
 ;;
 ;; Proves:

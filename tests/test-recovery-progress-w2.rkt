@@ -6,10 +6,10 @@
 
 ;; BOUNDARY: integration
 
-;; tests/test-recovery-progress-w2.rkt — v1.02.06 W2 recovery scenario
+;; tests/test-recovery-progress-w2.rkt — V106 W2 recovery scenario
 ;; behavior and red/green predicates (issue #10207).
 ;;
-;; Proves the named scenario expectations from PLAN-V1.02.06-W2.md:
+;; Proves the named scenario expectations from the approved W2 plan:
 ;;   - uninterrupted-coding-control: control only — termination completed,
 ;;     W0 checks pass, duplicate-work? false. If this is red the harness or
 ;;     baseline is not qualified.

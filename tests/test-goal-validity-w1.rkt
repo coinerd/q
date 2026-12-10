@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite default
 ;; @boundary integration
 
-;; tests/test-goal-validity-w1.rkt — v1.02.06 W1 goal-success validity
+;; tests/test-goal-validity-w1.rkt — V106 W1 goal-success validity
 ;; scenarios (issue #10206).
 ;;
 ;; Qualifies the goal loop's success recording with deterministic scripted

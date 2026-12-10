@@ -35,7 +35,7 @@ User input → Interface (CLI/TUI/RPC)
     → Events emitted to bus
 ```
 
-## Metrics (1.02.05)
+## Metrics (1.02.06)
 > _See `racket scripts/metrics.rkt` for current numbers._
 
 - 1029 source modules, 1753 test files

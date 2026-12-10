@@ -2,7 +2,7 @@
 
 ;; @speed fast  ;; @suite default
 
-;; tests/test-provider-failures-eval.rkt — TDD tests for the v1.02.06 W3
+;; tests/test-provider-failures-eval.rkt — TDD tests for the V106 W3
 ;; provider-failure harness schema, CLI/JSON envelope, and the
 ;; behavior-preserving direct-run of the legacy mission benchmark
 ;; (issue #10208).
@@ -62,7 +62,7 @@
   (and (exact-nonnegative-integer? v) #t))
 
 ;; The W3 additive contract, hardcoded so the schema cannot drift silently
-;; (mirrors PLAN-V1.02.06-W3.md exactly).
+;; (mirrors the approved W3 plan exactly).
 (define w3-additive-keys
   '(scenario-id kind
                 variant

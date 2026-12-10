@@ -6,7 +6,7 @@
 
 ;; BOUNDARY: integration
 
-;; tests/test-recovery-eval.rkt — TDD tests for the v1.02.06 W2 recovery
+;; tests/test-recovery-eval.rkt — TDD tests for the V106 W2 recovery
 ;; harness schema (issue #10207).
 ;;
 ;; Proves:
@@ -51,7 +51,7 @@
   (and (exact-nonnegative-integer? v) #t))
 
 ;; The W2 additive contract, hardcoded so the schema cannot drift silently
-;; (mirrors PLAN-V1.02.06-W2.md exactly).
+;; (mirrors the approved W2 plan exactly).
 (define w2-additive-keys
   '(scenario-id kind
                 variant

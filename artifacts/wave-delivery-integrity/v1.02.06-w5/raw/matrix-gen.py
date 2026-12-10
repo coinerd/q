@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ARTDIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(ARTDIR)))
 
-PLAN_SHA256 = "37d663ad59a89d7da54a9582830d8c86fa3eb97bea5dbb00449996550b6fc568"
+PLAN_SHA256 = "745cfaf44faf2a1fec8f59bed83f5eba50fee9267b0787af057af15835240e61"
 
 
 def canon(obj):

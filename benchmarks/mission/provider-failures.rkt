@@ -63,7 +63,8 @@
          (only-in "../../util/cancellation.rkt"
                   make-cancellation-token
                   cancel-token!
-                  cancellation-token-cancelled?))
+                  cancellation-token-cancelled?)
+         (only-in "../../util/version.rkt" q-version))
 
 (provide run-scenario)
 
@@ -290,11 +291,15 @@
                     #:cancel-on-retry? (string=? name "cancel-during-backoff"))))
 
   (define payload
-    (hasheq
-     'meta
-     (hasheq 'mission "v1.02.05" 'boundary "production call-with-provider-retry" 'backoff-scale 0.0)
-     'results
-     results))
+    (hasheq 'meta
+            (hasheq 'mission
+                    (string-append "v" q-version)
+                    'boundary
+                    "production call-with-provider-retry"
+                    'backoff-scale
+                    0.0)
+            'results
+            results))
 
   (cond
     [out-file

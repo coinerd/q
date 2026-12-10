@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite default
 ;; @boundary integration
 
-;; tests/test-validity-eval.rkt — v1.02.06 W1 validity harness schema tests
+;; tests/test-validity-eval.rkt — V106 W1 validity harness schema tests
 ;; (issue #10206).
 ;;
 ;; Proves:
@@ -12,7 +12,7 @@
 ;;   - every scenario record retains the full W1 additive schema with typed
 ;;     values;
 ;;   - gate metadata is prospective and unfrozen with an empty threshold
-;;     set pinned to the v1.02.06 baseline commit;
+;;     set pinned to the milestone baseline commit;
 ;;   - aggregation and jsexpr conversion work over multiple rounds;
 ;;   - a determinism round-trip: re-running a scenario repeats every
 ;;     non-identity field (identity: none — validity records are timing-free).
