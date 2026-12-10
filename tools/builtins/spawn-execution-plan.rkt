@@ -40,10 +40,12 @@
          subagent-config-capabilities
          parse-subagent-config/request
          parse-job-capabilities
+         DELEGATION-HANDOFF-MAX-CHARS
          ;; Single-spawn normalization and commitment.
          normalize-subagent-request
          normalized-subagent-request-role
          normalized-subagent-request-model
+         delegation-handoff-block
          build-single-execution-plan
          single-execution-plan-capabilities
          single-execution-plan-approval-plan
@@ -108,6 +110,30 @@
 ;; Kept transparent because callers historically construct and match this
 ;; compatibility type through spawn-subagent.rkt.
 (struct subagent-config (task role max-turns tools model capabilities) #:transparent)
+
+;; ============================================================
+;; v1.02.07 W1 (#10212): minimal task-scoped delegation handoff
+;; ============================================================
+
+;; The child role prompt carries a bounded block naming the delegation
+;; correlation id (the parent tool-call id) and the task objective, so
+;; outcomes and artifacts are attributable to the delegation
+;; (SCHEMA-V1.02.07.md correlation-id/context-scope fields). Bounded to 200
+;; objective characters; whitespace collapsed for deterministic size.
+(define DELEGATION-HANDOFF-MAX-CHARS 200)
+
+(define (objective-summary task)
+  (define single (string-trim (regexp-replace* #rx"[ \t\n]+" (or task "") " ")))
+  (if (> (string-length single) DELEGATION-HANDOFF-MAX-CHARS)
+      (string-append (substring single 0 DELEGATION-HANDOFF-MAX-CHARS) "...")
+      single))
+
+(define (delegation-handoff-block task parent-call-id)
+  (string-append
+   "\n[delegation] correlation="
+   (if (and (string? parent-call-id) (non-empty-string? parent-call-id)) parent-call-id "none")
+   " objective="
+   (objective-summary task)))
 
 (define (immutable-string value)
   (and (string? value) (string->immutable-string (string-copy value))))
@@ -279,12 +305,16 @@
                                effective-tools
                                planned-safe-mode?))
 
+;; v1.02.07 W2 (#10213): role-source is recorded with the plan so role
+;; binding stays auditable end-to-end ('registry-pin | 'skill | 'literal |
+;; 'literal-default). Default preserves pre-W2 call sites.
 (define (build-single-execution-plan request
                                      resolved-role-prompt
                                      blackboard-context
                                      exec-ctx
                                      planned-provider
-                                     resolved-model)
+                                     resolved-model
+                                     #:role-source [role-source 'literal])
   (unless (normalized-subagent-request? request)
     (raise-argument-error 'build-single-execution-plan "normalized-subagent-request?" request))
   (unless (string? resolved-role-prompt)
@@ -294,13 +324,18 @@
   (unless (string? resolved-model)
     (error 'run-subagent-with-config "resolved model must be a string"))
   (define task (normalized-subagent-request-task request))
-  (define role-prompt (role-with-context blackboard-context resolved-role-prompt))
+  (define bindings (capture-execution-bindings exec-ctx planned-provider))
+  ;; v1.02.07 W1 (#10212): minimal task-scoped handoff — correlation id +
+  ;; bounded objective appended after the role prompt.
+  (define role-prompt
+    (immutable-string (string-append (role-with-context blackboard-context resolved-role-prompt)
+                                     (delegation-handoff-block task
+                                                               (hash-ref bindings 'parent-call-id)))))
   (define model (immutable-string resolved-model))
   (define max-turns (normalized-subagent-request-max-turns request))
   (define capabilities (normalized-subagent-request-capabilities request))
   (define effective-tools (normalized-subagent-request-effective-tools request))
   (define planned-safe-mode? (normalized-subagent-request-safe-mode? request))
-  (define bindings (capture-execution-bindings exec-ctx planned-provider))
   (define tool-call-id (immutable-string (generate-id)))
   (define child-id (immutable-string (generate-id)))
   (define session-id (immutable-string (generate-id)))
@@ -325,6 +360,8 @@
             (hash-ref bindings 'parent-call-id)
             'safe-mode
             planned-safe-mode?
+            'role-source
+            role-source
             'provider-binding
             (hash-ref bindings 'provider-binding)
             'tool-call-id
@@ -361,6 +398,8 @@
             (redacted-approval-preview (hash-ref bindings 'parent-call-id))
             'safe-mode
             planned-safe-mode?
+            'role-source
+            role-source
             'tool-call-id
             tool-call-id
             'child-id
@@ -388,6 +427,11 @@
           (single-execution-plan-task plan)
           'role
           (single-execution-plan-role-prompt plan)
+          'role-source
+          (or (hash-ref (spawn-execution-plan-snapshot (single-execution-plan-approval-plan plan))
+                        'role-source
+                        #f)
+              'literal)
           'max-turns
           (single-execution-plan-max-turns plan)
           'model
@@ -509,6 +553,7 @@
     (error 'tool-spawn-subagents "resolved model must be a string"))
   (unless (string? blackboard-context)
     (raise-argument-error 'build-batch-execution-plan "string?" blackboard-context))
+  (define parent-call-id (capture-parent-call-id exec-ctx))
   ;; Complete validation before allocating identities.
   (define normalized
     (for/list ([job (in-list (batch-request-jobs request))]
@@ -533,7 +578,11 @@
   (define planned-jobs
     (for/list ([job (in-list normalized)]
                [batch-order (in-naturals)])
-      (define effective-role (role-with-context blackboard-context (hash-ref job 'role)))
+      ;; v1.02.07 W1 (#10212): batch jobs carry the same minimal task-scoped
+      ;; handoff (correlation id + bounded objective) as single spawns.
+      (define effective-role
+        (string-append (role-with-context blackboard-context (hash-ref job 'role))
+                       (delegation-handoff-block (hash-ref job 'task) parent-call-id)))
       (hasheq 'job-id
               (or (hash-ref job 'job-id) (generate-id))
               'batch-order

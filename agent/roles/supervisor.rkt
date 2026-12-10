@@ -12,6 +12,7 @@
          (only-in "../../util/capability.rkt" ROLE-CAPABILITIES)
          (only-in "planner.rkt" make-planner-role)
          (only-in "verifier.rkt" make-verifier-role)
+         (only-in "executor.rkt" make-executor-role)
          (only-in "tool-gateway.rkt" make-tool-gateway-role)
          (only-in "../../util/message/mas-envelope.rkt"
                   mas-envelope?
@@ -74,6 +75,8 @@
 ;; Set to #t by the wiring layer when mas.hot-swap.enabled is true.
 (define current-use-registry (make-parameter #f))
 
+;; v1.02.07 W2 (#10213): the supervisor routes executor and verifier
+;; envelopes to registered roles, not only planner/tool-gateway.
 (define (make-supervisor-role)
   (define sub-roles
     (if (current-use-registry)
@@ -83,6 +86,8 @@
                 (resolve-sub-role 'planner make-planner-role)
                 'verifier
                 (resolve-sub-role 'verifier make-verifier-role)
+                'executor
+                (resolve-sub-role 'executor make-executor-role)
                 'tool-gateway
                 (resolve-sub-role 'tool-gateway make-tool-gateway-role))
         ;; Backward compat: direct construction (no registry dependency)
@@ -90,6 +95,8 @@
                 (make-planner-role)
                 'verifier
                 (make-verifier-role)
+                'executor
+                (make-executor-role)
                 'tool-gateway
                 (make-tool-gateway-role))))
   (supervisor-role sub-roles))

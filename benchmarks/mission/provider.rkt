@@ -263,13 +263,17 @@
     (define sys (first-system-content msgs))
     ;; A pinned role's resolved prompt is child-shaped when the role string
     ;; appears in the system message (the default marker check covers
-    ;; unpinned children). Containment keeps matching robust to prompt
-    ;; composition (blackboard context, skill-content fallbacks).
+    ;; unpinned children). Containment is case-insensitive so registered
+    ;; role prompts whose capitalization differs from the pin string still
+    ;; match; it stays robust to prompt composition (blackboard context,
+    ;; skill-content fallbacks).
+    (define sys-lower (and sys (string-downcase sys)))
     (define (child-shaped? v)
-      (and sys
-           (or (string-contains? sys
-                                 "You are a focused assistant executing a specific delegated task")
-               (and (hash-ref v 'role #f) (string-contains? sys (hash-ref v 'role #f))))))
+      (and sys-lower
+           (or (string-contains? sys-lower
+                                 "you are a focused assistant executing a specific delegated task")
+               (and (hash-ref v 'role #f)
+                    (string-contains? sys-lower (string-downcase (hash-ref v 'role #f)))))))
     (define registry-key
       (for/first ([(k v) (in-hash registry)]
                   #:when (and (hash? v) (child-shaped? v) (user-contains? msgs k)))

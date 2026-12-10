@@ -113,7 +113,7 @@
         (define sv (make-supervisor-role))
         (check-true (supervisor-role? sv))
         (define sub-roles (supervisor-role-sub-roles sv))
-        (check-equal? (hash-count sub-roles) 3))
+        (check-equal? (hash-count sub-roles) 4))
       (reset-registry!))
 
     ;; ── Registry ON without registration falls back gracefully ──
@@ -123,9 +123,9 @@
       (parameterize ([current-use-registry #t])
         (define sv (make-supervisor-role))
         (check-true (supervisor-role? sv))
-        ;; Should still have 3 sub-roles via fallback
+        ;; Should still have 4 sub-roles via fallback (executor routed)
         (define sub-roles (supervisor-role-sub-roles sv))
-        (check-equal? (hash-count sub-roles) 3))
+        (check-equal? (hash-count sub-roles) 4))
       (reset-registry!))
 
     ;; ── Multiple supervisors from same registry ──
@@ -140,8 +140,8 @@
         (check-true (supervisor-role? sv2))
         (check-not-eq? sv1 sv2)
         ;; Both have valid sub-roles
-        (check-equal? (hash-count (supervisor-role-sub-roles sv1)) 3)
-        (check-equal? (hash-count (supervisor-role-sub-roles sv2)) 3))
+        (check-equal? (hash-count (supervisor-role-sub-roles sv1)) 4)
+        (check-equal? (hash-count (supervisor-role-sub-roles sv2)) 4))
       (reset-registry!))
 
     ;; ── Version tracking across registrations ──

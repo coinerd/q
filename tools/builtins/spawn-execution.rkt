@@ -58,6 +58,8 @@
                   message-id)
          (only-in "../../util/tool/tool-types.rkt" make-tool-call tool-call-id tool-result-content)
          (only-in "../../util/ids.rkt" generate-id)
+         file/sha1
+         racket/port
          (only-in "../../util/json/json-helpers.rkt" ensure-hash-args)
          (only-in "../../util/error/error-sanitizer.rkt" sanitize-error-message)
          (only-in "../../util/capability.rkt" valid-capability? capability-authorized?)
@@ -374,9 +376,19 @@
     (define (terminalize! terminal-status raw-status result-text turns-used)
       (define base-meta (make-safe-result-metadata result-text session-id terminal-status raw-status))
       (define terminal-meta
+        ;; v1.02.07 W2 (#10213): model and role-source recorded for end-to-end
+        ;; auditable model/role selection (SCHEMA-V1.02.07.md P5/P6 fields).
         (hash-set* base-meta
                    'turns-used
                    turns-used
+                   ;; Auditable identity without raw-value leakage: the
+                   ;; model string is digest-bound here (secrets must never
+                   ;; enter event payloads; the full identity lives in the
+                   ;; digest-bound plan snapshot).
+                   'model-digest
+                   (sha1 (open-input-string (hash-ref args 'model "mock-model")))
+                   'role-source
+                   (hash-ref args 'role-source "literal")
                    'child-id
                    child-id
                    'tool-call-id

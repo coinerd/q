@@ -17,6 +17,9 @@
          "../llm/provider.rkt"
          (only-in "../tools/tool.rkt" make-tool-registry tool-registry?)
          (only-in "../tools/registry-defaults.rkt" register-default-tools!)
+         ;; v1.02.07 W2 (#10213): default agent role registrations for the
+         ;; embedded/SDK path (idempotent).
+         (only-in "../agent/registry-defaults.rkt" register-default-agents!)
          "../util/event/event-bus.rkt"
          (only-in "../util/loop-result.rkt" loop-result)
          (only-in "../util/event/event.rkt" make-event)
@@ -222,6 +225,11 @@
                       #:permission-config [permission-config #f])
   (when register-default-tools?
     (register-default-tools! tool-registry))
+  ;; v1.02.07 W2 (#10213): wire the agent role registry into the SDK path.
+  ;; The CLI wiring registered default agents at startup; embedded runtimes
+  ;; did not, so registry role pins were unresolvable outside the CLI.
+  ;; Idempotent: existing registrations are skipped.
+  (register-default-agents!)
   (when (and auto-load-extensions? project-dir)
     (define ext-dir (build-path project-dir "extensions"))
     (when (directory-exists? ext-dir)

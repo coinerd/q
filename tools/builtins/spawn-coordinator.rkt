@@ -53,8 +53,12 @@
          ;; v0.99.21 §4.3: Blackboard context injection for subagents
          (only-in "../../runtime/context-assembly/blackboard-context.rkt"
                   build-blackboard-context-snippet)
+         ;; v1.02.07 W2 (#10213): registered role pins for delegation
+         (only-in "../../agent/registry.rkt" registered-roles make-agent-instance)
+         (only-in "../../agent/roles/base.rkt" agent-role-system-prompt)
          ;; W2 v0.99.35: Pure helpers extracted for testability
          "spawn-subagent-helpers.rkt"
+         (only-in "spawn-execution-plan.rkt" delegation-handoff-block)
          "spawn-execution-plan.rkt"
          (only-in (submod "spawn-execution-plan.rkt" orchestration)
                   batch-execution-plan-job-arguments)
@@ -73,6 +77,7 @@
          (only-in "spawn-execution.rkt" run-subagent child-safe-tools child-safe-tools-filtered))
 
 (provide (contract-out [resolve-role-prompt (-> (or/c string? #f) string?)]
+                       [resolve-role-binding (-> (or/c string? #f) (values string? symbol?))]
                        [parse-subagent-config (-> any/c subagent-config?)])
          ;; Tool entries (direct — used by scheduler)
          tool-spawn-subagent
@@ -135,16 +140,61 @@
 
 ;; Resolve a role value: if it matches a skill name, load that skill as the prompt.
 ;; Otherwise use it as a literal prompt string.
-(define (resolve-role-prompt role-value)
+;; v1.02.07 W2 (#10213): auditable role binding for delegation requests.
+;; Resolution order: (1) a REGISTERED role pin — the pinned factory's system
+;; prompt for the whole worker session (a v2 registration never changes an
+;; active session because registration appends inactive descriptors);
+;; (2) a skill name; (3) a literal prompt. The source symbol is recorded in
+;; execution bindings so model/role selection stays auditable end-to-end.
+(define (resolve-role-binding role-value)
   (if (string? role-value)
-      (let* ([result (tool-skill-route (hasheq 'action "context" 'name role-value))])
-        (if (and (tool-result? result) (not (tool-result-is-error? result)))
-            ;; Skill found — use its content as the role prompt
-            (let ([content (hash-ref (car (tool-result-content result)) 'text "")])
-              (if (non-empty-string? content) content default-subagent-role-prompt))
-            ;; Not a skill name — use as literal prompt
-            (if (non-empty-string? role-value) role-value default-subagent-role-prompt)))
-      default-subagent-role-prompt))
+      (let ([role-sym (string->symbol role-value)])
+        (if (member role-sym (registered-roles))
+            (with-handlers
+                ([exn:fail? (lambda (_)
+                              (log-warning
+                               "resolve-role-binding: registry pin ~a failed; falling back to literal"
+                               role-sym)
+                              (values role-value 'literal))])
+              (values (agent-role-system-prompt (make-agent-instance role-sym)) 'registry-pin))
+            (let*-values ([(result) (tool-skill-route (hasheq 'action "context" 'name role-value))]
+                          [(skill-text) (if (and (tool-result? result)
+                                                 (not (tool-result-is-error? result)))
+                                            (hash-ref (car (tool-result-content result)) 'text "")
+                                            "")])
+              ;; "Skill not found: X" router text is a failed lookup, not a
+              ;; skill body (W0 harness finding #5).
+              (if (and (non-empty-string? skill-text)
+                       (not (string-prefix? skill-text "Skill not found")))
+                  (values skill-text 'skill)
+                  (if (non-empty-string? role-value)
+                      (values role-value 'literal)
+                      (values default-subagent-role-prompt 'literal-default))))))
+      (values default-subagent-role-prompt 'literal-default)))
+
+(define (resolve-role-prompt role-value)
+  (define-values (prompt _source) (resolve-role-binding role-value))
+  prompt)
+
+;; v1.02.07 W1 (#10212): minimal task-scoped delegation handoff. The child
+;; role prompt carries a bounded block naming the delegation correlation id
+;; (the parent tool-call id) and the task objective, so outcomes and
+;; artifacts are attributable to the delegation (SCHEMA-V1.02.07.md §2
+;; correlation-id/context-scope fields). Bounded to 200 objective chars.
+(define DELEGATION-HANDOFF-MAX-CHARS 200)
+
+(define (objective-summary task)
+  (define single (string-trim (regexp-replace* #rx"[ \t\n]+" (or task "") " ")))
+  (if (> (string-length single) DELEGATION-HANDOFF-MAX-CHARS)
+      (string-append (substring single 0 DELEGATION-HANDOFF-MAX-CHARS) "...")
+      single))
+
+(define (delegation-handoff-block task parent-call-id)
+  (string-append
+   "\n[delegation] correlation="
+   (if (and (string? parent-call-id) (non-empty-string? parent-call-id)) parent-call-id "none")
+   " objective="
+   (objective-summary task)))
 
 ;; The spawn-subagent tool implementation
 (define (tool-spawn-subagent args [exec-ctx #f])
@@ -174,7 +224,8 @@
                                       (exec-context-capabilities exec-ctx)
                                       (current-session-capabilities))
                                   planned-safe-mode?))
-    (define resolved-role-prompt (resolve-role-prompt (normalized-subagent-request-role request)))
+    (define-values (resolved-role-prompt role-source)
+      (resolve-role-binding (normalized-subagent-request-role request)))
     (define planned-blackboard-context (build-subagent-blackboard-context))
     (define planned-provider (resolve-provider exec-ctx))
     (define resolved-model
@@ -185,7 +236,8 @@
                                    planned-blackboard-context
                                    exec-ctx
                                    planned-provider
-                                   resolved-model))
+                                   resolved-model
+                                   #:role-source role-source))
     (define approval-plan (single-execution-plan-approval-plan plan))
     (define dangerous? (requires-hitl-approval? (single-execution-plan-capabilities plan)))
     (define (execute!)
