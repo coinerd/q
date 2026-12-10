@@ -1,0 +1,6 @@
+v1.02.07 W0 (#10211) gate evidence at final head dc9742742:
+- protected CI 18/18 completed, 0 failed (run for dc9742742)
+- exact-head review REQUEST_CHANGES dispositioned (F1-F10) then APPROVED at d3480be1b
+- tests/test-collaboration-eval.rkt 24/24; subsystem-maps 11/11
+- deterministic baseline: 5 rounds x 11 scenarios, 95 delegation records,
+  55 accepted, 10 duplicates, 0 interventions, all-terminal/all-clean

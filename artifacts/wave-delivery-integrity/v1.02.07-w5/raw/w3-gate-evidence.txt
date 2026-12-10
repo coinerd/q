@@ -1,0 +1,5 @@
+v1.02.07 W3 (#10214) gate evidence at final head aafacf8b:
+- protected CI 18/18 completed, 0 failed
+- exact-head review APPROVED; ledger-roundtrip advisory fixed post-review
+- tests/test-contribution-w3.rkt 10/10; collab 24/24; delegation 10/10
+- contribution ledger events codec round-trip per scenario round

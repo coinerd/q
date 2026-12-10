@@ -1,0 +1,29 @@
+v1.02.06 W4 integrated qualification evidence
+=============================================
+
+Carries the release-integration role bound by the historical
+"r1-integration-evidence.txt" register name: v1.02.06 has no separate R1
+release wave, so W4 integrates W0-W3 at the final candidate head and
+prepares the release surfaces (the register name is preserved because the
+previous version's SHA256SUMS binds it).
+
+Baseline: v1.02.05 b8ad4f31364c46a74da78409444760630d69a09a (milestone
+#911). Campaign: milestone #912; PRs #10222 (W0), #10223 (W1), #10224 (W2),
+#10225 (W3); tracking issue #10209.
+
+Integrated W0-W3 reruns at the qualification head
+fd4945cd182e19f42b3271551386da15c148d531, Racket 9.3 CS, 5 interleaved
+rounds per harness, records under .planning/v10206-research/results/w4/:
+  w4-w0-coding-integrated.json             20/20 ok, all verified-completion?=true
+  w4-w1-validity-integrated.json           60/60 terminated, post-guard green status map
+  w4-w2-recovery-integrated.json           20/20 ok, 0 red rounds
+  w4-w3-provider-failures-integrated.json  25/25 ok, 0 red and 0 inconclusive rounds
+
+All four envelopes carry meta.commit = fd4945cd182e19f42b3271551386da15c148d531,
+baseline-commit = b8ad4f31364c46a74da78409444760630d69a09a, gates state
+prospective, frozen?=false and empty thresholds.
+
+Protected CI at the qualification head: 18/18 check runs completed, 0
+failed, release-readiness skipped (legitimate before an annotated tag).
+Local runs are reproduction only; protected CI remains the authoritative
+comprehensive gate. Publication actions remain NOT RUN.

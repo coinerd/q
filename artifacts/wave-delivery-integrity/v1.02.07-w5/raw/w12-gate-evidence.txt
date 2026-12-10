@@ -1,0 +1,5 @@
+v1.02.07 W1+W2 (#10212 #10213) gate evidence at merge 56dd5391:
+- protected CI 18/18 completed, 0 failed
+- exact-head review APPROVED (advisories recorded, non-blocking)
+- tests/test-delegation-w12.rkt 10/10; collaboration-eval 24/24
+- role-pin-routing records production registry-pin resolution

@@ -6,7 +6,7 @@
 
 ;; BOUNDARY: integration
 
-;; tests/test-contribution-w3.rkt — focused tests for the v1.02.07 W3
+;; tests/test-contribution-w3.rkt — focused tests for the W3
 ;; integration and recovery wave (issue #10214).
 ;;
 ;; Covers: the runtime contribution authority (terminal classification P4,
