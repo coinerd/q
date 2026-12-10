@@ -11,4 +11,4 @@
 
 (provide (contract-out [q-version string?]))
 
-(define q-version "1.02.05")
+(define q-version "1.02.06")

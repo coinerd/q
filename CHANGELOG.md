@@ -1,3 +1,106 @@
+## v1.02.06 — 2026-12-10
+
+Released 2026-12-10.
+
+> v1.02.06: tracked as release milestone #912. Integrated qualification of the
+> deterministic coding-agent evaluation substrate on the v1.02.05 baseline
+> `b8ad4f313`. The W0 evaluation harnesses are activated for deterministic
+> coding, goal-validity, recovery and provider-failure characterization. The
+> W1 stale-evidence goal-success guard is activated after its paired red/green
+> gates passed. W2 recovery and W3 provider-failure characterization adopted
+> no production change because no red scenario was demonstrated, so those
+> conditional production changes are not activated. G1–G20 dispositions,
+> including G4 NOT MET, remain unchanged; G21–G25 are frozen from retained
+> baselines only; all derived docs are synchronized to v1.02.06.
+
+### User-Visible Changes
+
+- Goal loops no longer report success from stale verification evidence. When
+  the working tree moved since evidence capture and no deterministic check ran
+  in the turn, an optimistic evaluator verdict is downgraded to not achieved
+  with a stable re-verification reason, so the loop keeps working instead of
+  terminating on outdated proof. Fresh check evidence captured in the same
+  turn keeps the success valid; token and model accounting are unchanged
+  (W1 paired evidence: stale-scenario invalid successes 5/5 pre-guard, 0/5
+  post-guard).
+- New deterministic evaluation harnesses under `benchmarks/eval/` (coding,
+  goal validity, recovery, provider failures) run interleaved rounds with
+  prospective, unfrozen gate metadata and no numeric timing thresholds, and
+  retain raw JSON records. They are characterization and release-qualification
+  tools and do not change agent behavior.
+
+### Features
+
+- `benchmarks/eval/run.rkt`: four coding workloads × interleaved rounds with
+  verified-completion accounting and additive effectiveness metrics (W0,
+  PR #10222).
+- `benchmarks/eval/validity-run.rkt`: 12 goal-validity scenarios including
+  stale-evidence, bare-claim and fresh-check controls (W1, PR #10223).
+- `benchmarks/eval/recovery-run.rkt`: four interruption/resume/resource
+  scenarios with progress-loss, duplicate-work and spawn accounting (W2,
+  PR #10224).
+- `benchmarks/eval/provider-failures-run.rkt`: five compound provider-failure
+  scenarios with replay-after-cancel, identity and request-byte stability
+  checks (W3, PR #10225).
+
+### Implementation
+
+- `runtime/goal/goal-runner.rkt`: the W1 stale-evidence success guard. A
+  re-verify instruction plus no deterministic check in the turn downgrades an
+  optimistic evaluator success with the stable `stale-success-downgrade-reason`
+  string; evaluation ordering, the verifier default (`#f`) and evaluator
+  capabilities are unchanged.
+- `benchmarks/eval/`: the four deterministic harness modules and their
+  scenario/record schemas; `benchmarks/mission/provider-failures.rkt` gained
+  the compound-failure extension used for the legacy boundary regression.
+
+### Bug Fixes
+
+- None. The W1 guard closes a qualification gap (false success on stale
+  evidence) demonstrated by the new validity harness; no regression in
+  shipped behavior was fixed.
+
+### Breaking / Behavior Changes
+
+- None for ordinary operation. The guard fires only when stale verification
+  evidence was injected and no deterministic check ran in the same turn; the
+  verifier default stays `#f`. Characterization harnesses are
+  test/benchmark-only and do not alter sessions, retries, cancellation or
+  persistence.
+
+### Migration Notes
+
+- No migration is required. Sessions, checkpoints and goal records remain
+  valid; the guard only affects in-turn success verdicts under the stated
+  stale-evidence condition.
+
+### Testing
+
+- W0: 4 coding workloads × 5 rounds = 20/20 `ok`, all
+  `verified-completion?=true`; prospective gate metadata with empty
+  thresholds; focused harness suite 17 tests.
+- W1: paired red/green — stale scenario 5/5 invalid successes pre-guard,
+  0/5 post-guard with 5/5 `failed`; fresh-check companion 5/5 `achieved`;
+  integrated rerun 60/60 terminated with the post-guard status map.
+- W2: characterization only — 4 scenarios × 5 rounds = 20/20 green in the
+  baseline, post-decision and integrated runs; no production change adopted.
+- W3: characterization only — 5 scenarios × 5 rounds = 25/25 green in the
+  baseline, post-decision and integrated runs; the legacy provider-failure
+  boundary regression is structurally identical; no production change
+  adopted.
+- Integrated W4 qualification reruns all four harnesses at the release
+  candidate head; the independent exact-head reviewer APPROVED the
+  qualification head; protected CI remains the authoritative gate.
+  `release-prep` regeneration is idempotent.
+
+### Operational / Release
+
+- Version surfaces, README status/metrics, workflow pins, quick-admission
+  hashes, tier-ownership matrix and wave-integrity registers are synchronized
+  to v1.02.06. W2 and W3 conditional production changes were deliberately
+  not activated because no failure was demonstrated; release publication is a
+  separately authorized phase and has not run.
+
 ## v1.02.05 — 2026-12-09
 
 Released 2026-12-09.

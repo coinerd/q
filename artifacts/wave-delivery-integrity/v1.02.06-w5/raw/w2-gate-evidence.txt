@@ -1,0 +1,21 @@
+v1.02.06 W2 / G23 recovery characterization evidence
+====================================================
+
+No W2 production change was adopted: no demonstrated recovery failure
+exists, so the conditional production rule closes the workstream as
+characterization only. Retained paired evidence (PR #10224, merged
+1d9b3c008cde728c985f49ae713eeb6334b08496):
+  baseline:      .planning/v10206-research/results/w2/w2-recovery-baseline.json
+  post-decision: .planning/v10206-research/results/w2/w2-recovery-post-decision.json
+
+4 scenarios x 5 interleaved rounds = 20/20 green in both retained runs:
+no progress-lost?, no duplicate-work?, spawn-count=0, every round
+terminated, session/history stable. Red predicates exist only as
+test-only fixtures on synthetic violating records.
+
+Integrated rerun at the qualification head
+fd4945cd182e19f42b3271551386da15c148d531
+(.planning/v10206-research/results/w4/w4-w2-recovery-integrated.json):
+20/20 ok and terminated, aggregate 4 rows all-green with 0 red rounds,
+0 progress-lost rounds, 0 duplicate-work rounds, spawn-total 0. G23 PASS
+conditions are met; no production change is adopted in v1.02.06.

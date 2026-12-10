@@ -1,0 +1,58 @@
+{
+ "baseline": "b8ad4f31364c46a74da78409444760630d69a09a",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G21-G24 are recorded in .planning/v10206-research/VALIDATION-V1.02.06.md from paired JSON evidence; G25 remains pending on the release candidate and publication gates remain NOT RUN",
+  "merge-evidence": "each released wave requires a green CI head and a squash-merge SHA"
+ },
+ "milestone": 912,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.02.06",
+ "waves": [
+  {
+   "ci": "success (18/18 completed, 0 failed, at final head ee8b1cd67fe9388292cb78f5a94dbad38a4d54b5; release-readiness skipped pre-tag)",
+   "head": "4ca6944749e7819d5dc007a49388ca43216d8dc8",
+   "issue": 10205,
+   "merge": "acadffe1631cfaf4edca43cf59047397283d9793",
+   "pr": 10222,
+   "review": "APPROVED at 4ca6944749e7819d5dc007a49388ca43216d8dc8 and at final head ee8b1cd67fe9388292cb78f5a94dbad38a4d54b5",
+   "wave": "W0"
+  },
+  {
+   "ci": "success (19/19 completed, 0 failed, at final head 2ca0737e29a2b468e817193c82e78a1269a9c9f4; release-readiness skipped pre-tag)",
+   "head": "2ca0737e29a2b468e817193c82e78a1269a9c9f4",
+   "issue": 10206,
+   "merge": "8126bda2430b8befd8c763632cfdb7ed5d51fa0d",
+   "pr": 10223,
+   "review": "APPROVED at 2ca0737e29a2b468e817193c82e78a1269a9c9f4",
+   "wave": "W1"
+  },
+  {
+   "ci": "success (19/19 completed, 0 failed, at 79cd6909ec07ab48e85cf30984f56d670643ac3f; release-readiness skipped pre-tag)",
+   "head": "79cd6909ec07ab48e85cf30984f56d670643ac3f",
+   "issue": 10207,
+   "merge": "1d9b3c008cde728c985f49ae713eeb6334b08496",
+   "pr": 10224,
+   "review": "APPROVED at 79cd6909ec07ab48e85cf30984f56d670643ac3f",
+   "wave": "W2"
+  },
+  {
+   "ci": "success (18/18 completed, 0 failed, 0 in progress at fd4945cd182e19f42b3271551386da15c148d531; release-readiness skipped pre-tag)",
+   "head": "bdf1b5b9e3fdc4967ea38986874159c8deb0d04e",
+   "issue": 10208,
+   "merge": "fd4945cd182e19f42b3271551386da15c148d531",
+   "pr": 10225,
+   "review": "APPROVED at bdf1b5b9e3fdc4967ea38986874159c8deb0d04e",
+   "wave": "W3"
+  },
+  {
+   "ci": "pending",
+   "head": null,
+   "issue": 10209,
+   "merge": null,
+   "pr": null,
+   "review": "pending",
+   "wave": "W4"
+  }
+ ]
+}
