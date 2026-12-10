@@ -43,6 +43,50 @@ Released 2026-12-10.
   correlation ids and content digests using the canonical verification
   event kinds.
 
+### Breaking / Behavior Changes
+
+- Delegated subagent terminal events now carry model-digest and role-source;
+  consumers reading subagent.terminal payloads see the new keys (raw model
+  strings are never included, by design). Registry role pins change the
+  resolved role prompt for spawn requests that name a registered role;
+  requests using literal prompts or skills are unchanged.
+- Embedded/SDK runtimes now register the default agent roles; CLI behavior is
+  unchanged.
+
+### Migration Notes
+
+- No migration is required. Session stores, ledgers and checkpoints remain
+  valid; spawn contracts are backward compatible (role strings that are not
+  registered resolve as before). Acceptance ledger events use the existing
+  canonical verification event kinds, so ledger replay is unchanged.
+
+### Testing
+
+- W0: collaboration baseline 5 rounds x 11 scenarios = 95 delegation records;
+  55 accepted, 10 duplicates accounted, 40 discarded by cause, 0 human
+  interventions, 95/95 typed terminal outcomes and clean retirements;
+  collaboration-eval suite 24/24.
+- W1+W2: delegation suite 10/10 (handoff bounds, registry pin stability,
+  supervisor routing, capability guards); supervisor sub-role contract
+  3 -> 4 with registry-integration coverage.
+- W3: contribution suite 10/10 (terminal classification, acceptance
+  conjunction, ledger round-trip integrity); task-memory projection
+  regression green.
+- Integrated W4 qualification: retained evidence classes re-qualified
+  (coding 4/4 verified, validity 0 invalid successes, recovery 0 progress
+  lost, provider failures 0 red), milestone-gate 75/75; wave-integrity
+  permanence rehearsal verdict PERMANENT (13/13 refused) on this tree.
+
+### Operational / Release
+
+- Version surfaces, README status/metrics, tier-ownership matrix and
+  wave-delivery-integrity registers are synchronized to v1.02.07.
+  Controlled real-model productivity evaluation was not executed (recorded
+  as missing evidence; no productivity claim is made from fixtures).
+  Automatic decomposition, dynamic model routing and scheduling heuristics
+  remain conditional candidates and were not activated. Release publication
+  is a separately authorized phase and has not run.
+
 ### Evaluation
 
 - New deterministic collaboration harness (benchmarks/eval/collaboration*.rkt):
