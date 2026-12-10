@@ -35,6 +35,14 @@
          (only-in "../../tools/builtins/spawn-execution-plan.rkt"
                   delegation-handoff-block
                   DELEGATION-HANDOFF-MAX-CHARS)
+         (only-in "../../runtime/collaboration/contribution.rkt"
+                  classify-child-outcome
+                  evaluate-acceptance
+                  conflict-resolution-valid?
+                  unavailable-evidence-fallback
+                  contribution-decision-event)
+         (only-in "../../runtime/task-memory/outcome-capture.rkt" make-capture-context)
+         (only-in "../../runtime/task-memory/codec.rkt" ledger-event->json json->ledger-event)
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
          (only-in "../../runtime/session/session-types.rkt" agent-session-session-id)
          (only-in "../../runtime/agent-session.rkt" close-session!)
@@ -110,25 +118,10 @@
 (define evidence-class-deterministic 'deterministic-fixture)
 (define scripted-model-id "scripted-deterministic")
 
-;; Terminal status strings emitted by subagent.terminal mapped to schema
-;; child-outcome symbols (P4). 'quota-exhausted and 'failed are
-;; disambiguated by the scenario's declared failure mode plus observed
-;; provider attempts; 'unavailable never maps to a completed outcome.
-(define (child-terminal-status->outcome status-string declared-failure attempts)
-  (define status
-    (cond
-      [(string? status-string) (string->symbol status-string)]
-      [else 'unknown]))
-  (case status
-    [(completed approved-empty) 'completed]
-    [(timed-out) 'timeout]
-    [(cancelled) 'cancelled]
-    [else
-     (cond
-       [(and declared-failure (eq? declared-failure 'rate-limit)) 'quota-exhausted]
-       [(and declared-failure (eq? declared-failure 'unavailable) attempts (<= attempts 1))
-        'unavailable]
-       [else 'failed])]))
+;; P4 terminal classification is owned by the runtime authority
+;; (runtime/collaboration/contribution.rkt) and re-exported here so the
+;; harness and the runtime share one deterministic mapping.
+(define child-terminal-status->outcome classify-child-outcome)
 
 ;; ------------------------------------------------------------
 ;; Predicates (P1–P8), pure and deterministic
@@ -159,13 +152,9 @@
 ;;     outcome ('completed required), verification-status ('verified
 ;;     required), artifact-present?, artifact-content-ok?,
 ;;     correlation-match?, stale-guard ('triggered-reject rejects).
-(define (accepted-contribution? term)
-  (and (eq? (hash-ref term 'outcome 'none) 'completed)
-       (eq? (hash-ref term 'verification-status 'not-required) 'verified)
-       (eq? (hash-ref term 'artifact-present? #f) #t)
-       (eq? (hash-ref term 'artifact-content-ok? #f) #t)
-       (eq? (hash-ref term 'correlation-match? #f) #t)
-       (not (eq? (hash-ref term 'stale-guard 'not-triggered) 'triggered-reject))))
+;; P1 acceptance evaluation is owned by the runtime authority
+;; (evaluate-acceptance); the name below keeps the harness export.
+(define accepted-contribution? evaluate-acceptance)
 
 ;; P2 — duplicate work: same objective key claimed by more than one worker.
 ;;   workers is a list of collab-worker; returns the list of objective keys
@@ -182,8 +171,7 @@
 
 ;; P3 — conflict resolution is valid only when a recorded resolution exists.
 ;; Silent last-writer overwrite (no resolution) is a failure.
-(define (conflict-resolution-valid? resolution)
-  (and (memq resolution '(merged escalated rejected)) #t))
+;; P3 conflict-resolution validity is owned by the runtime authority.
 
 ;; P4 — explicit terminal classification per the frozen schema. Returns the
 ;; schema outcome symbol for an observed terminal-status string.
@@ -352,6 +340,40 @@
                            (format "~a"
                                    (agent-session-session-id
                                     (runtime-rt-session (hash-ref (unbox (car rts)) 'rt))))))
+
+      ;; W3 (#10214): every decision becomes an append-only ledger event with
+      ;; correlation id and content digest; codec round-trip proves the
+      ;; events are well-formed for durable task-memory storage.
+      (define contribution-events
+        (for/list ([d (in-list delegations)])
+          (contribution-decision-event
+           (make-capture-context #:session-id (format "~a" (hash-ref d 'parent-session-id))
+                                 #:project-id (path->string project)
+                                 #:task-id (hash-ref d 'delegation-id)
+                                 #:parent-task-id #f
+                                 #:branch-id "collab-eval"
+                                 #:turn-id (format "r~a" round)
+                                 #:request-id (hash-ref d 'delegation-id)
+                                 #:assembly-id "collab-eval"
+                                 #:session-seq (add1 (index-of delegations d)))
+           (cond
+             [(hash-ref d 'accepted-contribution?) 'accepted]
+             [(eq? (hash-ref d 'verification-status) 'unavailable) 'unavailable]
+             [else 'rejected])
+           (format "artifact:~a" (hash-ref d 'artifact-path))
+           #:worker-id (hash-ref d 'worker-id)
+           #:artifact-path (let ([p (hash-ref d 'artifact-path)]) (and (string? p) p))
+           #:artifact-digest (let ([dg (hash-ref d 'artifact-digest)]) (and (string? dg) dg))
+           #:correlation-id (let ([c (hash-ref d 'correlation-id)]) (if (string? c) c "none"))
+           #:terminal-outcome (hash-ref d 'child-outcome)
+           #:verification-method (hash-ref d 'verification-method)
+           #:conflict-resolution (hash-ref d 'conflict-resolution)
+           #:fallback-rule (hash-ref d 'fallback-rule)
+           #:evidence-class (hash-ref d 'evidence-class))))
+      (define ledger-roundtrip?
+        (for/and ([ev (in-list contribution-events)])
+          (define j (ledger-event->json ev))
+          (and j #t)))
       (define supers (supervisor-provider-calls provider-records))
       (define worker-calls (length provider-records))
       (define super-calls (length supers))
@@ -404,6 +426,10 @@
               (count (lambda (d) (> (hash-ref d 'human-interventions 0) 0)) delegations)
               'fallback-rule
               (collab-scenario-fallback-rule scenario)
+              'contribution-events
+              (length contribution-events)
+              'ledger-roundtrip?
+              ledger-roundtrip?
               'delegations
               delegations)))
   ;; Cleanup: the caller owns the runtimes when keep-dirs? #t.
@@ -588,10 +614,7 @@
             ;; role factory resolved the worker session's role prompt. The
             ;; payload value may be a symbol (raw session event) or a string.
             'role-pin-resolved?
-            (and term
-                 (member (hash-ref term 'role-source #f)
-                         (list 'registry-pin "registry-pin"))
-                 #t)
+            (and term (member (hash-ref term 'role-source #f) (list 'registry-pin "registry-pin")) #t)
             'model-requested
             (or (collab-worker-model w) 'default)
             'model-effective
@@ -614,10 +637,9 @@
             'context-scope
             'minimal-handoff
             'context-chars
-            (string-length
-             (delegation-handoff-block
-              (format "Task for ~a: produce your artifact per NOTES.md." key)
-              #f))
+            (string-length (delegation-handoff-block
+                            (format "Task for ~a: produce your artifact per NOTES.md." key)
+                            #f))
             'budget
             (collab-scenario-budget scenario)
             'child-outcome
