@@ -169,7 +169,7 @@
   (check-false (hash-ref gates 'frozen?) "no frozen gates in W1")
   (check-equal? (hash-ref gates 'thresholds) (hasheq) "empty threshold set")
   (check-equal? (hash-ref gates 'baseline-commit) eval-baseline-commit)
-  (check-equal? eval-baseline-commit "b8ad4f31364c46a74da78409444760630d69a09a")
+  (check-equal? eval-baseline-commit "f101c4afeda71387ff95f7b7033901e69a1e4c32")
   (check-pred string? (hash-ref meta 'racket-version))
   (check-pred string? (hash-ref meta 'timestamp))
   (check-regexp-match #px"^[0-9a-f]{40}$" (hash-ref meta 'commit)))
