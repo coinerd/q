@@ -1,5 +1,11 @@
 #lang racket
 
+;; @speed slow
+;; @suite default
+;; @boundary integration
+
+;; BOUNDARY: integration
+
 ;; tests/test-delegation-w12.rkt — focused tests for the v1.02.07 W1/W2
 ;; functional delegation waves (issues #10212, #10213).
 ;;
