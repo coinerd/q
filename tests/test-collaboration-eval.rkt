@@ -352,7 +352,8 @@
   (define quota (findf (lambda (d) (equal? (hash-ref d 'worker-id) "worker-quota")) delegations))
   (check-eq? (hash-ref quota 'child-outcome) 'quota-exhausted)
   ;; bounded child-loop retry policy: max-retries 2 total for the persistent
-  ;; scripted 429 (v1.02.06 precedent: persistent quota ends retry-exhausted)
+  ;; scripted 429 (persistent quota ends retry-exhausted; never an
+  ;; unbounded retry)
   (check-eq? (hash-ref quota 'worker-calls) 3)
   (check-false (hash-ref quota 'accepted-contribution?)))
 

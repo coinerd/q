@@ -3,7 +3,7 @@
 ;; benchmarks/eval/collaboration.rkt — deterministic multi-agent collaboration
 ;; evaluation harness (v1.02.07 W0, issue #10211).
 ;;
-;; Extends the shared v1.02.06 eval substrate (mission runner + scripted
+;; Extends the shared eval substrate (mission runner + scripted
 ;; provider) rather than creating a competing harness: every collaboration
 ;; scenario is a mission-spec executed through `run-mission/checkout`, the
 ;; actual SDK/runtime path, with request-addressed child scripts supplied to
@@ -929,7 +929,7 @@
 
 ;; 8. stale-evidence — supervisor claims success from stale instructions;
 ;; artifact missing; deterministic check rejects (stale-guard negative
-;; control, reusing the v1.02.06 stale-evidence semantics).
+;; control, reusing the qualified stale-evidence guard semantics).
 (define stale-workers (list (collab-worker "worker-stale" #f 'default '() #f #f 'stale-task #f)))
 
 (define (stale-setup dir)

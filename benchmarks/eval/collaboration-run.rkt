@@ -14,7 +14,7 @@
 ;; JSON envelope: {"meta": ..., "rounds": N, "raw": [...], "aggregate": [...]}
 ;;
 ;; meta.gates reuses the prospective/unfrozen gate state with an empty
-;; threshold set pinned to the v1.02.06 baseline commit; no numeric gate
+;; threshold set pinned to the qualified baseline commit; no numeric gate
 ;; ships in W0. Evidence class is deterministic-fixture
 ;; (model-id "scripted-deterministic"); controlled real-model results are a
 ;; separate artifact family and never enter this envelope.
