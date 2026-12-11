@@ -97,6 +97,12 @@
                   load-task-ledger-events
                   project-checkpoint-from-events
                   checkpoint->message)
+         ;; W2 (#10219): the single context-selection authority owns the
+         ;; checkpoint decision when opted in; feature-off stays byte-identical.
+         (only-in "../context-selection/live-authority.rkt"
+                  context-authority-enabled?
+                  authority-checkpoint-message
+                  authority-decision-trace)
          (only-in "session-types.rkt"
                   agent-session?
                   session->provider-facet
@@ -134,22 +140,50 @@
                (-> (listof message?) (or/c session-index? #f) void?)
                (listof message?))]))
 
-(provide ledger-checkpoint-context)
+(provide ledger-checkpoint-context
+         ledger-checkpoint-context/trace)
 
 ;; W1 (#10218): prepend the bounded active-task checkpoint projected from the
 ;; session's durable ledger, but only when the feature is opted in. Feature-off
 ;; returns the untouched base context (byte-identical provider payloads).
+(define (ledger-checkpoint-context/trace sess base-context #:config [config-override #f])
+  (define cfg
+    (or config-override (and sess (session-provider-facet-config (session->provider-facet sess)))))
+  (cond
+    ;; W2: authority owns the checkpoint decision and reports an additive trace.
+    [(context-authority-enabled? cfg)
+     (define sid (and sess (session-identity-facet-session-id (session->identity-facet sess))))
+     (define events
+       (and sess
+            (task-ledger-enabled? cfg)
+            (load-task-ledger-events (session-identity-facet-session-dir
+                                      (session->identity-facet sess)))))
+     (define cp
+       (if (pair? events)
+           (project-checkpoint-from-events events sid (string-append "task:" (or sid "")) sid)
+           (project-checkpoint-from-events '() "" "task:" "")))
+     (define-values (msg decision) (authority-checkpoint-message cp #:messages (or events '())))
+     (values (if msg
+                 (cons msg base-context)
+                 base-context)
+             (authority-decision-trace decision))]
+    ;; W1 feature-off path: unchanged bytes, no authority trace.
+    [(and sess (task-ledger-enabled? cfg))
+     (define dir (session-identity-facet-session-dir (session->identity-facet sess)))
+     (define sid (session-identity-facet-session-id (session->identity-facet sess)))
+     (define events (load-task-ledger-events dir))
+     (define cp
+       (and (pair? events)
+            (project-checkpoint-from-events events sid (string-append "task:" sid) sid)))
+     (values (if cp
+                 (cons (checkpoint->message cp) base-context)
+                 base-context)
+             '())]
+    [else (values base-context '())]))
+
 (define (ledger-checkpoint-context sess base-context)
-  (if (task-ledger-enabled? (session-provider-facet-config (session->provider-facet sess)))
-      (let* ([dir (session-identity-facet-session-dir (session->identity-facet sess))]
-             [sid (session-identity-facet-session-id (session->identity-facet sess))]
-             [events (load-task-ledger-events dir)]
-             [cp (and (pair? events)
-                      (project-checkpoint-from-events events sid (string-append "task:" sid) sid))])
-        (if cp
-            (cons (checkpoint->message cp) base-context)
-            base-context))
-      base-context))
+  (define-values (ctx _trace) (ledger-checkpoint-context/trace sess base-context))
+  ctx)
 
 (define checkpoint-format-version 1)
 
