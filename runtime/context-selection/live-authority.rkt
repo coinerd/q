@@ -1,0 +1,45 @@
+#lang racket/base
+;; runtime/context-selection/live-authority.rkt — v1.02.08 W2 (#10219)
+;;
+;; A thin, feature-gated bridge from the existing pure context-selection
+;; authority to the live checkpoint producer. The authority remains pure; this
+;; module only supplies session facts at a boundary and renders the authority's
+;; own checkpoint decision. No second selector, no new cache, no new budget.
+
+(require racket/dict
+         racket/list
+         "../context-assembly/task-checkpoint.rkt"
+         "authority.rkt")
+
+(provide context-authority-enabled?
+         authority-checkpoint-message
+         authority-decision-trace)
+
+(define (context-authority-enabled? cfg)
+  (and cfg
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (eq? #t (dict-ref cfg 'context-selection-authority-enabled? #f)))))
+
+;; Produce the active-task checkpoint message from the single authority's
+;; decision. The message itself is rendered by the authority's pure
+;; include-checkpoint helper using the existing canonical budget; no new
+;; budget and no second selection path are introduced.
+(define (authority-checkpoint-message cp
+                                      #:memory [memory '()]
+                                      #:project [project '()]
+                                      #:ws [ws '()]
+                                      #:messages [messages '()])
+  (define authority (selection-authority (length messages) #f messages cp memory project "" ws))
+  (define result (authority-selection-result authority))
+  (define msg
+    (and (selection-result-checkpoint-included? result)
+         (include-checkpoint cp #:token-budget DEFAULT-CHECKPOINT-TOKEN-BUDGET)))
+  (values msg authority))
+
+;; Additive, provider-independent decision trace. Never persisted as a new
+;; format and never sent as raw tool output.
+(define (authority-decision-trace authority)
+  (if (authority-selection? authority)
+      (append (authority-selection-trace authority)
+              (selection-result-reasoning (authority-selection-result authority)))
+      '()))

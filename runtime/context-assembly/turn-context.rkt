@@ -125,6 +125,9 @@
          (only-in "../context-assembly/auto-distillation.rkt"
                   auto-distill
                   current-auto-distillation-enabled?)
+         ;; W2 (#10219): authority-owned selection inputs participate in the
+         ;; incremental assembly cache key; feature-off leaves them #f.
+         (only-in "../context-selection/live-authority.rkt" context-authority-enabled?)
          ;; Task-state singletons
          (only-in "../context-assembly/task-state.rkt"
                   task-idle
@@ -135,6 +138,7 @@
                   task-debugging))
 
 (provide symbol->task-state
+         assembly-selection-input-fingerprint
          assemble-context/pure
          prepare-turn-context-state
          emit-context-assembly-events!
@@ -182,13 +186,20 @@
                             ca-options
                             recent-tool-calls
                             reflection-evt
-                            state-aware?)
+                            state-aware?
+                            authority-selection-inputs)
   #:transparent)
 
 (struct checkpoint-context-cache (source config authority repo outcomes pending) #:transparent)
 (struct assembly-context-cache (key tc-cache checkpoint-cache) #:transparent)
 
 (define assembly-caches (make-weak-hasheq))
+
+;; W2 (#10219): the authority-owned selection inputs that must invalidate the
+;; incremental cache. Feature-off yields #f and leaves the existing key bytes
+;; untouched.
+(define (assembly-selection-input-fingerprint config task-state conclusions history)
+  (and (context-authority-enabled? config) (list task-state conclusions (length history))))
 
 ;; Incremental reuse only pays for histories long enough to amortize the
 ;; prefix/config key work. Short tool batches and single-tool missions stay on
@@ -224,7 +235,12 @@
        (equal? (assembly-input-key-ca-options a) (assembly-input-key-ca-options b))
        (eq? (assembly-input-key-recent-tool-calls a) (assembly-input-key-recent-tool-calls b))
        (eq? (assembly-input-key-reflection-evt a) (assembly-input-key-reflection-evt b))
-       (eq? (assembly-input-key-state-aware? a) (assembly-input-key-state-aware? b))))
+       (eq? (assembly-input-key-state-aware? a) (assembly-input-key-state-aware? b))
+       ;; W2 (#10219): authority-owned selection inputs must invalidate the
+       ;; incremental cache. Feature-off leaves this field #f, so the key is
+       ;; unchanged byte-for-byte for existing callers.
+       (equal? (assembly-input-key-authority-selection-inputs a)
+               (assembly-input-key-authority-selection-inputs b))))
 
 (define (has-compaction-summary? messages)
   (and (findf (lambda (m) (eq? (message-kind m) 'compaction-summary)) messages) #t))
@@ -448,19 +464,21 @@
          (>= (length history) MIN-INCREMENTAL-HISTORY)
          (not hook-dispatcher)
          (not reflection-evt)
-         (assembly-input-key (assembly-config-fingerprint config)
-                             ws
-                             tier-b-count
-                             tier-c-count
-                             max-tokens
-                             project-dir
-                             ws-messages
-                             task-state
-                             conclusions
-                             ca-options
-                             recent-tool-calls
-                             reflection-evt
-                             state-aware-enabled)))
+         (assembly-input-key
+          (assembly-config-fingerprint config)
+          ws
+          tier-b-count
+          tier-c-count
+          max-tokens
+          project-dir
+          ws-messages
+          task-state
+          conclusions
+          ca-options
+          recent-tool-calls
+          reflection-evt
+          state-aware-enabled
+          (assembly-selection-input-fingerprint config task-state conclusions history))))
   (define cached (and cache-key (hash-ref assembly-caches session #f)))
   (define cache-usable?
     (and cached
