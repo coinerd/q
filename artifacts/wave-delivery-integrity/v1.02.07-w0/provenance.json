@@ -3,7 +3,8 @@
  "checks": {
   "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
   "gate-honesty": "G26-G29 recorded in .planning/v10207-research/VALIDATION-V1.02.07.md and GATE-FREEZE-G26PLUS.md from paired JSON evidence; G30 records the missing controlled real-model run as missing; publication gates remain NOT RUN",
-  "merge-evidence": "each released wave requires a green CI head and a squash-merge SHA"
+  "merge-evidence": "each released wave requires a green CI head and a squash-merge SHA",
+  "publication": "tag v1.02.07 -> 6d15532f16413c5d2edfa76dbea7b2f7bbb0abeb; release workflow 48724110823 success (9 jobs incl. protected release-repair approval, deployment 8464520207); release assets q-1.02.07.tar.gz sha256 634736dc9540cc672dbd7142da910073c8ad63397bcd1cc30396a11ddcf46977 and release-manifest.json sha256 b0fa9346ac52502fe1fbc5f8ec8fd6fccf6eacccc5fda162b0b19c9572d4fd30 verified against API digests; manifest commit/tag/workflow-source all 6d15532f16413c5d2edfa76dbea7b2f7bbb0abeb"
  },
  "milestone": 913,
  "schema": "artifact-provenance-matrix/1",
@@ -37,12 +38,12 @@
    "wave": "W3"
   },
   {
-   "ci": "pending",
-   "head": null,
+   "ci": "success (18/18 completed, 0 failed, at final head 12d5f41f485db3fc59b0f19d32f6a2cbb50e683c lineage; changelog-sections commit 6d22b7865 merged clean)",
+   "head": "12d5f41f485db3fc59b0f19d32f6a2cbb50e683c",
    "issue": 10215,
-   "merge": null,
-   "pr": null,
-   "review": "pending",
+   "merge": "6d15532f16413c5d2edfa76dbea7b2f7bbb0abeb",
+   "pr": 10230,
+   "review": "APPROVED at cc2dd26fede22366d6d491b62a05ccdcac26bed5 (reviewer-owed gates executed: verify-derived OK, lint-all 22/0, cmp register byte-identical, tests 119 green); publication tag v1.02.07 (tag object ff112f98d) on merge 6d15532f16413c5d2edfa76dbea7b2f7bbb0abeb; release workflow 48724110823 success with protected release-repair approval (deployment 8464520207)",
    "wave": "W4"
   }
  ]
