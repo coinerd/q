@@ -72,6 +72,13 @@
          (only-in "layer-adapters.rkt" dispatch-hooks extension-registry?)
          (only-in "../util/event/event-bus.rkt" event-bus?)
          (only-in "session/session-store.rkt" append-entries!)
+         ;; W1 (#10218): durable task-ledger append at the typed-outcome
+         ;; boundary. Telemetry (outcome.captured) stays; durability is added
+         ;; only when the session opts into `task-ledger-enabled?`.
+         (only-in "task-memory/task-ledger-store.rkt"
+                  task-ledger-enabled?
+                  load-task-ledger-events
+                  persist-classified-outcomes!)
          (only-in "../runtime/settings.rkt"
                   q-settings
                   q-settings?
@@ -559,24 +566,33 @@
             assembled-msgs
             (append assembled-msgs
                     (malformed-call-result-messages malformed-calls assistant-msg-id))))
-      ;; P2: Emit outcome-capture trace for classified tool outcomes
+      ;; P2: Emit outcome-capture trace for classified tool outcomes.
+      ;; W1 (#10218): at the SAME boundary, append the safe typed outcomes to
+      ;; the session's append-only task ledger when opted in. No raw tool
+      ;; output, no session-log mutation, no index/hash-chain change.
       (unless tool-call-blocked?
-        (for ([tc (in-list tool-calls-to-run)]
-              [tr (in-list (scheduler-result-results sched-result))])
-          (define tool-outcome (classify-tool-outcome tc tr))
-          (when tool-outcome
-            (emit-session-event! bus
-                                 session-id
-                                 "outcome.captured"
-                                 (hasheq 'tool-name
-                                         (tool-call-name tc)
-                                         'outcome-kind
-                                         (typed-tool-outcome-kind tool-outcome)
-                                         'status
-                                         (typed-tool-outcome-status tool-outcome)
-                                         'has-payload
-                                         (positive? (hash-count (typed-tool-outcome-payload
-                                                                 tool-outcome))))))))
+        (define classified
+          (for/list ([tc (in-list tool-calls-to-run)]
+                     [tr (in-list (scheduler-result-results sched-result))])
+            (define tool-outcome (classify-tool-outcome tc tr))
+            (when tool-outcome
+              (emit-session-event! bus
+                                   session-id
+                                   "outcome.captured"
+                                   (hasheq 'tool-name
+                                           (tool-call-name tc)
+                                           'outcome-kind
+                                           (typed-tool-outcome-kind tool-outcome)
+                                           'status
+                                           (typed-tool-outcome-status tool-outcome)
+                                           'has-payload
+                                           (positive? (hash-count (typed-tool-outcome-payload
+                                                                   tool-outcome))))))
+            (cons tc tool-outcome)))
+        (when (task-ledger-enabled? config)
+          (define session-dir (path-only log-path))
+          (define prior-events (load-task-ledger-events session-dir))
+          (persist-classified-outcomes! session-dir session-id config classified prior-events)))
       ;; FLOW-F1 (#10062): a durable append must never race a won revocation.
       ;; If execution claimed authority this is trivially true; otherwise
       ;; (empty-batch paths where the phase never claims) resolve any pending

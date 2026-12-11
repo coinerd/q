@@ -38,6 +38,8 @@
          "../util/event/event-bus.rkt"
          (only-in "../util/hook-types.rkt" hook-result-action hook-result-payload)
          "session/session-store.rkt"
+         ;; W1 (#10218): fork carries the parent's durable task ledger.
+         (only-in "task-memory/task-ledger-store.rkt" task-ledger-path-for)
          "../runtime/session-index.rkt"
          (only-in "session/session-checkpoint.rkt" write-session-checkpoint!)
          (only-in "../util/event/event-types.rkt" injection-event-topic)
@@ -542,6 +544,16 @@
 
   (make-directory* new-dir)
   (append-entries! new-log-path entries-to-copy)
+  ;; W1 (#10218): carry the parent's append-only task ledger into the fork
+  ;; before any fork-side outcome append. Event identity, correlation ids and
+  ;; branch provenance are copied verbatim — fork never merges or rewrites
+  ;; parent history. Feature-off sessions have no ledger file to copy.
+  (define parent-ledger (task-ledger-path-for (path-only log-path)))
+  (define new-ledger (task-ledger-path-for new-dir))
+  (when (file-exists? parent-ledger)
+    (call-with-output-file new-ledger
+                           (lambda (out) (display (file->string parent-ledger) out))
+                           #:exists 'replace))
   (define new-idx
     (if (null? entries-to-copy)
         #f

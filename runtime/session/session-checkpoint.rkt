@@ -89,7 +89,21 @@
                   session-index?
                   session-index-by-id
                   session-index-children
-                  session-index-entry-order))
+                  session-index-entry-order)
+         ;; W1 (#10218): feature-gated durable-checkpoint injection shared with
+         ;; the lifecycle prompt path (keeps that budget-capped module small).
+         (only-in "../task-memory/task-ledger-store.rkt"
+                  task-ledger-enabled?
+                  load-task-ledger-events
+                  project-checkpoint-from-events
+                  checkpoint->message)
+         (only-in "session-types.rkt"
+                  agent-session?
+                  session->provider-facet
+                  session-provider-facet-config
+                  session->identity-facet
+                  session-identity-facet-session-dir
+                  session-identity-facet-session-id))
 
 (provide (contract-out
           ;; Checkpoint file path: same directory as the session log, with
@@ -119,6 +133,23 @@
                (-> (listof message?))
                (-> (listof message?) (or/c session-index? #f) void?)
                (listof message?))]))
+
+(provide ledger-checkpoint-context)
+
+;; W1 (#10218): prepend the bounded active-task checkpoint projected from the
+;; session's durable ledger, but only when the feature is opted in. Feature-off
+;; returns the untouched base context (byte-identical provider payloads).
+(define (ledger-checkpoint-context sess base-context)
+  (if (task-ledger-enabled? (session-provider-facet-config (session->provider-facet sess)))
+      (let* ([dir (session-identity-facet-session-dir (session->identity-facet sess))]
+             [sid (session-identity-facet-session-id (session->identity-facet sess))]
+             [events (load-task-ledger-events dir)]
+             [cp (and (pair? events)
+                      (project-checkpoint-from-events events sid (string-append "task:" sid) sid))])
+        (if cp
+            (cons (checkpoint->message cp) base-context)
+            base-context))
+      base-context))
 
 (define checkpoint-format-version 1)
 

@@ -54,7 +54,7 @@
          (only-in "../../util/error/errors.rkt" raise-session-error)
          "session-store.rkt"
          (only-in "session-recall-parallel.rkt" load-session-log/parallel)
-         (only-in "session-checkpoint.rkt" resume-history+index)
+         (only-in "session-checkpoint.rkt" resume-history+index ledger-checkpoint-context)
          (only-in "../../util/exn.rkt" exn:fail:stream-error? exn:fail:stream-error-partial-messages)
          "../session-index/schema.rkt"
          "../session-index/mutations.rkt"
@@ -200,7 +200,7 @@
                                           (session->provider-facet sess)))))
     (guarded-set-model-name! sess model-name))
 
-  (context-build-result-context-with-system result))
+  (ledger-checkpoint-context sess (context-build-result-context-with-system result)))
 
 ;; ── dispatch-iteration ──
 
