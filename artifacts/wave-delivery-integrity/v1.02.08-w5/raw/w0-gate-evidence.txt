@@ -1,0 +1,6 @@
+v1.02.08 W0 (#10217) gate evidence at final head eb5d218bc:
+- protected CI 18/18 completed, 0 failed
+- exact-head review REQUEST_CHANGES dispositioned, then APPROVED
+- tests/test-continuity-eval.rkt 10/10; schema revision 1 frozen pre-baseline
+- deterministic baseline 5 rounds x 8 workloads, 40 records, 0 red-rounds;
+  frozen 20-key record set; controlled real-model evidence absent

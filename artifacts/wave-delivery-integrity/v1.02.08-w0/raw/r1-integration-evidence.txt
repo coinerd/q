@@ -1,0 +1,6 @@
+v1.02.08 integration evidence: W4 (#10221) validation-only at e9ec3a6d67;
+9 continuity workloads x 5 rounds = 45 records, 0 red rounds; 6 mission
+workloads x 3 rounds = 18 records, all status ok. Results in
+results/w4/continuity-w4-r5.json and mission-w4-r3.json (deterministic
+fixtures). No controlled real-model run; G31+ unfrozen; Phase 6 authorized
+after W4, tag pending on qualified RC.

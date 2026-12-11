@@ -20,13 +20,13 @@
          "../benchmarks/eval/continuity.rkt")
 
 ;; ------------------------------------------------------------
-;; Schema constants (frozen in SCHEMA-V1.02.08.md §3)
+;; Schema constants (frozen in the release schema §3)
 ;; ------------------------------------------------------------
 
 (test-case "continuity-record-keys match the frozen schema exactly"
   ;; Schema revision 1 (2026-12-11, before G31+ freeze): 20-key final set —
   ;; context-chars + context-tokens-est replace the draft context-tokens;
-  ;; red-reasons added. See VALIDATION-V1.02.08.md.
+  ;; red-reasons added. See the release validation record.
   (check-equal? continuity-record-keys
                 '(workload-id round
                               evidence-class

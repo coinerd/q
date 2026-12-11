@@ -1,0 +1,5 @@
+v1.02.08 W3 (#10220) gate evidence at final head 0d3eaa7a8:
+- protected CI 18/18 completed, 0 failed
+- initial review REQUEST_CHANGES fixed; re-review APPROVED
+- focused 203 tests passed; lint-all 23 passed / 2 warnings
+- default-off entity preservation and stale-memory filter; no new format

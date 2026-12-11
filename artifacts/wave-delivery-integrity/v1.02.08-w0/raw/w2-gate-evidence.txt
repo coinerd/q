@@ -1,0 +1,6 @@
+v1.02.08 W1+W2 (#10218 #10219) gate evidence: W1 PR #10233 merged
+3c9d338d1, final head 9e595f0c6 (review REQUEST_CHANGES B1 fixed, re-review
+APPROVED, CI 18/18); W2 PR #10234 merged 9a786bb32, final head 6ed9a6987
+(review blocker fixed by amend, re-review APPROVED, CI 18/18). RED/GREEN
+evidence in results/w1/ and results/w2/; 5x9 continuity all-green, 8 originals
+byte-identical; no third selector, feature-off payloads byte-identical.

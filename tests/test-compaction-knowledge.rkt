@@ -2,7 +2,7 @@
 ;; @covers runtime/compaction/compaction-knowledge.rkt
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
-;; v1.02.08 W3 (#10220): entity preservation and task-aware staleness.
+;; Release W3 (#10220): entity preservation and task-aware staleness.
 
 (require rackunit
          "../runtime/compaction/compaction-knowledge.rkt"

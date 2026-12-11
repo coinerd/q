@@ -1,0 +1,59 @@
+{
+ "baseline": "6d15532f16413c5d2edfa76dbea7b2f7bbb0abeb",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G1-G30 dispositions preserved (G4 NOT MET; G26-G29 PASS; G30 PASS with the missing controlled real-model run recorded as missing); G31+ remain prospective/unfrozen with no thresholds frozen; deterministic fixtures separated from real-model evidence; Phase 6 publication authorized and pending on the qualified RC",
+  "merge-evidence": "each released wave requires a green CI head, exact-head review APPROVAL and a squash-merge SHA",
+  "publication": "tag v1.02.08 -> qualified RC merge on main; release workflow verification recorded in RELEASE-VERIFICATION-V1.02.08.md after publication; pre-publication provenance does not assert workflow or asset facts not yet observed"
+ },
+ "milestone": 914,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.02.08",
+ "waves": [
+  {
+   "ci": "success 18/18 at eb5d218bc; post-merge main run 48760368365 success",
+   "head": "eb5d218bc",
+   "issue": 10217,
+   "merge": "e862a630a8e84686816bd198d7ecadda035749dd",
+   "pr": 10232,
+   "review": "REQUEST_CHANGES (k3-256k; Sonnet override UNAVAILABLE provider-404) -> dispositioned -> APPROVED",
+   "wave": "W0"
+  },
+  {
+   "ci": "success 18/18 at 9e595f0c6",
+   "head": "9e595f0c6533041deab367398f07096e55e32924",
+   "issue": 10218,
+   "merge": "3c9d338d14367828c68383959bcf3641fdb012b8",
+   "pr": 10233,
+   "review": "REQUEST_CHANGES (B1 classifier payload shape) -> persistence-boundary fix -> APPROVED",
+   "wave": "W1"
+  },
+  {
+   "ci": "success 18/18 at 6ed9a6987",
+   "head": "6ed9a6987434ffdae12099816eb0ad4fec2e853e",
+   "issue": 10219,
+   "merge": "9a786bb32c5977a81a19da8e5d22d38d3c24c42e",
+   "pr": 10234,
+   "review": "REQUEST_CHANGES (new files absent from commit) -> amend -> APPROVED",
+   "wave": "W2"
+  },
+  {
+   "ci": "success 18/18 at 0d3eaa7a8",
+   "head": "0d3eaa7a8ca763f7cfa229defc49849e077b9d18",
+   "issue": 10220,
+   "merge": "e9ec3a6d670353ba36b879c4ecb4948b7e091abd",
+   "pr": 10235,
+   "review": "REQUEST_CHANGES (stale derived surfaces, inverted supersession) -> fix -> APPROVED",
+   "wave": "W3"
+  },
+  {
+   "ci": "protected CI owned by W3 merge; no subsequent production change",
+   "head": "e9ec3a6d670353ba36b879c4ecb4948b7e091abd",
+   "issue": 10221,
+   "merge": null,
+   "pr": null,
+   "review": "validation-only; no q-repo production commit; retained evidence results/w4/",
+   "wave": "W4"
+  }
+ ]
+}
