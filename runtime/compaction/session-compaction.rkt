@@ -10,6 +10,8 @@
          (only-in "../session/session-config.rkt" config-max-context-tokens)
          "../../llm/token-budget.rkt"
          "compactor.rkt"
+         ;; W3 (#10220): preserve owned paths/entities in durable summaries.
+         (only-in "compaction-knowledge.rkt" entity-preservation-enabled?)
          (only-in "../../util/message/message.rkt" message-role message-content)
          (only-in "../../util/content/content-parts.rkt" content-part->jsexpr)
          (only-in "../../util/hook-types.rkt" hook-result-action)
@@ -17,6 +19,9 @@
          "../../agent/event-emitter.rkt"
          "../../agent/event-structs/iteration-events.rkt"
          "../session/session-types.rkt")
+(require (only-in "../session/session-types.rkt"
+                  session->provider-facet
+                  session-provider-facet-config))
 (require "../session/session-mutation.rkt")
 (require (only-in "../../util/time.rkt" now-epoch-ms))
 
@@ -131,7 +136,11 @@
                           sid
                           "compaction.warning"
                           (hasheq 'tokenCount token-count 'budgetThreshold token-budget-threshold))
-     (define compact-result (compact-history context-with-system))
+     (define compact-result
+       (compact-history context-with-system
+                        #:preserve-entities?
+                        (entity-preservation-enabled? (session-provider-facet-config
+                                                       (session->provider-facet sess)))))
      (emit-session-event! bus
                           sid
                           "compaction.completed"

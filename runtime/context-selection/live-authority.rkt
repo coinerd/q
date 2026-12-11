@@ -9,6 +9,11 @@
 (require racket/dict
          racket/list
          "../context-assembly/task-checkpoint.rkt"
+         ;; W3 (#10220): filter expired/sensitive/superseded/stale memory
+         ;; before it reaches the single authority, observe-only.
+         (only-in "../compaction/compaction-knowledge.rkt"
+                  memory-staleness-filter-enabled?
+                  filter-stale-memory-items)
          "authority.rkt")
 
 (provide context-authority-enabled?
@@ -28,8 +33,14 @@
                                       #:memory [memory '()]
                                       #:project [project '()]
                                       #:ws [ws '()]
-                                      #:messages [messages '()])
-  (define authority (selection-authority (length messages) #f messages cp memory project "" ws))
+                                      #:messages [messages '()]
+                                      #:config [cfg #f]
+                                      #:workspace-revision [revision #f])
+  (define memory*
+    (if (memory-staleness-filter-enabled? cfg)
+        (filter-stale-memory-items memory revision (current-seconds))
+        memory))
+  (define authority (selection-authority (length messages) #f messages cp memory* project "" ws))
   (define result (authority-selection-result authority))
   (define msg
     (and (selection-result-checkpoint-included? result)

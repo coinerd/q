@@ -55,6 +55,8 @@
                   build-token-summary-window
                   default-token-compaction-config
                   token-compaction-config)
+         ;; W3 (#10220): feature-gated entity preservation for durable summaries.
+         (only-in "compaction-knowledge.rkt" preserve-summary-entities)
          (only-in "../split-turn.rkt"
                   find-split-turn
                   split-turn-result-is-split?
@@ -78,14 +80,16 @@
                              (#:summarize-fn procedure?
                                              #:previous-summary (or/c string? #f)
                                              #:hook-dispatcher (or/c procedure? #f)
-                                             #:token-config any/c)
+                                             #:token-config any/c
+                                             #:preserve-entities? boolean?)
                              compaction-result?)]
                        [compact-and-persist!
                         (->* (list? (or/c path-string? #f))
                              (#:summarize-fn procedure?
                                              #:previous-summary (or/c string? #f)
                                              #:hook-dispatcher (or/c procedure? #f)
-                                             #:token-config any/c)
+                                             #:token-config any/c
+                                             #:preserve-entities? boolean?)
                              compaction-result?)]
                        [build-summary-window (-> list? compaction-strategy? (values list? list?))]
                        [write-compaction-entry! (-> (or/c path-string? #f) compaction-result? void?)]
@@ -227,7 +231,8 @@
                          #:previous-summary [prev-summary #f]
                          #:hook-dispatcher [hook-dispatcher #f]
                          #:token-config [token-config (default-token-compaction-config)]
-                         #:now [now-fn current-inexact-milliseconds])
+                         #:now [now-fn current-inexact-milliseconds]
+                         #:preserve-entities? [preserve-entities? #f])
   ;; Dispatch 'session-before-compact hook if dispatcher provided
   ;; Returns identity result if hook blocks, otherwise proceeds with compaction.
   ;; #769: Hook can provide custom summary via amend action.
@@ -274,9 +279,12 @@
         (define base-summary-text (or custom-summary (summarize-fn adjusted-old)))
         ;; Append turn prefix to summary if split-turn detected
         (define summary-text
-          (if (string=? turn-prefix "")
-              base-summary-text
-              (string-append base-summary-text "\n\n" turn-prefix)))
+          (let ([with-prefix (if (string=? turn-prefix "")
+                                 base-summary-text
+                                 (string-append base-summary-text "\n\n" turn-prefix))])
+            (if preserve-entities?
+                (preserve-summary-entities with-prefix adjusted-old)
+                with-prefix)))
         ;; Build file tracker metadata for the summary message
         (define file-tracker-meta
           (if (> (hash-count cumulative-ft) 0)
@@ -330,13 +338,15 @@
                               #:summarize-fn [summarize-fn default-summarize]
                               #:previous-summary [prev-summary #f]
                               #:hook-dispatcher [hook-dispatcher #f]
-                              #:token-config [token-config (default-token-compaction-config)])
+                              #:token-config [token-config (default-token-compaction-config)]
+                              #:preserve-entities? [preserve-entities? #f])
   (with-telemetry "compact-and-persist"
                   (let ([result (compact-history messages
                                                  #:summarize-fn summarize-fn
                                                  #:previous-summary prev-summary
                                                  #:hook-dispatcher hook-dispatcher
-                                                 #:token-config token-config)])
+                                                 #:token-config token-config
+                                                 #:preserve-entities? preserve-entities?)])
                     (write-compaction-entry! session-log-path result)
                     result)))
 
