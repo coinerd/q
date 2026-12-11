@@ -1,0 +1,5 @@
+v1.02.08 W1+W2 (#10218 #10219) gate evidence:
+- W1 final head 9e595f0c6, PR #10233 -> 3c9d338d1, CI 18/18, re-review APPROVED
+- W2 final head 6ed9a6987, PR #10234 -> 9a786bb32, CI 18/18, re-review APPROVED
+- 5x9 continuity all-green; 8 original workloads byte-identical;
+  single authority, no new budget, feature-off payloads unchanged

@@ -2,7 +2,7 @@
 ;; @covers runtime/context-selection/live-authority.rkt
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
-;; v1.02.08 W2 (#10219): focused evidence that the live checkpoint producer
+;; Release W2 (#10219): focused evidence that the live checkpoint producer
 ;; uses the single context-selection authority when opted in, that selection
 ;; inputs invalidate the incremental cache, and that feature-off is unchanged.
 

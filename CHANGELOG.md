@@ -1,3 +1,86 @@
+## v1.02.08 — 2026-12-11
+
+Released 2026-12-11.
+
+> v1.02.08: tracked as release milestone #914. **Activated** in this release:
+> the durable per-session task ledger wired into the active-task checkpoint
+> across restart/fork (W1), the single live context-selection authority with
+> gated cache invalidation (W2), and gated compaction entity preservation plus
+> task-aware memory-staleness filtering (W3). All three are **default-off**:
+> feature-off provider payloads, summaries and checkpoint bytes are unchanged.
+> **Not activated**: controlled real-model productivity evaluation (no
+> authorized run; retained as missing evidence), G31+ candidate gates (still
+> prospective and unfrozen), and any change to G1–G30 dispositions. All
+> correctness evidence in this release is `deterministic-fixture`; real-model
+> effectiveness is unmeasured. The evaluation schema's 20-key record set and
+> the corrected W0 baseline are preserved; no historical audit is reopened.
+
+### User-Visible Changes
+
+- After a restart, an unfinished task can surface a bounded, typed checkpoint
+  projected from durable ledger events, instead of relying only on
+  conversational history. Forks copy the parent ledger verbatim.
+- When enabled, one existing context-selection authority owns the checkpoint
+  decision; assembly cache invalidation additionally considers task-state,
+  conclusions and history length. No second selector and no new token budget.
+- When enabled, compaction summaries retain owned paths/definitions already
+  identified by the existing extractor, and stale, sensitive, expired or
+  superseded memory items are excluded before context selection.
+- Default-off behavior is byte-identical to v1.02.07 for provider payloads,
+  ordering, summaries and checkpoints.
+
+### Features
+
+- W1 (#10218): append-only `<session-dir>/task-ledger.jsonl` over the frozen
+  codec; typed outcomes captured at the tool-coordinator boundary.
+- W2 (#10219): feature-gated live authority bridge and additive decision
+  trace; authority-owned checkpoint message.
+- W3 (#10220): feature-gated entity-preservation appendix and staleness
+  filter; no new persistence format, event kind or injection policy.
+
+### Bug Fixes
+
+- Addresses the W0-demonstrated defect: repository-resident task facts were
+  never surfaced into provider context (file channel lost in 1/3 and 1/4
+  workload shapes across all 5 baseline rounds). W1–W3 provide the gated
+  authoritative path; their effectiveness on real models is not measured.
+
+### Breaking / Behavior Changes
+
+- None when the new gates are off (the default). When enabled, provider
+  context may include a bounded projected checkpoint and a preserved-entity
+  appendix; provider message order, budgets, identity, correlation, evidence
+  authority, cancellation and append-only JSONL semantics are unchanged.
+
+### Migration Notes
+
+- No migration is required. Existing sessions and checkpoints remain valid.
+  The new gates (`task-ledger-enabled?`,
+  `context-selection-authority-enabled?`,
+  `compaction-entity-preservation-enabled?`, `memory-staleness-filter-enabled?`)
+  are opt-in and default to off.
+
+### Testing
+
+- W0 corrected baseline: 5 rounds × 8 workloads, 0 red rounds, frozen 20-key
+  schema. W1: failing-first RED then 5 × 9 all-green, 8 originals byte-identical.
+- W2/W3: exact-head review APPROVED after disposition, protected CI 18/18 each;
+  focused W3 set 203 tests passed, lint 23 passed / 2 warnings.
+- W4: 9 continuity workloads × 5 rounds = 45 records with 0 red rounds; 6
+  representative mission workloads × 3 rounds = 18 records all `ok`. All
+  deterministic fixtures; no controlled real-model run was performed.
+- Derived surfaces regenerate byte-identically; SHA256SUMS, subsystem
+  manifest, README metrics and wave-integrity registers verified.
+
+### Operational / Release
+
+- Protected CI owns the merge verdict for every wave; exact-head independent
+  review was APPROVED before each merge.
+- G1–G30 are preserved verbatim, including G4 NOT MET and G30's recorded
+  missing controlled real-model run. G31+ remain prospective/unfrozen; no
+  numerical threshold was frozen retroactively and missing evidence is not a
+  pass. Phase 6 publication is executed under explicit owner authorization
+  on the qualified release commit only.
 ## v1.02.07 — 2026-12-10
 
 Released 2026-12-10.

@@ -1,0 +1,5 @@
+v1.02.08 W3 (#10220) gate evidence: PR #10235 merged e9ec3a6d67;
+final head 0d3eaa7a8 (initial review REQUEST_CHANGES: stale derived surfaces
+and inverted supersession; fixed, re-review APPROVED, CI 18/18). Focused W3
+set 203 tests passed; lint-all 23 passed / 2 warnings; RED/GREEN results/w3/.
+Entity preservation and stale-memory filtering are default-off.
