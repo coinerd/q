@@ -162,7 +162,8 @@
        (if (pair? events)
            (project-checkpoint-from-events events sid (string-append "task:" (or sid "")) sid)
            (project-checkpoint-from-events '() "" "task:" "")))
-     (define-values (msg decision) (authority-checkpoint-message cp #:messages (or events '())))
+     (define-values (msg decision)
+       (authority-checkpoint-message cp #:messages (or events '()) #:config cfg))
      (values (if msg
                  (cons msg base-context)
                  base-context)
