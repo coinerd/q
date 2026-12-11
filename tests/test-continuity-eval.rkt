@@ -24,6 +24,9 @@
 ;; ------------------------------------------------------------
 
 (test-case "continuity-record-keys match the frozen schema exactly"
+  ;; Schema revision 1 (2026-12-11, before G31+ freeze): 20-key final set —
+  ;; context-chars + context-tokens-est replace the draft context-tokens;
+  ;; red-reasons added. See VALIDATION-V1.02.08.md.
   (check-equal? continuity-record-keys
                 '(workload-id round
                               evidence-class

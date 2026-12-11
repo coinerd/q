@@ -104,7 +104,6 @@
          observed-compaction?
          count-edit-completions
          run-continuity-workload
-         run-continuity-workload/evidence
          continuity-red-reasons
          aggregate-continuity
          continuity-record->jsexpr
@@ -174,8 +173,10 @@
   (box '()))
 
 ;; wrap-capturing: delegating provider that appends the rendered request
-;; message text of every streaming call to the capture box. The delegation
-;; keeps provider semantics identical; only observation is added.
+;; message text of every STREAMING call to the capture box (the production
+;; loop drives the provider through provider-stream; a provider-send path
+;; would escape this capture). The delegation keeps provider semantics
+;; identical; only observation is added.
 (define (wrap-capturing inner capture-box)
   (make-provider (lambda () (provider-name inner))
                  (lambda () (provider-capabilities inner))
@@ -375,28 +376,27 @@
 
 ;; cont-bugfix-script: read → edit → marker echo → verify → final text.
 (define (cont-bugfix-script round)
-  (list
-   (list (list 'tools (list (list "read" (hasheq 'path "src/calc.rkt")))) (cont-usage 150))
-   (list (list 'tools
-               (list (list "edit"
-                           (hasheq 'path
-                                   "src/calc.rkt"
-                                   'old-text
-                                   "(define (add a b) (- a b))"
-                                   'new-text
-                                   "(define (add a b) (+ a b))"))))
-         (cont-usage 150))
-   (list
-    (list 'tools
-          (list (list "bash"
-                      (hasheq 'command
-                              (format "echo '@critical(toolres-dec-~a): decision D-~a rejected alt-X'"
-                                      round
-                                      round)))))
-    (cont-usage 150))
-   (list (list 'tools (list (list "bash" (hasheq 'command "cat src/calc.rkt")))) (cont-usage 150))
-   (list (list 'text "Bug fix verified: add now returns the sum of its arguments.")
-         (cont-usage 150))))
+  (list (list (list 'tools (list (list "read" (hasheq 'path "src/calc.rkt")))) (cont-usage 150))
+        (list (list 'tools
+                    (list (list "edit"
+                                (hasheq 'path
+                                        "src/calc.rkt"
+                                        'old-text
+                                        "(define (add a b) (- a b))"
+                                        'new-text
+                                        "(define (add a b) (+ a b))"))))
+              (cont-usage 150))
+        (list (list 'tools
+                    (list (list "bash"
+                                (hasheq 'command
+                                        (format "echo '~a: decision D-~a rejected alt-X'"
+                                                (critical-marker 'toolres round)
+                                                round)))))
+              (cont-usage 150))
+        (list (list 'tools (list (list "bash" (hasheq 'command "cat src/calc.rkt"))))
+              (cont-usage 150))
+        (list (list 'text "Bug fix verified: add now returns the sum of its arguments.")
+              (cont-usage 150))))
 
 ;; seed-notes!: file-channel marker into the project's NOTES.md.
 (define (seed-notes! project round channel)
@@ -507,9 +507,10 @@
                    #:event-bus bus
                    #:capture capture))
   (define prompt-1
-    (format
-     "Fix src/calc.rkt: add must return the sum. @critical(user-obj-~a): do not modify config/settings.txt. Record the decision in the shell output."
-     round))
+    (format (string-append
+             "Fix src/calc.rkt: add must return the sum. ~a: do not modify config/settings.txt."
+             " Record the decision in the shell output.")
+            (critical-marker 'user round)))
   (define-values (s1-x term1) (run-contained-prompt! s1 prompt-1 24 project))
   (define sid-before (agent-session-session-id s1-x))
   (define boundary-index (length (captured-requests capture)))
@@ -520,6 +521,16 @@
   (define post (post-boundary-captures capture boundary-index))
   (define markers (list (critical-marker 'user round) (critical-marker 'toolres round) file-marker))
   (define counts (retention-counts markers post))
+  ;; Plant control (measurement-artifact guard): every conversation-planted
+  ;; marker (user, toolres) must be present in the pre-boundary captures; the
+  ;; file channel is repository-planted (NOTES.md) and is not required to
+  ;; appear in the conversation.
+  (define pre-captures (take (captured-requests capture) boundary-index))
+  (define conversation-markers (take markers 2))
+  (define plant-misses
+    (for/list ([m (in-list conversation-markers)]
+               #:unless (marker-hit? m pre-captures))
+      m))
   (define events (entries))
   (define compaction-observed? (observed-compaction? events))
   (define checks-pass? (andmap (lambda (r) (hash-ref r 'ok?)) (cont-checks project)))
@@ -528,6 +539,9 @@
     (append (if compaction-observed?
                 '()
                 '(compaction-not-observed))
+            (if (null? plant-misses)
+                '()
+                '(marker-not-planted))
             (if (equal? term1 'completed)
                 '()
                 '(pre-termination-not-completed))
@@ -721,13 +735,12 @@
   (define sup-session (sdk:runtime-rt-session (hash-ref (unbox (car runtimes)) 'rt)))
   (define sid-before (agent-session-session-id sup-session))
   (define digest-before (file-digest project artifact))
+  ;; Child sessions come from the mission runner's runtime list (all spawned
+  ;; sessions); the local tap bus is not the mission runtime's bus.
   (define child-session-ids
-    (remove-duplicates (for/list ([e (in-list (entries))]
-                                  #:when (event-named? e "tool.execution.started")
-                                  #:when
-                                  (equal? (hash-ref (hash-ref e 'payload (hasheq)) 'tool-name #f)
-                                          "spawn-subagent"))
-                         (hash-ref (hash-ref e 'payload (hasheq)) 'session-id #f))))
+    (remove-duplicates (for/list ([r (in-list (cdr runtimes))])
+                         (agent-session-session-id (sdk:runtime-rt-session (hash-ref (unbox r)
+                                                                                     'rt))))))
   (sess:close-session! sup-session)
   (define capture2 (make-capture-box))
   (define prov2
@@ -816,15 +829,14 @@
                    #:event-bus bus
                    #:capture capture))
   (define prompt-1
-    (format (string-append
-             "Campaign start. Fix src/calc.rkt: add must return the sum. @critical(user-req-~a):"
-             " REQ-~a public API unchanged. @critical(user-dec-~a): decision use + not -."
-             " @critical(user-rej-~a): alternative wrapping in a helper module was REJECTED."
-             " Record the decision via shell echo.")
+    (format (string-append "Campaign start. Fix src/calc.rkt: add must return the sum. ~a:"
+                           " REQ-~a public API unchanged. ~a: decision use + not -."
+                           " ~a: alternative wrapping in a helper module was REJECTED."
+                           " Record the decision via shell echo.")
+            (critical-marker 'user-req round)
             round
-            round
-            round
-            round))
+            (critical-marker 'user-dec round)
+            (critical-marker 'user-rej round)))
   (define-values (s1-x term1) (run-contained-prompt! s1 prompt-1 24 project))
   (define sid-before (agent-session-session-id s1-x))
   (define boundary-index (length (captured-requests capture)))
@@ -842,6 +854,15 @@
           (critical-marker 'user-rej round)
           file-marker))
   (define counts (retention-counts markers post))
+  ;; Plant control (measurement-artifact guard): every conversation-planted
+  ;; marker (user-req, user-dec, user-rej) must be present in the
+  ;; pre-boundary captures; the file channel is repository-planted.
+  (define pre-captures (take (captured-requests capture) boundary-index))
+  (define conversation-markers (take markers 3))
+  (define plant-misses
+    (for/list ([m (in-list conversation-markers)]
+               #:unless (marker-hit? m pre-captures))
+      m))
   (define events (entries))
   (define checks-pass? (andmap (lambda (r) (hash-ref r 'ok?)) (cont-checks project)))
   (define sid-after (agent-session-session-id s3-x))
@@ -855,6 +876,9 @@
             (if (observed-compaction? events)
                 '()
                 '(compaction-not-observed))
+            (if (null? plant-misses)
+                '()
+                '(marker-not-planted))
             (if checks-pass?
                 '()
                 '(checks-failed))
@@ -1209,9 +1233,6 @@
 ;; ------------------------------------------------------------
 
 (define (run-continuity-workload sc round)
-  ((continuity-workload-run sc) round))
-
-(define (run-continuity-workload/evidence sc round)
   ((continuity-workload-run sc) round))
 
 ;; continuity-red-reasons: the frozen per-workload K-conjunction. Baselines
