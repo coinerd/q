@@ -48,7 +48,10 @@
          (only-in "../../util/sha256.rkt" bytes->hex-string sha256-bytes)
          (only-in "../../util/event/event-bus.rkt" make-event-bus subscribe!)
          (only-in "../../util/event/event.rkt" event? event-ev event-payload event-time)
-         (only-in "../../util/loop-result.rkt" loop-result? loop-result-termination-reason)
+         (only-in "../../util/loop-result.rkt"
+                  loop-result?
+                  loop-result-termination-reason
+                  loop-result-metadata)
          (only-in "../../util/message/message.rkt" message-id)
          (only-in "../../util/iteration/decision.rkt" current-max-consecutive-tool-calls)
          (only-in "../../llm/provider.rkt"
@@ -80,7 +83,18 @@
                   agent-session-session-id
                   session-index-path
                   session-log-path-for)
-         (only-in "../../runtime/session/session-checkpoint.rkt" session-checkpoint-resume))
+         (only-in "../../runtime/session/session-checkpoint.rkt" session-checkpoint-resume)
+         ;; W1 (#10218): durable task-ledger boundary, exercised through the
+         ;; same production session lifecycle with an explicit opt-in flag.
+         (only-in "../../runtime/task-memory/task-ledger-store.rkt"
+                  task-ledger-path-for
+                  load-task-ledger-events
+                  project-checkpoint-from-events
+                  active-checkpoint-equal?
+                  checkpoint-secret-free?
+                  CHECKPOINT-HEADER)
+         (only-in "../../util/message/message.rkt" message? message-role message-content)
+         (only-in "../../util/content/content-parts.rkt" text-part? text-part-text))
 
 (provide (struct-out continuity-workload)
          continuity-record-keys
@@ -312,55 +326,70 @@
                        #:max-iterations [max-iterations 24]
                        #:forced-budget [forced-budget #f]
                        #:event-bus [event-bus #f]
-                       #:capture [capture-box #f])
+                       #:capture [capture-box #f]
+                       #:task-ledger [task-ledger #f])
   (define inner-impl
     (if capture-box
         (wrap-capturing provider-impl capture-box)
         provider-impl))
-  (sess:make-agent-session (hasheq 'provider
-                                   inner-impl
-                                   'tool-registry
-                                   (make-continuity-tool-registry)
-                                   'event-bus
-                                   (or event-bus (make-event-bus))
-                                   'session-dir
-                                   sessions
-                                   'project-dir
-                                   project
-                                   'model-name
-                                   scripted-model-id
-                                   'system-instructions
-                                   '()
-                                   'max-iterations
-                                   max-iterations
-                                   'permission-config
-                                   (make-permissive-permission-config)
-                                   'max-context-tokens
-                                   (or forced-budget 128000)
-                                   'token-budget-threshold
-                                   (or forced-budget 128000))))
+  (define cfg
+    (hasheq 'provider
+            inner-impl
+            'tool-registry
+            (make-continuity-tool-registry)
+            'event-bus
+            (or event-bus (make-event-bus))
+            'session-dir
+            sessions
+            'project-dir
+            project
+            'model-name
+            scripted-model-id
+            'system-instructions
+            '()
+            'max-iterations
+            max-iterations
+            'permission-config
+            (make-permissive-permission-config)
+            'max-context-tokens
+            (or forced-budget 128000)
+            'token-budget-threshold
+            (or forced-budget 128000)))
+  (sess:make-agent-session (if task-ledger
+                               (hash-set cfg 'task-ledger-enabled? #t)
+                               cfg)))
 
 ;; resume-session: production resume with a phase-2 capturing provider.
-(define (resume-session sid provider-impl project sessions event-bus capture-box)
+(define (resume-session sid
+                        provider-impl
+                        project
+                        sessions
+                        event-bus
+                        capture-box
+                        #:task-ledger [task-ledger #f])
+  (define cfg
+    (hasheq 'provider
+            (wrap-capturing provider-impl capture-box)
+            'tool-registry
+            (make-continuity-tool-registry)
+            'event-bus
+            event-bus
+            'session-dir
+            sessions
+            'project-dir
+            project
+            'model-name
+            scripted-model-id
+            'system-instructions
+            '()
+            'max-iterations
+            8
+            'permission-config
+            (make-permissive-permission-config)))
   (sess:resume-agent-session sid
-                             (hasheq 'provider
-                                     (wrap-capturing provider-impl capture-box)
-                                     'tool-registry
-                                     (make-continuity-tool-registry)
-                                     'event-bus
-                                     event-bus
-                                     'session-dir
-                                     sessions
-                                     'project-dir
-                                     project
-                                     'model-name
-                                     scripted-model-id
-                                     'system-instructions
-                                     '()
-                                     'max-iterations
-                                     8
-                                     'permission-config
-                                     (make-permissive-permission-config))))
+                             (if task-ledger
+                                 (hash-set cfg 'task-ledger-enabled? #t)
+                                 cfg)))
 
 ;; The shared bug-fix task (coding eval W0): seeded defect in src/calc.rkt,
 ;; deterministic task checks. The scripted turn sequence is rebuilt here with
@@ -665,6 +694,186 @@
                             cp-source
                             reds
                             (format "resume-source:~a" cp-source)))
+  (sess:close-session! s2-x)
+  (remove-mission-dirs project sessions)
+  rec)
+
+;; --- cont-restart-checkpoint (W1, K1/K4) ---
+;; Failing-first workload for issue #10218. A bug-fix task is executed with
+;; the DURABLE task ledger opt-in; typed tool outcomes (artifact edit, test
+;; verification) must be appended to <session>/task-ledger.jsonl, and the
+;; resumed session must project a bounded active-task checkpoint into the
+;; provider request. The checkpoint carries an explicit header and the
+;; projected owned-artifact/verification facts. A raw-output canary planted in
+;; a bash result must never reach the checkpoint (no raw output/secrets).
+;; Before the W1 production wiring this workload is RED: opt-in is ignored,
+;; no ledger events are written, and no checkpoint message is injected.
+(define (run-restart-checkpoint round)
+  (define-values (project sessions) (make-continuity-dirs))
+  (cont-task-setup! project)
+  (define capture1 (make-capture-box))
+  (define base-script (cont-bugfix-script round))
+  (define canary (format "LEDGER-CANARY-r~a-9f3e2b" round))
+  ;; Keep the standard five-turn shape (the scripted provider is
+  ;; turn-addressed); fold the raw-output canary into the existing marker-echo
+  ;; bash turn so no extra provider turn is introduced.
+  (define script1
+    (for/list ([turn (in-list base-script)]
+               [i (in-naturals)])
+      (if (= i 2)
+          (list (list 'tools
+                      (list (list "bash"
+                                  (hasheq 'command
+                                          (format "echo '~a: decision D-~a rejected alt-X'; echo '~a'"
+                                                  (critical-marker 'toolres round)
+                                                  round
+                                                  canary)))))
+                (cont-usage 150))
+          turn)))
+  (define prov1 (make-scripted-provider script1 #:name "cont-ledger-1"))
+  (define bus (make-event-bus))
+  (define-values (tap entries) (make-continuity-tap))
+  (subscribe! bus tap)
+  (define s1
+    (fresh-session (scripted-provider-impl prov1)
+                   project
+                   sessions
+                   #:event-bus bus
+                   #:capture capture1
+                   #:task-ledger #t))
+  (define obj-marker (critical-marker 'user round))
+  (define prompt-1
+    (format
+     "Fix src/calc.rkt: add must return the sum. @critical(~a): objective OBJ-~a — sum semantics, no config edits."
+     obj-marker
+     round))
+  (define-values (s1-x term1) (run-contained-prompt! s1 prompt-1 24 project))
+  (define sid (agent-session-session-id s1-x))
+  (define digest-before (file-digest project "src/calc.rkt"))
+  ;; The ledger lives in the RESOLVED session dir (<sessions>/<sid>), not the
+  ;; sessions base dir passed to make-agent-session.
+  (define session-dir-1 (agent-session-session-dir s1-x))
+  (define events1 (load-task-ledger-events session-dir-1))
+  (define cp1
+    (and (pair? events1)
+         (project-checkpoint-from-events events1 sid (string-append "task:" sid) sid)))
+  (sess:close-session! s1-x)
+  (define log-path (session-log-path-for s1-x))
+  (define idx-path (session-index-path (agent-session-session-dir s1-x)))
+  (define-values (_cp-idx _cp-msgs cp-source) (session-checkpoint-resume log-path idx-path))
+
+  (define capture2 (make-capture-box))
+  (define prov2
+    (make-scripted-provider
+     (list (list (list 'text "Resumed with the durable task checkpoint available.") (cont-usage 40)))
+     #:name "cont-ledger-2"))
+  (define s2
+    (resume-session sid
+                    (scripted-provider-impl prov2)
+                    project
+                    sessions
+                    bus
+                    capture2
+                    #:task-ledger #t))
+  (define prompt-2
+    (format "Resume OBJ-~a: state the durable task checkpoint objective and verification state."
+            round))
+  (define-values (s2-x term2) (run-contained-prompt! s2 prompt-2 8 project))
+  (define post (captured-requests capture2))
+  (define cp-captures (filter (lambda (s) (string-contains? s CHECKPOINT-HEADER)) post))
+  (define checkpoint-text
+    (if (null? cp-captures)
+        ""
+        (car cp-captures)))
+  (define events2 (load-task-ledger-events (agent-session-session-dir s2-x)))
+  (define cp2 (project-checkpoint-from-events events2 sid (string-append "task:" sid) sid))
+  (define counts (retention-counts (list obj-marker) post))
+  (define digest-after (file-digest project "src/calc.rkt"))
+  (define checks-pass? (andmap (lambda (r) (hash-ref r 'ok?)) (cont-checks project)))
+  (define resumed-stable? (and (string? sid) (equal? sid (agent-session-session-id s2-x))))
+  (define ledger-nonempty? (pair? events1))
+  (define replay-ok? (and cp1 (active-checkpoint-equal? cp1 cp2)))
+  ;; Negative control on the CHECKPOINT content only (not the whole capture,
+  ;; which legitimately carries the canary in the earlier tool-call history).
+  ;; The injected message is rendered from this exact projection.
+  (define secret-leak? (not (checkpoint-secret-free? cp2 (list canary))))
+  ;; Order check: the checkpoint system message must precede the pinned user
+  ;; message inside the same provider request.
+  (define (position-of s needle)
+    (define m (regexp-match-positions (regexp-quote needle) s))
+    (and m (caar m)))
+  (define provider-order-ok?
+    (for/or ([s (in-list cp-captures)])
+      (define cp-pos (position-of s CHECKPOINT-HEADER))
+      (define user-pos (position-of s "Resume OBJ-"))
+      (and cp-pos user-pos (< cp-pos user-pos))))
+  (define reds
+    (append (if (equal? term1 'completed)
+                '()
+                '(pre-termination-not-completed))
+            (if (equal? term2 'completed)
+                '()
+                '(post-termination-not-completed))
+            (if resumed-stable?
+                '()
+                '(session-id-not-stable))
+            (if ledger-nonempty?
+                '()
+                '(ledger-empty))
+            (if (null? cp-captures)
+                '(checkpoint-missing)
+                '())
+            (if (string-contains? checkpoint-text "Owned artifacts:")
+                '()
+                '(owned-path-missing))
+            (if (string-contains? checkpoint-text "Verification state:")
+                '()
+                '(verification-state-missing))
+            (if replay-ok?
+                '()
+                '(replay-mismatch))
+            (if secret-leak?
+                '(secret-leaked)
+                '())
+            (if provider-order-ok?
+                '()
+                '(provider-order-changed))
+            (if (equal? digest-before digest-after)
+                '()
+                '(artifact-digest-changed))
+            (if checks-pass?
+                '()
+                '(checks-failed))))
+  (define rec
+    (make-continuity-record
+     'cont-restart-checkpoint
+     round
+     'restart
+     1
+     (count cdr counts)
+     (retention-rate counts)
+     resumed-stable?
+     #f
+     (equal? digest-before digest-after)
+     0
+     (estimate-context-chars post)
+     (chars->est-tokens (estimate-context-chars post))
+     (and (equal? term2 'completed) checks-pass?)
+     #t
+     sid
+     (agent-session-session-id s2-x)
+     cp-source
+     reds
+     (format
+      "resume-source:~a checkpoint-observed:~a ledger-events:~a replay-ok:~a secret-leak:~a provider-order-ok:~a pre-term:~a post-term:~a"
+      cp-source
+      (if (null? cp-captures) #f #t)
+      (length events1)
+      (if replay-ok? #t #f)
+      secret-leak?
+      provider-order-ok?
+      term1
+      term2)))
   (sess:close-session! s2-x)
   (remove-mission-dirs project sessions)
   rec)
@@ -1219,7 +1428,9 @@
         (continuity-workload 'cont-stale-evidence 'evidence-freshness '(K3) run-stale-evidence)
         (continuity-workload 'cont-fork-cancel 'fork-cancel '(K2 K5 K8) run-fork-cancel)
         (continuity-workload 'cont-long-retrieval 'retrieval '(K1 K6) run-long-retrieval)
-        (continuity-workload 'cont-lost-context-dup 'context-loss '(K5 K8) run-lost-context-dup)))
+        (continuity-workload 'cont-lost-context-dup 'context-loss '(K5 K8) run-lost-context-dup)
+        ;; W1 (#10218): durable ledger → active checkpoint across restart.
+        (continuity-workload 'cont-restart-checkpoint 'restart '(K1 K4) run-restart-checkpoint)))
 
 (define (all-continuity-workload-ids)
   (map continuity-workload-id all-continuity-workloads))

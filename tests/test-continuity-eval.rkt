@@ -56,7 +56,7 @@
 ;; Workload table
 ;; ------------------------------------------------------------
 
-(test-case "all eight continuity workloads are registered"
+(test-case "all continuity workloads are registered"
   (check-equal? (all-continuity-workload-ids)
                 '(cont-compaction-midtask cont-restart-unresolved
                                           cont-handoff-sessions
@@ -64,7 +64,8 @@
                                           cont-stale-evidence
                                           cont-fork-cancel
                                           cont-long-retrieval
-                                          cont-lost-context-dup)))
+                                          cont-lost-context-dup
+                                          cont-restart-checkpoint)))
 
 (test-case "lookup returns the requested workload and rejects unknown ids"
   (define w (lookup-continuity-workload 'cont-compaction-midtask))
@@ -160,3 +161,35 @@
   (check-equal? (hash-ref (hash-ref agg 'cont-compaction-midtask) 'rounds) 1)
   (define j (continuity-record->jsexpr rec))
   (check-true (hash? j)))
+
+;; ------------------------------------------------------------
+;; W1 (#10218): durable ledger → bounded active checkpoint across restart
+;; ------------------------------------------------------------
+
+(test-case "cont-restart-checkpoint projects a durable bounded checkpoint across restart"
+  (define w (lookup-continuity-workload 'cont-restart-checkpoint))
+  (check-equal? (continuity-workload-id w) 'cont-restart-checkpoint)
+  (check-equal? (continuity-workload-boundary w) 'restart)
+  (check-equal? (continuity-workload-predicates w) '(K1 K4))
+  (define rec (run-continuity-workload w 1))
+  ;; Exact frozen key set — no schema drift from W1 evidence.
+  (check-equal? (sort (hash-keys rec) symbol<?) (sort continuity-record-keys symbol<?))
+  (check-equal? (hash-ref rec 'workload-id) 'cont-restart-checkpoint)
+  (check-equal? (hash-ref rec 'evidence-class) 'deterministic-fixture)
+  (check-equal? (hash-ref rec 'session-id-before) (hash-ref rec 'session-id-after))
+  ;; The observations below must hold once the W1 production wiring lands.
+  (define notes (hash-ref rec 'notes))
+  (check-true (string-contains? notes "checkpoint-observed:#t")
+              "resumed request must carry the projected checkpoint message")
+  (check-true (regexp-match? #px"ledger-events:[1-9]" notes)
+              "typed outcomes must be appended as durable ledger events")
+  (check-true (string-contains? notes "replay-ok:#t")
+              "replay must equal fresh projection across the restart boundary")
+  (check-true (string-contains? notes "secret-leak:#f")
+              "raw tool output canary must never enter the checkpoint")
+  (check-true (string-contains? notes "provider-order-ok:#t")
+              "provider message order must be preserved around the injection")
+  (check-equal? (continuity-red-reasons rec) '())
+  (check-true (hash-ref rec 'continuation-ok?))
+  (define rr (hash-ref rec 'retention-rate))
+  (check-true (and (rational? rr) (<= 0 rr 1))))

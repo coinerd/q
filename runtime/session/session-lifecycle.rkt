@@ -53,6 +53,14 @@
          (only-in "../../util/hook-types.rkt" hook-result-action hook-result-payload)
          (only-in "../../util/error/errors.rkt" raise-session-error)
          "session-store.rkt"
+         ;; W1 (#10218): inject a bounded active-task checkpoint projected from
+         ;; the session's durable ledger. Feature-gated: feature-off returns
+         ;; the untouched base context (byte-identical provider payloads).
+         (only-in "../task-memory/task-ledger-store.rkt"
+                  task-ledger-enabled?
+                  load-task-ledger-events
+                  project-checkpoint-from-events
+                  checkpoint->message)
          (only-in "session-recall-parallel.rkt" load-session-log/parallel)
          (only-in "session-checkpoint.rkt" resume-history+index)
          (only-in "../../util/exn.rkt" exn:fail:stream-error? exn:fail:stream-error-partial-messages)
@@ -200,7 +208,24 @@
                                           (session->provider-facet sess)))))
     (guarded-set-model-name! sess model-name))
 
-  (context-build-result-context-with-system result))
+  ;; W1 (#10218): prepend the durable active-task checkpoint when opted in.
+  ;; The checkpoint is a bounded system message derived from safe typed ledger
+  ;; events; no raw tool output, no second context selector, no new budget.
+  (define base-context (context-build-result-context-with-system result))
+  (define ledger-cfg (session-provider-facet-config (session->provider-facet sess)))
+  (if (task-ledger-enabled? ledger-cfg)
+      (let* ([ledger-dir (session-identity-facet-session-dir (session->identity-facet sess))]
+             [ledger-sid (session-identity-facet-session-id (session->identity-facet sess))]
+             [ledger-events (load-task-ledger-events ledger-dir)]
+             [checkpoint (and (pair? ledger-events)
+                              (project-checkpoint-from-events ledger-events
+                                                              ledger-sid
+                                                              (string-append "task:" ledger-sid)
+                                                              ledger-sid))])
+        (if checkpoint
+            (cons (checkpoint->message checkpoint) base-context)
+            base-context))
+      base-context))
 
 ;; ── dispatch-iteration ──
 
