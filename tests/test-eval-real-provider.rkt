@@ -52,6 +52,20 @@
                   (list 'usage (hasheq 'inputTokens 10 'outputTokens 20)))))
     (scripted-provider-impl (make-scripted-provider script #:name name))))
 
+;; A real model will not emit the scripted benchmark's expected final text.
+;; Its status is therefore 'mismatch, but independent file checks can still
+;; establish completion; this control pins that distinction.
+(define (mismatched-final-text-producer name)
+  (lambda (spec project _sessions)
+    (define script ((mission-spec-script spec) project))
+    (define altered
+      (for/list ([step (in-list script)])
+        (cond
+          [(and (pair? step) (pair? (car step)) (eq? (caar step) 'text))
+           (list (list 'text "agent says done") (cadr step))]
+          [else step])))
+    (scripted-provider-impl (make-scripted-provider altered #:name name))))
+
 (define (test-identity #:model [model scripted-name]
                        #:effective-model [effective-model model]
                        #:reasoning [reasoning (hasheq 'effort "default")]
@@ -233,6 +247,19 @@
         (check-equal? (hash-ref rec 'final-text) default-final-text)
         (check-false (hash-ref rec 'verified-completion?))
         (check-equal? (hash-ref rec 'terminal-outcome) 'unverified-claim)))
+    (test-case "independent checks verify completion despite a scripted-status mismatch"
+      (parameterize ([current-coding-price-table (hash scripted-name (cons 1.0 2.0))])
+        (define cfg (test-config))
+        (define rec
+          (run-controlled-coding-task (lookup-coding-task 'bug-fix)
+                                      0
+                                      cfg
+                                      (mismatched-final-text-producer scripted-name)))
+        (check-equal? (hash-ref rec 'status) 'mismatch)
+        (check-true (hash-ref rec 'verified-completion?))
+        (check-true (hash-ref rec 'recovery-success?))
+        (check-equal? (hash-ref rec 'terminal-outcome) 'verified-completion)
+        (check-false (capability-failure? rec))))
     (test-case "two scripted controlled rounds aggregate within one evidence class"
       (parameterize ([current-coding-price-table (hash scripted-name (cons 1.0 2.0))])
         (define cfg (test-config))

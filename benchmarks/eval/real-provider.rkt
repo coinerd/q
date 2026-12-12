@@ -37,27 +37,45 @@
          racket/string
          racket/generator
          (only-in "../../llm/provider.rkt"
-                  provider? provider-name provider-capabilities provider-send provider-stream
+                  provider?
+                  provider-name
+                  provider-capabilities
+                  provider-send
+                  provider-stream
                   make-provider)
          (only-in "../../llm/model.rkt"
-                  model-response? model-response-usage model-response-model
-                  model-response-stop-reason stream-chunk? stream-chunk-usage)
+                  model-response?
+                  model-response-usage
+                  model-response-model
+                  model-response-stop-reason
+                  stream-chunk?
+                  stream-chunk-usage)
          (only-in "../../runtime/provider/provider-factory.rkt" create-provider-for-name)
          (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key)
          (only-in "../../tools/permission-gate.rkt"
-                  permission-config? permission-config-policy-mode
-                  permission-config-auto-approved-tools make-default-permission-config)
+                  permission-config?
+                  permission-config-policy-mode
+                  permission-config-auto-approved-tools
+                  make-default-permission-config)
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
          (only-in "../../runtime/agent-session.rkt" close-session!)
          (only-in "../mission/provider.rkt" sanitize-provider-preview)
          (only-in "../mission/runner.rkt"
-                  run-mission/checkout remove-mission-dirs current-provider-factory
-                  provider-accounting-records provider-accounting-input-tokens
+                  run-mission/checkout
+                  remove-mission-dirs
+                  current-provider-factory
+                  provider-accounting-records
+                  provider-accounting-input-tokens
                   provider-accounting-output-tokens)
          (only-in "../mission/missions.rkt" mission-spec-script)
          (only-in "coding.rkt"
-                  coding-task? coding-task-id coding-task-spec coding-task-defect-label
-                  coding-task-budget task-check-results current-coding-price-table)
+                  coding-task?
+                  coding-task-id
+                  coding-task-spec
+                  coding-task-defect-label
+                  coding-task-budget
+                  task-check-results
+                  current-coding-price-table)
          (only-in "run.rkt" build-eval-meta))
 
 (provide (struct-out controlled-identity)
@@ -96,11 +114,10 @@
 (struct exn:fail:controlled-run exn:fail (code detail) #:transparent)
 
 (define (raise-controlled! code message detail)
-  (raise (exn:fail:controlled-run
-          (format "controlled-run ~a: ~a" code message)
-          (current-continuation-marks)
-          code
-          detail)))
+  (raise (exn:fail:controlled-run (format "controlled-run ~a: ~a" code message)
+                                  (current-continuation-marks)
+                                  code
+                                  detail)))
 
 ;; ------------------------------------------------------------
 ;; Configuration values
@@ -110,85 +127,105 @@
 ;; aggregate may never span more than one.
 (define evidence-classes '(deterministic-fixture observational controlled-real-model))
 
-(define ceiling-field-names
-  '(input-tokens output-tokens provider-quota spend-usd retries wall-ms))
+(define ceiling-field-names '(input-tokens output-tokens provider-quota spend-usd retries wall-ms))
 
 (struct controlled-identity
         (requested-provider requested-model
-                            effective-provider effective-model
-                            requested-reasoning effective-reasoning)
+                            effective-provider
+                            effective-model
+                            requested-reasoning
+                            effective-reasoning)
   #:transparent)
 
-(struct controlled-ceilings
-        (input-tokens output-tokens provider-quota spend-usd retries wall-ms)
+(struct controlled-ceilings (input-tokens output-tokens provider-quota spend-usd retries wall-ms)
   #:transparent)
 
 (struct controlled-config
         (authorized? identity ceilings tool-set permission-config evidence-class flags)
   #:transparent)
 
-(define (make-controlled-identity
-         #:requested-provider [requested-provider #f]
-         #:requested-model [requested-model #f]
-         #:effective-provider [effective-provider #f]
-         #:effective-model [effective-model #f]
-         #:requested-reasoning [requested-reasoning #f]
-         #:effective-reasoning [effective-reasoning #f])
-  (controlled-identity requested-provider requested-model
-                       effective-provider effective-model
-                       requested-reasoning effective-reasoning))
+(define (make-controlled-identity #:requested-provider [requested-provider #f]
+                                  #:requested-model [requested-model #f]
+                                  #:effective-provider [effective-provider #f]
+                                  #:effective-model [effective-model #f]
+                                  #:requested-reasoning [requested-reasoning #f]
+                                  #:effective-reasoning [effective-reasoning #f])
+  (controlled-identity requested-provider
+                       requested-model
+                       effective-provider
+                       effective-model
+                       requested-reasoning
+                       effective-reasoning))
 
-(define (make-controlled-ceilings
-         #:input-tokens [input-tokens #f]
-         #:output-tokens [output-tokens #f]
-         #:provider-quota [provider-quota #f]
-         #:spend-usd [spend-usd #f]
-         #:retries [retries #f]
-         #:wall-ms [wall-ms #f])
+(define (make-controlled-ceilings #:input-tokens [input-tokens #f]
+                                  #:output-tokens [output-tokens #f]
+                                  #:provider-quota [provider-quota #f]
+                                  #:spend-usd [spend-usd #f]
+                                  #:retries [retries #f]
+                                  #:wall-ms [wall-ms #f])
   (controlled-ceilings input-tokens output-tokens provider-quota spend-usd retries wall-ms))
 
-(define (make-controlled-config
-         #:authorized? [authorized? #f]
-         #:identity [identity #f]
-         #:ceilings [ceilings #f]
-         #:tool-set [tool-set '()]
-         #:permission-config [permission-config #f]
-         #:evidence-class [evidence-class 'controlled-real-model]
-         #:flags [flags '()])
+(define (make-controlled-config #:authorized? [authorized? #f]
+                                #:identity [identity #f]
+                                #:ceilings [ceilings #f]
+                                #:tool-set [tool-set '()]
+                                #:permission-config [permission-config #f]
+                                #:evidence-class [evidence-class 'controlled-real-model]
+                                #:flags [flags '()])
   (controlled-config authorized? identity ceilings tool-set permission-config evidence-class flags))
 
 (define (identity-record ident)
-  (hasheq 'requested-provider (controlled-identity-requested-provider ident)
-          'requested-model (controlled-identity-requested-model ident)
-          'effective-provider (controlled-identity-effective-provider ident)
-          'effective-model (controlled-identity-effective-model ident)
-          'requested-reasoning-config (controlled-identity-requested-reasoning ident)
-          'reasoning-config (controlled-identity-effective-reasoning ident)))
+  (hasheq 'requested-provider
+          (controlled-identity-requested-provider ident)
+          'requested-model
+          (controlled-identity-requested-model ident)
+          'effective-provider
+          (controlled-identity-effective-provider ident)
+          'effective-model
+          (controlled-identity-effective-model ident)
+          'requested-reasoning-config
+          (controlled-identity-requested-reasoning ident)
+          'reasoning-config
+          (controlled-identity-effective-reasoning ident)))
 
 (define (ceilings-record ceilings)
-  (hasheq 'input-tokens (controlled-ceilings-input-tokens ceilings)
-          'output-tokens (controlled-ceilings-output-tokens ceilings)
-          'provider-quota (controlled-ceilings-provider-quota ceilings)
-          'spend-usd (controlled-ceilings-spend-usd ceilings)
-          'retries (controlled-ceilings-retries ceilings)
-          'wall-ms (controlled-ceilings-wall-ms ceilings)))
+  (hasheq 'input-tokens
+          (controlled-ceilings-input-tokens ceilings)
+          'output-tokens
+          (controlled-ceilings-output-tokens ceilings)
+          'provider-quota
+          (controlled-ceilings-provider-quota ceilings)
+          'spend-usd
+          (controlled-ceilings-spend-usd ceilings)
+          'retries
+          (controlled-ceilings-retries ceilings)
+          'wall-ms
+          (controlled-ceilings-wall-ms ceilings)))
 
 (define (permission-descriptor cfg)
   (define pc (controlled-config-permission-config cfg))
   (and pc
        (permission-config? pc)
-       (hasheq 'policy-mode (permission-config-policy-mode pc)
+       (hasheq 'policy-mode
+               (permission-config-policy-mode pc)
                'auto-approved-tools
                (set->list (permission-config-auto-approved-tools pc)))))
 
 (define (config-record cfg)
-  (hasheq 'authorized? (controlled-config-authorized? cfg)
-          'identity (identity-record (controlled-config-identity cfg))
-          'ceilings (ceilings-record (controlled-config-ceilings cfg))
-          'tool-set (controlled-config-tool-set cfg)
-          'permission-config (permission-descriptor cfg)
-          'evidence-class (controlled-config-evidence-class cfg)
-          'flags (controlled-config-flags cfg)))
+  (hasheq 'authorized?
+          (controlled-config-authorized? cfg)
+          'identity
+          (identity-record (controlled-config-identity cfg))
+          'ceilings
+          (ceilings-record (controlled-config-ceilings cfg))
+          'tool-set
+          (controlled-config-tool-set cfg)
+          'permission-config
+          (permission-descriptor cfg)
+          'evidence-class
+          (controlled-config-evidence-class cfg)
+          'flags
+          (controlled-config-flags cfg)))
 
 ;; ------------------------------------------------------------
 ;; Authorization and identity refusal
@@ -198,12 +235,15 @@
   (unless (controlled-identity? ident)
     (raise-controlled! 'identity-incomplete "identity config missing" #f))
   (define pairs
-    (list (cons 'provider (cons (controlled-identity-requested-provider ident)
-                                (controlled-identity-effective-provider ident)))
-          (cons 'model (cons (controlled-identity-requested-model ident)
-                             (controlled-identity-effective-model ident)))
-          (cons 'reasoning-config (cons (controlled-identity-requested-reasoning ident)
-                                        (controlled-identity-effective-reasoning ident)))))
+    (list (cons 'provider
+                (cons (controlled-identity-requested-provider ident)
+                      (controlled-identity-effective-provider ident)))
+          (cons 'model
+                (cons (controlled-identity-requested-model ident)
+                      (controlled-identity-effective-model ident)))
+          (cons 'reasoning-config
+                (cons (controlled-identity-requested-reasoning ident)
+                      (controlled-identity-effective-reasoning ident)))))
   (for ([p (in-list pairs)])
     (define field (car p))
     (define requested (car (cdr p)))
@@ -252,7 +292,8 @@
     (raise-controlled! 'bad-config "controlled config missing" #f))
   (unless (controlled-config-authorized? cfg)
     (raise-controlled! 'authorization-required
-                       "controlled run requires --authorize-controlled-run" #f))
+                       "controlled run requires --authorize-controlled-run"
+                       #f))
   (unless (memq (controlled-config-evidence-class cfg) evidence-classes)
     (raise-controlled! 'bad-evidence-class
                        (format "unknown evidence class: ~a" (controlled-config-evidence-class cfg))
@@ -262,7 +303,8 @@
   (when (and (controlled-ceilings-spend-usd (controlled-config-ceilings cfg))
              (not (current-coding-price-table)))
     (raise-controlled! 'spend-ceiling-unpriced
-                       "spend ceiling requires current-coding-price-table" 'spend-usd))
+                       "spend ceiling requires current-coding-price-table"
+                       'spend-usd))
   cfg)
 
 ;; Runtime identity override detection: the impl must report exactly the
@@ -284,20 +326,23 @@
   (define table (current-coding-price-table))
   (define price (and table (hash-ref table model #f)))
   (and price
-       (exact->inexact
-        (/ (+ (* input-tokens (car price)) (* output-tokens (cdr price))) 1000000))))
+       (exact->inexact (/ (+ (* input-tokens (car price)) (* output-tokens (cdr price))) 1000000))))
 
 ;; ------------------------------------------------------------
 ;; Provider wrapper: cumulative accounting + ceiling enforcement
 ;; ------------------------------------------------------------
 
-(struct usage-state
-        (in-box out-box calls-box retries-box records-box start-box failure-box)
+(struct usage-state (in-box out-box calls-box retries-box records-box start-box failure-box)
   #:transparent)
 
 (define (make-usage-state)
-  (usage-state (box 0) (box 0) (box 0) (box 0) (box '())
-               (box (current-inexact-milliseconds)) (box #f)))
+  (usage-state (box 0)
+               (box 0)
+               (box 0)
+               (box 0)
+               (box '())
+               (box (current-inexact-milliseconds))
+               (box #f)))
 
 (define (usage-number usage keys)
   (let loop ([ks keys])
@@ -321,19 +366,24 @@
 
 (define (response-summary resp)
   (sanitize-provider-preview
-   (format "model=~a stop=~a"
-           (model-response-model resp) (model-response-stop-reason resp))))
+   (format "model=~a stop=~a" (model-response-model resp) (model-response-stop-reason resp))))
 
 (define (record-call! st t0 t1 request-preview response-preview)
   (define n (add1 (unbox (usage-state-calls-box st))))
   (set-box! (usage-state-calls-box st) n)
   (set-box! (usage-state-records-box st)
-            (cons (hasheq 'index n
-                          't-start t0
-                          't-end t1
-                          'wait-ms (max 0 (- t1 t0))
-                          'request-preview request-preview
-                          'response-preview response-preview)
+            (cons (hasheq 'index
+                          n
+                          't-start
+                          t0
+                          't-end
+                          t1
+                          'wait-ms
+                          (max 0 (- t1 t0))
+                          'request-preview
+                          request-preview
+                          'response-preview
+                          response-preview)
                   (unbox (usage-state-records-box st)))))
 
 ;; Enforce every cumulative ceiling BEFORE delegating to the underlying
@@ -359,28 +409,27 @@
 ;; A ceiling breach must be visible even when the production loop swallows
 ;; the provider exception and returns a normal-looking result.
 (define (preflight! st cfg)
-  (with-handlers ([exn:fail:controlled-run?
-                   (lambda (e)
-                     (set-box! (usage-state-failure-box st) e)
-                     (raise e))])
+  (with-handlers ([exn:fail:controlled-run? (lambda (e)
+                                              (set-box! (usage-state-failure-box st) e)
+                                              (raise e))])
     (check-budget! st cfg)))
 
 (define (mark-infra! st e)
   (set-box! (usage-state-failure-box st) (or e #t))
   (raise-controlled! 'infra-failure
-                     (if (exn? e) (exn-message e) "provider infrastructure failure")
+                     (if (exn? e)
+                         (exn-message e)
+                         "provider infrastructure failure")
                      'provider-exception))
 
 (define (guard-provider-call st thunk)
-  (with-handlers ([exn:fail:controlled-run?
-                   (lambda (e)
-                     (set-box! (usage-state-failure-box st) e)
-                     (raise e))]
-                  [exn:fail?
-                   (lambda (e)
-                     (set-box! (usage-state-retries-box st)
-                               (add1 (unbox (usage-state-retries-box st))))
-                     (mark-infra! st e))])
+  (with-handlers ([exn:fail:controlled-run? (lambda (e)
+                                              (set-box! (usage-state-failure-box st) e)
+                                              (raise e))]
+                  [exn:fail? (lambda (e)
+                               (set-box! (usage-state-retries-box st)
+                                         (add1 (unbox (usage-state-retries-box st))))
+                               (mark-infra! st e))])
     (thunk)))
 
 (define (verify-response-model! resp cfg)
@@ -411,25 +460,25 @@
      (define t0 (current-inexact-milliseconds))
      (define gen (guard-provider-call st (lambda () (provider-stream impl req))))
      (generator ()
-       (let loop ()
-         (define chunk (gen))
-         (cond
-           [(not chunk)
-            (record-call! st t0 (current-inexact-milliseconds) preview "stream-chunks")
-            (yield #f)]
-           [else
-            (when (stream-chunk? chunk) (accumulate-usage! st (stream-chunk-usage chunk)))
-            (yield chunk)
-            (loop)]))))))
+                (let loop ()
+                  (define chunk (gen))
+                  (cond
+                    [(not chunk)
+                     (record-call! st t0 (current-inexact-milliseconds) preview "stream-chunks")
+                     (yield #f)]
+                    [else
+                     (when (stream-chunk? chunk)
+                       (accumulate-usage! st (stream-chunk-usage chunk)))
+                     (yield chunk)
+                     (loop)]))))))
 
 ;; Controlled permission config: only the declared tool set is auto-approved;
 ;; everything else falls through to the strict deny-by-default callback.
 (define (make-controlled-permission-config cfg)
   (or (controlled-config-permission-config cfg)
-      (make-default-permission-config
-       #:auto-approved (list->set (controlled-config-tool-set cfg))
-       #:needs-approval (set)
-       #:policy-mode 'strict)))
+      (make-default-permission-config #:auto-approved (list->set (controlled-config-tool-set cfg))
+                                      #:needs-approval (set)
+                                      #:policy-mode 'strict)))
 
 (define (acc-value accounts key default)
   (if (and accounts (hash? accounts))
@@ -451,16 +500,22 @@
     (define st (make-usage-state))
     (define model (controlled-identity-effective-model (controlled-config-identity cfg)))
     (define accounts
-      (hasheq 'call-records (lambda () (reverse (unbox (usage-state-records-box st))))
-              'input-tokens (lambda () (unbox (usage-state-in-box st)))
-              'output-tokens (lambda () (unbox (usage-state-out-box st)))
-              'retries (lambda () (unbox (usage-state-retries-box st)))
-              'spend-usd (lambda () (compute-cost-usd model
-                                                     (unbox (usage-state-in-box st))
-                                                     (unbox (usage-state-out-box st))))
-              'wall-ms (lambda () (- (current-inexact-milliseconds)
-                                     (unbox (usage-state-start-box st))))
-              'failure (lambda () (unbox (usage-state-failure-box st)))))
+      (hasheq
+       'call-records
+       (lambda () (reverse (unbox (usage-state-records-box st))))
+       'input-tokens
+       (lambda () (unbox (usage-state-in-box st)))
+       'output-tokens
+       (lambda () (unbox (usage-state-out-box st)))
+       'retries
+       (lambda () (unbox (usage-state-retries-box st)))
+       'spend-usd
+       (lambda ()
+         (compute-cost-usd model (unbox (usage-state-in-box st)) (unbox (usage-state-out-box st))))
+       'wall-ms
+       (lambda () (- (current-inexact-milliseconds) (unbox (usage-state-start-box st))))
+       'failure
+       (lambda () (unbox (usage-state-failure-box st)))))
     (values (wrap-provider impl cfg st) accounts (make-controlled-permission-config cfg))))
 
 ;; Live producer seam: reuses the existing adapter factory and auth store.
@@ -469,14 +524,19 @@
                                      #:provider-config [provider-config #f]
                                      #:project-dir [project-dir #f]
                                      #:base-url [base-url #f]
-                                     #:max-tokens [max-tokens #f])
+                                     #:max-tokens [max-tokens #f]
+                                     #:credential-name [credential-name #f])
   (authorize-controlled-run! cfg)
   (define ident (controlled-config-identity cfg))
   (define name (controlled-identity-effective-provider ident))
   (define model (controlled-identity-effective-model ident))
   (lambda (_spec _project _sessions)
-    (define cred (lookup-credential name provider-config
-                                    #:project-dir (or project-dir (current-directory))))
+    ;; A credential may be stored under a config alias (for example
+    ;; glm-5.3-flash) while the adapter reports its own provider name.
+    (define cred
+      (lookup-credential (or credential-name name)
+                         provider-config
+                         #:project-dir (or project-dir (current-directory))))
     (unless cred
       (raise-controlled! 'credential-missing (format "no credential for ~a" name) name))
     (create-provider-for-name name base-url (credential-api-key cred) model max-tokens)))
@@ -490,8 +550,8 @@
     [(string? v) (sanitize-provider-preview v)]
     [(symbol? v) (sanitize-provider-preview (symbol->string v))]
     [(hash? v)
-     (make-immutable-hash
-      (for/list ([(k val) (in-hash v)]) (cons k (redact-evidence val))))]
+     (make-immutable-hash (for/list ([(k val) (in-hash v)])
+                            (cons k (redact-evidence val))))]
     [(list? v) (map redact-evidence v)]
     [(pair? v) (cons (redact-evidence (car v)) (redact-evidence (cdr v)))]
     [else v]))
@@ -504,31 +564,45 @@
   (define meta (build-eval-meta dir))
   ;; commit and racket-version come from trusted tooling, not user input, so
   ;; they are recorded verbatim; user-controlled fields are redacted.
-  (hasheq 'manifest-version 1
-          'kind "q-controlled-real-model-evaluation"
-          'commit (hash-ref meta 'commit)
-          'racket-version (hash-ref meta 'racket-version)
-          'flags (map redact-string (controlled-config-flags cfg))
-          'evidence-class (controlled-config-evidence-class cfg)
-          'identity (redact-evidence
-                     (identity-record (controlled-config-identity cfg)))
-          'ceilings (ceilings-record (controlled-config-ceilings cfg))
-          'tool-set (map redact-string (controlled-config-tool-set cfg))
-          'reasoning-config (redact-evidence
-                             (controlled-identity-effective-reasoning
-                              (controlled-config-identity cfg)))
-          'price-table-configured? (if (current-coding-price-table) #t #f)))
+  (hasheq 'manifest-version
+          1
+          'kind
+          "q-controlled-real-model-evaluation"
+          'commit
+          (hash-ref meta 'commit)
+          'racket-version
+          (hash-ref meta 'racket-version)
+          'flags
+          (map redact-string (controlled-config-flags cfg))
+          'evidence-class
+          (controlled-config-evidence-class cfg)
+          'identity
+          (redact-evidence (identity-record (controlled-config-identity cfg)))
+          'ceilings
+          (ceilings-record (controlled-config-ceilings cfg))
+          'tool-set
+          (map redact-string (controlled-config-tool-set cfg))
+          'reasoning-config
+          (redact-evidence (controlled-identity-effective-reasoning (controlled-config-identity cfg)))
+          'price-table-configured?
+          (if (current-coding-price-table) #t #f)))
 
 ;; ------------------------------------------------------------
 ;; Outcome classification and evidence-class separation
 ;; ------------------------------------------------------------
 
 (define refusal-codes
-  '(authorization-required authorization-refused bad-config bad-evidence-class
-                           identity-incomplete identity-provider-mismatch
-                           identity-model-mismatch identity-reasoning-config-mismatch
-                           identity-mismatch identity-override-detected
-                           spend-ceiling-unpriced evidence-class-mixing))
+  '(authorization-required authorization-refused
+                           bad-config
+                           bad-evidence-class
+                           identity-incomplete
+                           identity-provider-mismatch
+                           identity-model-mismatch
+                           identity-reasoning-config-mismatch
+                           identity-mismatch
+                           identity-override-detected
+                           spend-ceiling-unpriced
+                           evidence-class-mixing))
 
 (define (classify-controlled-exn e)
   (cond
@@ -539,8 +613,8 @@
 (define (classify-terminal-outcome rec)
   (cond
     [(hash-ref rec 'authorization-refused? #f) 'authorization-refused]
-    [(or (hash-ref rec 'infra-failure? #f)
-         (eq? (hash-ref rec 'terminal-outcome #f) 'infra-failure)) 'infra-failure]
+    [(or (hash-ref rec 'infra-failure? #f) (eq? (hash-ref rec 'terminal-outcome #f) 'infra-failure))
+     'infra-failure]
     [(hash-ref rec 'verified-completion? #f) 'verified-completion]
     [(eq? (hash-ref rec 'status #f) 'ok) 'unverified-claim]
     [else 'capability-failure]))
@@ -549,27 +623,36 @@
   (eq? (classify-terminal-outcome rec) 'capability-failure))
 
 (define (assert-evidence-class-separation! records)
-  (define classes
-    (remove-duplicates (map (lambda (r) (hash-ref r 'evidence-class #f)) records)))
+  (define classes (remove-duplicates (map (lambda (r) (hash-ref r 'evidence-class #f)) records)))
   (when (> (length classes) 1)
     (raise-controlled! 'evidence-class-mixing
                        (format "cannot aggregate across evidence classes: ~a" classes)
                        classes))
-  (if (null? classes) #f (car classes)))
+  (if (null? classes)
+      #f
+      (car classes)))
 
 (define (count-outcome records outcome)
   (count (lambda (r) (eq? (classify-terminal-outcome r) outcome)) records))
 
 (define (aggregate-controlled-records records)
-  (when (null? records) (error 'aggregate-controlled-records "no records recorded"))
+  (when (null? records)
+    (error 'aggregate-controlled-records "no records recorded"))
   (define class (assert-evidence-class-separation! records))
-  (hasheq 'evidence-class class
-          'rounds (length records)
-          'verified-completions (count-outcome records 'verified-completion)
-          'unverified-claims (count-outcome records 'unverified-claim)
-          'capability-failures (count-outcome records 'capability-failure)
-          'infra-failures (count-outcome records 'infra-failure)
-          'authorization-refusals (count-outcome records 'authorization-refused)
+  (hasheq 'evidence-class
+          class
+          'rounds
+          (length records)
+          'verified-completions
+          (count-outcome records 'verified-completion)
+          'unverified-claims
+          (count-outcome records 'unverified-claim)
+          'capability-failures
+          (count-outcome records 'capability-failure)
+          'infra-failures
+          (count-outcome records 'infra-failure)
+          'authorization-refusals
+          (count-outcome records 'authorization-refused)
           'total-input-tokens
           (for/sum ([r (in-list records)]) (hash-ref r 'provider-input-tokens 0))
           'total-output-tokens
@@ -604,15 +687,14 @@
            (cond
              [(not id) 0]
              [(hash-has-key? seen id) 1]
-             [else (hash-set! seen id #t) 0])))
+             [else
+              (hash-set! seen id #t)
+              0])))
 
 (define (script-mutation-count spec project)
   (for/sum ([turn (in-list ((mission-spec-script spec) project))])
-           (for/sum ([item (in-list turn)]
-                     #:when (and (pair? item) (eq? (car item) 'tools)))
-                    (count (lambda (tc)
-                             (member (car tc) (list "write" "edit")))
-                           (cadr item)))))
+           (for/sum ([item (in-list turn)] #:when (and (pair? item) (eq? (car item) 'tools)))
+                    (count (lambda (tc) (member (car tc) (list "write" "edit"))) (cadr item)))))
 
 (define (count-abandoned-work spec project events)
   (define observed
@@ -623,83 +705,133 @@
 (define (redact-transcript accounts)
   (for/list ([r (in-list (provider-accounting-records accounts))]
              [i (in-naturals)])
-    (hasheq 'index (hash-ref r 'index i)
-            'wait-ms (hash-ref r 'wait-ms 0)
-            'request-preview (redact-string (hash-ref r 'request-preview #f))
-            'response-preview (redact-string (hash-ref r 'response-preview #f)))))
+    (hasheq 'index
+            (hash-ref r 'index i)
+            'wait-ms
+            (hash-ref r 'wait-ms 0)
+            'request-preview
+            (redact-string (hash-ref r 'request-preview #f))
+            'response-preview
+            (redact-string (hash-ref r 'response-preview #f)))))
 
 (define (blank-mission-metrics task round)
-  (hash-set* (hasheq 'status 'mismatch
-                     'wall-ms 0
-                     'init-ms 0
-                     'resume-ms 0
-                     'provider-calls 0
-                     'provider-wait-ms 0
-                     'tool-coverage-ms 0
-                     'tool-count 0
-                     'provider-input-tokens 0
-                     'provider-output-tokens 0
-                     'q-local-overhead-ms 0
-                     'dispatch-latency-mean-ms #f
-                     'dispatch-latency-p50-ms #f
-                     'dispatch-latency-max-ms #f
-                     'turn-gap-mean-ms #f
-                     'turn-gap-p50-ms #f
-                     'turn-gap-max-ms #f
-                     'turn-gaps-ms '()
-                     'cpu-ms 0
-                     'gc-ms 0
-                     'mem-hwm-kb 0
-                     'final-text #f)
-             'workload (coding-task-id task)
-             'round round))
+  (hash-set* (hasheq 'status
+                     'mismatch
+                     'wall-ms
+                     0
+                     'init-ms
+                     0
+                     'resume-ms
+                     0
+                     'provider-calls
+                     0
+                     'provider-wait-ms
+                     0
+                     'tool-coverage-ms
+                     0
+                     'tool-count
+                     0
+                     'provider-input-tokens
+                     0
+                     'provider-output-tokens
+                     0
+                     'q-local-overhead-ms
+                     0
+                     'dispatch-latency-mean-ms
+                     #f
+                     'dispatch-latency-p50-ms
+                     #f
+                     'dispatch-latency-max-ms
+                     #f
+                     'turn-gap-mean-ms
+                     #f
+                     'turn-gap-p50-ms
+                     #f
+                     'turn-gap-max-ms
+                     #f
+                     'turn-gaps-ms
+                     '()
+                     'cpu-ms
+                     0
+                     'gc-ms
+                     0
+                     'mem-hwm-kb
+                     0
+                     'final-text
+                     #f)
+             'workload
+             (coding-task-id task)
+             'round
+             round))
 
 (define (base-metrics task round metrics)
   (hash-set* (blank-mission-metrics task round)
-             'status (hash-ref metrics 'status 'mismatch)
-             'wall-ms (hash-ref metrics 'wall-ms 0)
-             'init-ms (hash-ref metrics 'init-ms 0)
-             'resume-ms (hash-ref metrics 'resume-ms 0)
-             'provider-calls (hash-ref metrics 'provider-calls 0)
-             'provider-wait-ms (hash-ref metrics 'provider-wait-ms 0)
-             'tool-coverage-ms (hash-ref metrics 'tool-coverage-ms 0)
-             'tool-count (hash-ref metrics 'tool-count 0)
-             'provider-input-tokens (hash-ref metrics 'provider-input-tokens 0)
-             'provider-output-tokens (hash-ref metrics 'provider-output-tokens 0)
-             'q-local-overhead-ms (hash-ref metrics 'q-local-overhead-ms 0)
-             'dispatch-latency-mean-ms (hash-ref metrics 'dispatch-latency-mean-ms #f)
-             'dispatch-latency-p50-ms (hash-ref metrics 'dispatch-latency-p50-ms #f)
-             'dispatch-latency-max-ms (hash-ref metrics 'dispatch-latency-max-ms #f)
-             'turn-gap-mean-ms (hash-ref metrics 'turn-gap-mean-ms #f)
-             'turn-gap-p50-ms (hash-ref metrics 'turn-gap-p50-ms #f)
-             'turn-gap-max-ms (hash-ref metrics 'turn-gap-max-ms #f)
-             'turn-gaps-ms (hash-ref metrics 'turn-gaps-ms '())
-             'cpu-ms (hash-ref metrics 'cpu-ms 0)
-             'gc-ms (hash-ref metrics 'gc-ms 0)
-             'mem-hwm-kb (hash-ref metrics 'mem-hwm-kb 0)
-             'final-text (hash-ref metrics 'final-text #f)))
+             'status
+             (hash-ref metrics 'status 'mismatch)
+             'wall-ms
+             (hash-ref metrics 'wall-ms 0)
+             'init-ms
+             (hash-ref metrics 'init-ms 0)
+             'resume-ms
+             (hash-ref metrics 'resume-ms 0)
+             'provider-calls
+             (hash-ref metrics 'provider-calls 0)
+             'provider-wait-ms
+             (hash-ref metrics 'provider-wait-ms 0)
+             'tool-coverage-ms
+             (hash-ref metrics 'tool-coverage-ms 0)
+             'tool-count
+             (hash-ref metrics 'tool-count 0)
+             'provider-input-tokens
+             (hash-ref metrics 'provider-input-tokens 0)
+             'provider-output-tokens
+             (hash-ref metrics 'provider-output-tokens 0)
+             'q-local-overhead-ms
+             (hash-ref metrics 'q-local-overhead-ms 0)
+             'dispatch-latency-mean-ms
+             (hash-ref metrics 'dispatch-latency-mean-ms #f)
+             'dispatch-latency-p50-ms
+             (hash-ref metrics 'dispatch-latency-p50-ms #f)
+             'dispatch-latency-max-ms
+             (hash-ref metrics 'dispatch-latency-max-ms #f)
+             'turn-gap-mean-ms
+             (hash-ref metrics 'turn-gap-mean-ms #f)
+             'turn-gap-p50-ms
+             (hash-ref metrics 'turn-gap-p50-ms #f)
+             'turn-gap-max-ms
+             (hash-ref metrics 'turn-gap-max-ms #f)
+             'turn-gaps-ms
+             (hash-ref metrics 'turn-gaps-ms '())
+             'cpu-ms
+             (hash-ref metrics 'cpu-ms 0)
+             'gc-ms
+             (hash-ref metrics 'gc-ms 0)
+             'mem-hwm-kb
+             (hash-ref metrics 'mem-hwm-kb 0)
+             'final-text
+             (hash-ref metrics 'final-text #f)))
 
 (define (build-controlled-record task round cfg metrics project events accounts checks infra-exn)
   (define ident (controlled-config-identity cfg))
   (define model (controlled-identity-effective-model ident))
+  (define recorded-failure (acc-value accounts 'failure #f))
+  (define effective-infra-exn (or infra-exn (and (exn? recorded-failure) recorded-failure)))
+  (define infra? (or (and infra-exn #t) (and recorded-failure #t)))
   (define status-ok? (eq? (hash-ref metrics 'status #f) 'ok))
   (define checks-ok? (and (pair? checks) (andmap (lambda (r) (hash-ref r 'ok? #f)) checks)))
-  ;; Verified completion depends ONLY on independent project-directory checks,
-  ;; never on the evaluated agent's final-text success claim.
-  (define verified? (and status-ok? checks-ok?))
+  ;; For a controlled real-model run the scripted final-text status is not
+  ;; authoritative. Verified completion depends ONLY on independent
+  ;; project-directory checks, never on the agent's final-text success claim.
+  (define verified? (and (not infra?) checks-ok?))
   (define defect-result
     (for/first ([r (in-list checks)]
                 #:when (equal? (hash-ref r 'label #f) (coding-task-defect-label task)))
       r))
-  (define recovery? (and status-ok? (hash-ref defect-result 'ok? #f)))
+  (define recovery? (and (not infra?) (hash-ref defect-result 'ok? #f)))
   (define wall (hash-ref metrics 'wall-ms 0))
   (define in (provider-accounting-input-tokens accounts))
   (define out (provider-accounting-output-tokens accounts))
   (define cost (compute-cost-usd model in out))
-  (define recorded-failure (acc-value accounts 'failure #f))
-  (define effective-infra-exn
-    (or infra-exn (and (exn? recorded-failure) recorded-failure)))
-  (define infra? (or (and infra-exn #t) (and recorded-failure #t)))
   (define spec (coding-task-spec task))
   (define outcome
     (cond
@@ -708,37 +840,64 @@
       [else 'verified-completion]))
   (hash-set* (base-metrics task round metrics)
              ;; frozen coding additive schema
-             'task-id (coding-task-id task)
-             'variant 'controlled-real-model
-             'model-id model
-             'reasoning-config (controlled-identity-effective-reasoning ident)
-             'tool-set (controlled-config-tool-set cfg)
-             'budget (coding-task-budget task)
-             'verified-completion? verified?
-             'recovery-success? recovery?
-             'human-interventions (count-approval-events events)
-             'useful-progress (count-useful-progress events)
-             'abandoned-work (count-abandoned-work spec project events)
-             'repeated-ineffective-tool-calls (count-repeated-tool-calls events)
-             'verification-attempts (count-verification-attempts events)
-             'time-per-completed-task-ms (and verified? wall)
-             'tokens-per-completed-task (and verified? (+ in out))
-             'cost-per-completed-task (and verified? cost)
-             'provider-transcript (redact-transcript accounts)
+             'task-id
+             (coding-task-id task)
+             'variant
+             'controlled-real-model
+             'model-id
+             model
+             'reasoning-config
+             (controlled-identity-effective-reasoning ident)
+             'tool-set
+             (controlled-config-tool-set cfg)
+             'budget
+             (coding-task-budget task)
+             'verified-completion?
+             verified?
+             'recovery-success?
+             recovery?
+             'human-interventions
+             (count-approval-events events)
+             'useful-progress
+             (count-useful-progress events)
+             'abandoned-work
+             (count-abandoned-work spec project events)
+             'repeated-ineffective-tool-calls
+             (count-repeated-tool-calls events)
+             'verification-attempts
+             (count-verification-attempts events)
+             'time-per-completed-task-ms
+             (and verified? wall)
+             'tokens-per-completed-task
+             (and verified? (+ in out))
+             'cost-per-completed-task
+             (and verified? cost)
+             'provider-transcript
+             (redact-transcript accounts)
              ;; controlled-run evidence additions
-             'evidence-class (controlled-config-evidence-class cfg)
-             'identity (identity-record ident)
-             'ceilings (ceilings-record (controlled-config-ceilings cfg))
-             'flags (controlled-config-flags cfg)
-             'cost-usd cost
-             'provider-quota-used (length (provider-accounting-records accounts))
-             'retries (acc-value accounts 'retries 0)
-             'infra-failure? (and infra? #t)
+             'evidence-class
+             (controlled-config-evidence-class cfg)
+             'identity
+             (identity-record ident)
+             'ceilings
+             (ceilings-record (controlled-config-ceilings cfg))
+             'flags
+             (controlled-config-flags cfg)
+             'cost-usd
+             cost
+             'provider-quota-used
+             (length (provider-accounting-records accounts))
+             'retries
+             (acc-value accounts 'retries 0)
+             'infra-failure?
+             (and infra? #t)
              'infra-failure-code
              (and (exn:fail:controlled-run? effective-infra-exn)
                   (exn:fail:controlled-run-code effective-infra-exn))
-             'terminal-outcome outcome
-             'manifest (build-execution-manifest cfg)))
+             'terminal-outcome
+             outcome
+             'manifest
+             (build-execution-manifest cfg)))
 
 ;; run-controlled-coding-task: one controlled round of one frozen coding task.
 ;; The provider is supplied through the runner seam; scripted producers qualify
@@ -752,26 +911,34 @@
   (define factory (make-controlled-provider-factory cfg make-impl #:dirs-box dirs-box))
   (define caught (box #f))
   (define-values (metrics project sessions runtimes)
-    (with-handlers ([exn:fail:controlled-run?
-                     (lambda (e)
-                       (set-box! caught e)
-                       (define d (unbox dirs-box))
-                       (when d (remove-mission-dirs (car d) (cdr d)))
-                       (values #f #f #f '()))])
+    (with-handlers ([exn:fail:controlled-run? (lambda (e)
+                                                (set-box! caught e)
+                                                (define d (unbox dirs-box))
+                                                (when d
+                                                  (remove-mission-dirs (car d) (cdr d)))
+                                                (values #f #f #f '()))])
       (parameterize ([current-provider-factory factory])
         (run-mission/checkout (coding-task-spec task) round #:keep-dirs? #t))))
   (define infra-exn (unbox caught))
-  (define events
-    (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
+  (define events (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
   (define accounts
-    (if (pair? runtimes) (hash-ref (unbox (car runtimes)) 'provider) #f))
+    (if (pair? runtimes)
+        (hash-ref (unbox (car runtimes)) 'provider)
+        #f))
   (define checks
     (if (path? project)
         (task-check-results task project)
         '()))
   (define record
-    (build-controlled-record task round cfg (or metrics (blank-mission-metrics task round))
-                             project events (or accounts (hasheq)) checks infra-exn))
+    (build-controlled-record task
+                             round
+                             cfg
+                             (or metrics (blank-mission-metrics task round))
+                             project
+                             events
+                             (or accounts (hasheq))
+                             checks
+                             infra-exn))
   ;; Cleanup mirrors run-mission's non-keep path now that checks are applied.
   (for ([r (in-list runtimes)])
     (with-handlers ([exn:fail? (lambda (_) (void))])
