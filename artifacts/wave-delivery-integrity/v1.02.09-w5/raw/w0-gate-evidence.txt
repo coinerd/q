@@ -1,0 +1,5 @@
+v1.02.09 W0 (#10238) gate evidence at final head a9de503e9:
+- read-only analyzer over 1,204 logs; 809 analyzed, 194 held out
+- 114 refusals classified; 19 qualified legitimate friction cases
+- sanitized aggregates/fixtures; re-run artifacts byte-identical
+- no historical command executed; controlled real-model evidence absent

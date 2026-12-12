@@ -1,4 +1,4 @@
-<!-- verified-against: 1.02.08 -->
+<!-- verified-against: 1.02.09 -->
 # Self-Hosting Guide
 
 q is a self-hosting agent: it uses its own GSD (Get Stuff Done) planning workflow
@@ -131,6 +131,6 @@ is the primary self-hosting extension:
 (load-extension! ext-reg "path/to/extension.rkt" #:event-bus bus)
 ```
 
-## Version 1.02.08
+## Version 1.02.09
 
-This documentation reflects v1.02.08.
+This documentation reflects v1.02.09.

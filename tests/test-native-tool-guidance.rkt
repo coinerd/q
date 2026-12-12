@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
 
-;; tests/test-native-tool-guidance.rkt — W3 (v1.02.09)
+;; tests/test-native-tool-guidance.rkt — W3 advisory-guidance tests
 ;;
 ;; Advisory native-tool recommendations in Bash refusal diagnostics. These
 ;; are TEXT ONLY: they must never flip a refusal, auto-execute a transformed

@@ -4,7 +4,7 @@
 ;; @suite default
 ;; @boundary unit
 
-;; tests/test-native-tools-eval.rkt — focused tests for the v1.02.09 W4
+;; tests/test-native-tools-eval.rkt — focused tests for the W4
 ;; native-tool deterministic-fixture evaluation harness (issue #10242).
 ;;
 ;; Covers: frozen record schema, coverage >= 0.80 on the 19 qualified

@@ -1,0 +1,5 @@
+v1.02.09 W3 #10241 gate evidence: advisory native-tool recommendations
+appended after existing Bash denials on both planes; refusal predicates
+unchanged, no transformation/auto-execution/fallback. worker-security
+51 tests green; frozen security/fast overlap stays 47 rows 1:1. Forced
+suite-tag drift at 71eac08a was fixed at a9de503e9 and re-reviewed.

@@ -1,0 +1,5 @@
+v1.02.09 W3 (#10241) gate evidence at final head a9de503e9:
+- advisory recommendations appended after refusal, decision unchanged
+- no auto-execution, transformation or less-restricted fallback
+- worker-security 51 tests; frozen overlap 47 rows preserved 1:1
+- three CI repair cycles fixed and re-reviewed before green run

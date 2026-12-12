@@ -1,0 +1,59 @@
+{
+ "baseline": "b01a831cf830865e1ab7ba643394d0d0deb0e315",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G1-G30 dispositions preserved (G4 NOT MET; G26-G29 PASS; G30 PASS with the missing controlled real-model run recorded as missing); G31+ remain prospective/unfrozen with no thresholds frozen; all new v1.02.09 measurements are deterministic-fixture; Phase 6 publication authorized and pending on the qualified RC",
+  "merge-evidence": "all W0-W4 waves batched into PR #10243, squash-merged as c619a8e12c3f737ec608e90a87a1b7916b04536b; exact-head review APPROVED at five heads; final head a9de503e9",
+  "publication": "tag v1.02.09 -> qualified RC merge on main after review and green protected CI; asset/workflow facts asserted only after observation"
+ },
+ "milestone": 915,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.02.09",
+ "waves": [
+  {
+   "ci": "W0 analyzer commit bf2f6e23b; artifacts byte-identical on re-run",
+   "head": "bf2f6e23b",
+   "issue": 10238,
+   "merge": "c619a8e12c3f737ec608e90a87a1b7916b04536b",
+   "pr": 10243,
+   "review": "batched exact-head reviews APPROVED; analyzer read-only, no historical command executed",
+   "wave": "W0"
+  },
+  {
+   "ci": "PR #10243 protected CI 18/18 at final head a9de503e9; post-merge main 18/18",
+   "head": "a9de503e9c00b2eb32bc221cb7dc4428c8a5e28f",
+   "issue": 10239,
+   "merge": "c619a8e12c3f737ec608e90a87a1b7916b04536b",
+   "pr": 10243,
+   "review": "APPROVED at 12135eee8 / e8690f64 / 032de73b4 / 71eac08a / a9de503e9; three CI repair cycles re-reviewed",
+   "wave": "W1"
+  },
+  {
+   "ci": "git-inspect 19 dedicated tests; registry/classification parity green",
+   "head": "a9de503e9c00b2eb32bc221cb7dc4428c8a5e28f",
+   "issue": 10240,
+   "merge": "c619a8e12c3f737ec608e90a87a1b7916b04536b",
+   "pr": 10243,
+   "review": "APPROVED; read-only fixed subcommand enum, no shell, bounded output/timeout",
+   "wave": "W2"
+  },
+  {
+   "ci": "worker-security 51 tests; frozen overlap scope preserved 1:1",
+   "head": "a9de503e9c00b2eb32bc221cb7dc4428c8a5e28f",
+   "issue": 10241,
+   "merge": "c619a8e12c3f737ec608e90a87a1b7916b04536b",
+   "pr": 10243,
+   "review": "APPROVED; advisory text only, refusals unchanged, no auto-execution",
+   "wave": "W3"
+  },
+  {
+   "ci": "native-tools eval 19 tests; 28 records all deterministic-fixture",
+   "head": "a9de503e9c00b2eb32bc221cb7dc4428c8a5e28f",
+   "issue": 10242,
+   "merge": "c619a8e12c3f737ec608e90a87a1b7916b04536b",
+   "pr": 10243,
+   "review": "APPROVED; controlled real-model run missing, never a pass",
+   "wave": "W4"
+  }
+ ]
+}

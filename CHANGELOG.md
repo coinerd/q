@@ -1,3 +1,86 @@
+## v1.02.09 — 2026-12-12
+
+Released 2026-12-12.
+
+> v1.02.09: tracked as release milestone #915. **Activated** in this release:
+> one new default-on read-only native tool (`git-inspect`), improved discovery
+> for seven existing native tools, and advisory native-tool recommendations on
+> Bash refusal diagnostics. All are available by default; no feature gate was
+> added and v1.02.08's default-off gates remain default-off. **Not activated**:
+> controlled real-model productivity evaluation (no authorized run; recorded as
+> `missing`, never a pass), G31+ candidate gates (prospective and unfrozen),
+> any new mutating capability, and any change to G1–G30. All new measurements
+> are `deterministic-fixture`; real-model effectiveness remains unmeasured.
+
+### User-Visible Changes
+
+- A model can call `git-inspect` for read-only `status`, `log`, `diff`, `show`
+  and `rev-parse` inspection and receive a bounded, structured result instead
+  of assembling a shell command. It is the 36th built-in tool, capability
+  `read-only` and classification `auto-approved`.
+- Descriptions and prompt guidelines for `read`, `grep`, `find`, `ls`, `edit`,
+  `write` and `delete-lines` now name their shell equivalents and structured
+  alternatives, reducing wrong-tool selection; schemas and handlers are unchanged.
+- When Bash refuses a command, the diagnostic may now append a text
+  `Native alternative:` recommendation (write/edit for output capture, native
+  read family, or `git-inspect` for read-only git). The denial itself and all
+  authorization decisions are unchanged; a new explicit authorized tool call
+  is always required.
+
+### Features
+
+- W2 (#10240): `tools/builtins/git-inspect.rkt` — fixed five-subcommand enum,
+  per-subcommand flag allowlist, argument-vector subprocess with no shell,
+  safe path authority, output bounded to 64 KiB (256 KiB max) and timeout 30 s
+  (60 s max). No mutating git verb and no arbitrary flag is reachable.
+- W3 (#10241): a pure recommendation helper appended after existing denials in
+  both direct and worker planes through shared diagnostics. No command
+  transformation, auto-execution or fallback to a less restricted plane.
+- W1 (#10239): documentation/discovery-only registry improvements; no schema
+  growth, no new authority.
+
+### Bug Fixes
+
+- Addresses the only evidence-qualified sandbox friction: 19 output-capture
+  redirection refusals. Existing generic scratch guidance is now paired with
+  explicit tool-specific advice; this is advisory only and does not change the
+  sandbox decision. The other 95 refusals are intentional authority and remain
+  blocked by design.
+
+### Breaking / Behavior Changes
+
+- None. Refusal predicates, capability classes, provider payloads, identity,
+  correlation, cancellation and append-only session JSONL semantics are
+  unchanged. Advisory text is additive and does not authorize an operation.
+
+### Migration Notes
+
+- No migration is required. Existing sessions, checkpoints and tool schemas
+  remain valid. `git-inspect` is available by default and needs no opt-in.
+
+### Testing
+
+- W0: 1,204 session files discovered, 809 analyzed, 194 held out, 6 corrupt
+  lines skipped; 114 refusals classified, of which only 19 are qualified
+  legitimate friction. No historical command was executed.
+- W4: deterministic-fixture harness with the real production recommender:
+  19/19 = 1.000 advisory coverage, 0/8 negative-control classes newly
+  permitted, 180 estimated schema tokens for one added tool. Controlled
+  real-model run: `missing`.
+- Focused/impact tests: 274 passed; new owners 49; worker security 51;
+  metadata lint exit 0 / invalid=0; lint 23 passed / 2 non-blocking warnings.
+  Protected PR CI and post-merge main CI each 18/18 green.
+
+### Operational / Release
+
+- Exact-head independent review APPROVED before merge at five heads; the three
+  CI repair categories (invalid metadata tag, stale derived surfaces, frozen
+  overlap-scope drift) were each fixed, re-reviewed and re-verified. Derived
+  surfaces regenerated canonically and idempotently before tagging.
+- G1–G30 preserved verbatim, including G4 NOT MET and G30's recorded missing
+  controlled real-model run. G31+ remain prospective/unfrozen; no threshold
+  was frozen retroactively and missing evidence is not a pass.
+
 ## v1.02.08 — 2026-12-11
 
 Released 2026-12-11.

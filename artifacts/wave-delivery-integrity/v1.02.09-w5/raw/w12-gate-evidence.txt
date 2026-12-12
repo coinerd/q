@@ -1,0 +1,5 @@
+v1.02.09 W1+W2 (#10239 #10240) gate evidence:
+- W1 documentation/discovery only; schemas/handlers/capabilities unchanged
+- W2 one read-only git-inspect; fixed subcommands/flags, bounded resources
+- registry 36 tools with parity tests; 19 dedicated git-inspect tests
+- all waves batched in PR #10243; squash merge c619a8e12c
