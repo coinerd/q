@@ -1,0 +1,8 @@
+v1.02.10 integration evidence: W0-W4 characterization, one implementation
+change, qualification and review batched into PR #10251 at qualified head
+5dc232f6bb6ff4acd639c0734625619df9d05c45, squash-merged as
+24ed85140c9399090e83ee99f6f8f37e60aea718 with tree identity
+6b0358c9c8c72db7d7e259c1915d3f06942841d5. Protected CI 18/18 complete,
+0 failed, mergeable clean; post-merge main CI run 48968203434. Full local
+suite 200/200 test files; focused set 156 passed. G1-G30 preserved; G31+
+prospective/unfrozen. Controlled real-model effectiveness remains missing.

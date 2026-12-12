@@ -1,0 +1,8 @@
+v1.02.10 W0 #10246 / W1 #10247 gate evidence: held-out partition recomputed
+(1204 eligible logs, 1003 IDs, 194 held-out sessions, 393 files, 0 extra,
+0 missing); untouched analyzer decoded 716 entries with 0 corrupt lines.
+26 author-hook refusals, 0 sandbox refusals, 0 repeated attempts, 0 successful
+alternatives. W1 admits the existing read-only git-inspect in author phases
+and names it in denial diagnostics: RED->GREEN author-guard case, 0 added tool
+schemas, 0 added provider-context tokens. No command transformation,
+auto-execution or second routing authority.

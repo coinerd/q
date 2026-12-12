@@ -1,0 +1,6 @@
+v1.02.10 W5 provenance input (W1 implementation + W4 qualification): the
+single evidence-backed change admits the existing read-only git-inspect in GSD
+author phases and its denial diagnostic (extensions/gsd-planning/execution-policy.rkt
+plus one focused test). RED->GREEN observed; 0 added schemas/tokens; protected
+CI 18/18 at 5dc232f6b, squash merge 24ed8514 with tree 6b0358c9c8; full local
+suite 200/200 files; focused set 156 passed; release-prep --verify-derived OK.

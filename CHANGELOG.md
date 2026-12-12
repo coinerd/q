@@ -1,3 +1,109 @@
+## v1.02.10 — 2026-12-12
+
+Released 2026-12-12.
+
+> v1.02.10: tracked as release milestone #916. **Activated** in this release:
+> the existing read-only `git-inspect` tool is admitted in GSD author-phase
+> tool allowlists and named in the corresponding denial diagnostic. This is a
+> correction to an existing policy surface: no new tool, new execution
+> authority, new routing authority, new tool schema or new capability is
+> added, and zero additional provider-context tool schemas/tokens are
+> introduced. The sandbox, capability restrictions, path authorization,
+> bounded output/timeout and refusal decisions remain exactly as released.
+> **Not activated**: any forced native-tool selection, refused-command
+> transformation or auto-execution; managed-job execution or other speculative
+> capability; any change to G1–G30; G31+ candidate gates (prospective and
+> unfrozen); post-release observational adoption data (unavailable locally);
+> and a controlled real-model effectiveness comparison (no authorized run or
+> budget — recorded as `missing`, never a pass).
+
+### User-Visible Changes
+
+- Independent held-out analysis (W0, #10246): the v1.02.09 analyzer was reused
+  unchanged on a recomputed held-out corpus of 194 sessions / 393 files
+  (716 decoded entries, 0 corrupt lines, 0 extra or missing session IDs) before
+  any production recommender was touched. The corpus provides
+  `historical-measured` evidence only: 26 author-hook policy refusals, 0
+  sandbox refusals, 0 repeated attempts and 0 successful native alternatives.
+  Recommendation accuracy, adoption rate and continuation after refusal were
+  not measurable from these logs; no historical command was executed and no
+  sensitive log content is published.
+- Author-phase diagnostic and allowlist correction (W1, #10247): `git-inspect`
+  is now permitted in author phases (read-only subcommands only) and listed in
+  the `permitted tools` denial message. A RED→GREEN focused test records the
+  change. Tool contracts, schemas, capabilities, classification, derived lists
+  and the worker sandbox are byte-identical to the baseline.
+- Ranking and evaluation disposition (W2/W3, #10248/#10249): remaining blocked
+  operations were ranked but no speculative capability was added; the
+  deterministic native-tools fixtures and negative controls were retained.
+  Real-model effectiveness and post-release observational evidence remain
+  `missing`/`unavailable`, never passes.
+- Qualification (W4, #10250): prospective criteria were fixed before
+  qualification; G1–G30 dispositions are preserved (G4 NOT MET, G26–G29 PASS,
+  G30 PASS with the controlled run `missing`); G31+ remain prospective and
+  unfrozen. At the qualified implementation head, focused tests and the
+  full local suite (200/200 files) were green; worker-security was 51/51 and
+  metadata lint clean. At the release candidate, release-prep derived-surface
+  verification, release-smoke (17/17 files, 196/196 tests) and the register,
+  provenance and release-notes gates were green. The single batched PR #10251
+  had protected CI 18/18 (0 failed, mergeable clean) and was squash-merged as
+  `24ed8514` with the reviewed tree identity preserved.
+
+### Features
+
+- No new tool, capability or execution authority is introduced. The only
+  behavioral change is the correction below to an existing policy surface.
+
+### Bug Fixes
+
+- GSD author phases previously omitted `git-inspect` from the permitted-tool
+  set and from the `permitted tools` denial diagnostic even though the tool is
+  read-only and auto-approved. Both are corrected with a RED→GREEN focused
+  test; no command transformation or auto-execution was added.
+
+### Breaking / Behavior Changes
+
+- None. Existing tool contracts, schemas, capabilities, classification,
+  derived lists and sandbox/worker restrictions are unchanged. Previously
+  refused commands remain refused; `rm` and process-kill denials still emit
+  no native-alternative recommendation. Existing author phases now accept an
+  explicitly authorized read-only `git-inspect` call.
+
+### Migration Notes
+
+- No user action is required. Version surfaces move from 1.02.09 to 1.02.10;
+  derived artifacts are regenerated and verified by `release-prep`. Existing
+  sessions, settings and extension contracts remain compatible.
+
+### Testing
+
+- RED→GREEN author-guard regression; focused/impact set green; 51/51
+  worker-security tests; frozen security/fast overlap unchanged; registry,
+  native-guidance and git-inspect tests green.
+- Qualified head: full local suite 200/200 files, `raco make`, metadata lint,
+  `release-prep --verify-derived` and metrics lint green; protected PR CI
+  18/18; post-merge main CI 18/18 (run 48968203434).
+- Release candidate: release-smoke 17/17 files / 196/196 tests;
+  `test-wave-delivery-integrity-register`, `test-artifact-provenance`,
+  `test-release-prep`, `test-check-version-expectations`,
+  `test-release-entry-current`, `test-cl5-b1-admitted-shadow` and
+  `test-release-dry-run` green; canonical provenance lint and release-prep
+  verify green. Comprehensive regression is owned by protected CI.
+
+### Operational / Release
+
+- Release provenance reuses the frozen F1–F13 campaign register by the
+  contract's byte-identical copy-forward disposition; version-specific
+  provenance records only the genuine v1.02.10 characterization,
+  implementation, review, qualification and merge evidence. The W5 matrix and
+  W6 injection rehearsal are regenerated with the committed generators on the
+  qualified tree (verdict PERMANENT, 13/13 injections refused).
+- Evidence-class discipline is preserved: held-out findings are
+  `historical-measured`, deterministic fixtures remain fixtures, and
+  controlled real-model effectiveness and post-release observational data are
+  `missing`/`unavailable`, never passes. G1–G30 dispositions are preserved;
+  G31+ remain prospective and unfrozen.
+
 ## v1.02.09 — 2026-12-12
 
 Released 2026-12-12.
