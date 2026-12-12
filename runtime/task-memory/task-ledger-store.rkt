@@ -29,6 +29,7 @@
          "../../util/sha256.rkt"
          "../../util/outcome/outcome-types.rkt"
          "../context-assembly/task-checkpoint.rkt"
+         (only-in "../settings-query.rkt" v103-session-flag)
          "types.rkt"
          "codec.rkt"
          "replay.rkt"
@@ -62,7 +63,7 @@
 (define (task-ledger-enabled? cfg)
   (and cfg
        (with-handlers ([exn:fail? (lambda (_) #f)])
-         (eq? #t (dict-ref cfg 'task-ledger-enabled? #f)))))
+         (eq? #t (v103-session-flag cfg 'task-ledger-enabled?)))))
 
 ;; The ledger lives beside <session-dir>/session.jsonl.
 (define (task-ledger-path-for session-dir)

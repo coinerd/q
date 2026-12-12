@@ -106,6 +106,8 @@
          run-subagent-with-config
          ;; v0.99.23 §5.1: Session-wide agent pool limit
          current-agent-pool-limit
+         ;; v1.03.00 W2 C6: opt-in contribution-acceptance boundary
+         current-contribution-acceptor
          ;; W1: deterministic rate-boundary testing/introspection
          current-spawn-timestamps
          ;; W2 v0.99.35: Re-export pure helpers for backward compat
@@ -123,6 +125,12 @@
 ;; v0.99.23 §5.1: Session-wide agent pool limit parameter.
 ;; Default 3 (matching the previous hardcoded max). CLI --agent-pool overrides.
 (define current-agent-pool-limit (make-parameter 3))
+
+;; v1.03.00 W2 C6: opt-in contribution-acceptance boundary. When #f (the
+;; default) batch aggregation is byte-identical to v1.02.10. When set, the
+;; procedure receives each safe job-result hash and returns a safe acceptance
+;; hash; it never receives raw child content.
+(define current-contribution-acceptor (make-parameter #f))
 
 ;; Re-exported compatibility handles owned by focused boundaries.
 (define current-spawn-timestamps rate:current-spawn-timestamps)
@@ -422,6 +430,18 @@
               (hash-ref job 'child-id)
               'sessionId
               (hash-ref job 'session-id))))
+  ;; v1.03.00 W2 C6: consult the contribution authority only when an acceptor
+  ;; was explicitly installed. The safe evidence hash is attached to the
+  ;; retained batch details; raw child content never reaches the acceptor.
+  (define acceptor (current-contribution-acceptor))
+  (define audited-job-results
+    (if acceptor
+        (for/list ([job-result (in-list job-results)])
+          (define acceptance (acceptor job-result))
+          (if (hash? acceptance)
+              (hash-set job-result 'contributionAcceptance acceptance)
+              job-result))
+        job-results))
   ;; Raw child output belongs only to the explicit tool-result content channel.
   ;; Retained details/events stay digest-only and safe for logs/traces.
   (define visible-job-results
@@ -473,7 +493,7 @@
                                'failed
                                fail-count
                                'jobs
-                               job-results)))
+                               audited-job-results)))
 
 ;; Default batch timeout: 5 minutes (300000 ms)
 (define DEFAULT-BATCH-DEADLINE-MS 300000)

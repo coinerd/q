@@ -62,6 +62,14 @@
           [percentile (-> (listof real?) real? (or/c real? #f))]
           [interval-coverage-ms (-> (listof (cons/c real? real?)) real?)]))
 
+;; v1.03.00 W1: provider-factory seam. The default factory reproduces the
+;; original scripted-provider path exactly; controlled real-model runs inject
+;; a factory that returns a wrapped real provider impl plus its accounting.
+(provide current-provider-factory
+         provider-accounting-records
+         provider-accounting-input-tokens
+         provider-accounting-output-tokens)
+
 ;; ------------------------------------------------------------
 ;; Event tap
 ;; ------------------------------------------------------------
@@ -255,22 +263,59 @@
   (with-handlers ([exn:fail? (lambda (_) (void))])
     (delete-directory/files sessions #:must-exist? #f)))
 
+;; ------------------------------------------------------------
+;; Provider-factory seam (v1.03.00 W1)
+;; ------------------------------------------------------------
+
+;; A factory receives the mission spec and the two temp dirs and returns
+;; three values: the gen:provider impl, an accounting source, and the
+;; permission config. The default below is the original scripted path, so
+;; all existing scripted benchmarks stay byte-identical.
+(define (default-provider-factory spec project _sessions)
+  (define script ((mission-spec-script spec) project))
+  (define prov (make-scripted-provider script
+                                       #:name (symbol->string (mission-spec-name spec))))
+  (values (scripted-provider-impl prov) prov (make-permissive-permission-config)))
+
+(define current-provider-factory (make-parameter default-provider-factory))
+
+;; Generic accounting accessors. A scripted-provider source takes the exact
+;; same code path as before; an injected source is a hash of thunks with the
+;; same semantics (call-records / input-tokens / output-tokens).
+(define (provider-accounting-records src)
+  (cond
+    [(scripted-provider? src) (provider-call-records src)]
+    [(hash? src) ((hash-ref src 'call-records (lambda () '())))]
+    [else '()]))
+
+(define (provider-accounting-input-tokens src)
+  (cond
+    [(scripted-provider? src) (provider-input-tokens src)]
+    [(hash? src) ((hash-ref src 'input-tokens (lambda () 0)))]
+    [else 0]))
+
+(define (provider-accounting-output-tokens src)
+  (cond
+    [(scripted-provider? src) (provider-output-tokens src)]
+    [(hash? src) ((hash-ref src 'output-tokens (lambda () 0)))]
+    [else 0]))
+
 ;; One instrumented runtime: provider + bus + tap + token. Backed by a
 ;; mutable hash so the resume path can swap in the reopened runtime.
 (define (make-instrumented-runtime spec project sessions)
-  (define script ((mission-spec-script spec) project))
-  (define prov (make-scripted-provider script #:name (symbol->string (mission-spec-name spec))))
+  (define-values (provider-impl provider-accounting permission-config)
+    ((current-provider-factory) spec project sessions))
   (define bus (make-event-bus))
   (define-values (tap entries) (make-event-tap))
   (subscribe! bus tap)
   (define token (make-cancellation-token))
   (define init-start (current-inexact-milliseconds))
   (define rt
-    (make-runtime #:provider (scripted-provider-impl prov)
+    (make-runtime #:provider provider-impl
                   #:session-dir sessions
                   #:event-bus bus
                   #:max-iterations (mission-spec-max-iterations spec)
-                  #:permission-config (make-permissive-permission-config)
+                  #:permission-config permission-config
                   #:cancellation-token token
                   #:project-dir project))
   (define rt-open (open-session rt))
@@ -279,7 +324,7 @@
     (guarded-set-config! sess (dict-set (agent-session-config sess) 'parallel-tools #t)))
   (define init-ms (- (current-inexact-milliseconds) init-start))
   (define info (make-hasheq))
-  (hash-set! info 'provider prov)
+  (hash-set! info 'provider provider-accounting)
   (hash-set! info 'bus bus)
   (hash-set! info 'entries entries)
   (hash-set! info 'token token)
@@ -380,7 +425,7 @@
   (define last-text (and (pair? final-texts) (car final-texts)))
   (define all-events (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
   (define all-provider-records
-    (append* (map (lambda (r) (provider-call-records (hash-ref (unbox r) 'provider))) runtimes)))
+    (append* (map (lambda (r) (provider-accounting-records (hash-ref (unbox r) 'provider))) runtimes)))
   (define spawn-count
     (for/sum ([e (in-list all-events)] #:when
                                        (and (equal? (hash-ref e 'name) "tool.execution.started")
@@ -408,8 +453,8 @@
      (hash-ref (unbox (car runtimes)) 'resume-ms)
      (- cpu1 cpu0)
      (- gc1 gc0)
-     (for/sum ([r (in-list runtimes)]) (provider-input-tokens (hash-ref (unbox r) 'provider)))
-     (for/sum ([r (in-list runtimes)]) (provider-output-tokens (hash-ref (unbox r) 'provider)))
+     (for/sum ([r (in-list runtimes)]) (provider-accounting-input-tokens (hash-ref (unbox r) 'provider)))
+     (for/sum ([r (in-list runtimes)]) (provider-accounting-output-tokens (hash-ref (unbox r) 'provider)))
      expected-ok?
      last-text))
   (unless keep-dirs?
