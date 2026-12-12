@@ -1,4 +1,4 @@
-#lang racket/base
+#lang racket
 
 ;; @speed fast  ;; @suite security
 ;; @boundary unit

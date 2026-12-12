@@ -57,7 +57,7 @@ q is provider-agnostic: it ships with adapters for **OpenAI**, **Anthropic**, an
 - 🔌 **Provider-agnostic** — swap LLM providers without changing your workflow
 - 🧩 **Extensible** — hook system for custom behavior at every lifecycle point
 - 🖥️ **Multiple interfaces** — CLI, TUI (terminal UI), GUI, JSON mode, RPC, SDK
-- 🔧 **35 built-in tools** — bash, browser_check_local_app, browser_click, browser_close, browser_extract, browser_observe, browser_open, browser_press, browser_screenshot, browser_scroll, browser_type, cleanup-expired-memory, clear-memory, consolidate-memory, date, delete-lines, delete-memory, edit, find, firecrawl, grep, list-memory, ls, read, record_conclusion, save-conclusion, search-memory, session_recall, set-task-state, skill-route, spawn-subagent, spawn-subagents, store-memory, update-memory, write
+- 🔧 **36 built-in tools** — bash, browser_check_local_app, browser_click, browser_close, browser_extract, browser_observe, browser_open, browser_press, browser_screenshot, browser_scroll, browser_type, cleanup-expired-memory, clear-memory, consolidate-memory, date, delete-lines, delete-memory, edit, find, firecrawl, git-inspect, grep, list-memory, ls, read, record_conclusion, save-conclusion, search-memory, session_recall, set-task-state, skill-route, spawn-subagent, spawn-subagents, store-memory, update-memory, write
 - 🌿 **Session branching** — fork conversations, explore alternatives, merge back
 - 🏗️ **5-layer architecture** — clean separation from LLM to interfaces
 
@@ -67,7 +67,7 @@ q is provider-agnostic: it ships with adapters for **OpenAI**, **Anthropic**, an
 ┌─────────────────────────────────┐
 │          Interfaces             │  CLI · TUI · GUI · JSON · RPC · SDK
 ├─────────────────────────────────┤
-│       Tools & Extensions        │  35 built-in tools + hook system
+│       Tools & Extensions        │  36 built-in tools + hook system
 ├─────────────────────────────────┤
 │          Runtime                │  Session · Resources · Compaction
 ├─────────────────────────────────┤
@@ -283,7 +283,7 @@ q/
 ├── sandbox/        Subprocess management, execution limits
 ├── skills/         Skill loading, context files, prompt templates
 ├── tests/          Full test suite (1774 files)
-├── tools/          Tool registry, scheduler, 35 built-in tools
+├── tools/          Tool registry, scheduler, 36 built-in tools
 ├── tui/            Terminal UI: rendering, input, state, clipboard
 ├── util/           JSONL, ANSI, markdown, IDs, cancellation, paths
 ├── browser/        Browser types, adapter, policy, service, audit
