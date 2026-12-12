@@ -1,0 +1,5 @@
+v1.02.10 W2 #10248 gate evidence: remaining blocked operations ranked from
+held-out evidence; managed-job execution and filesystem/hash/JSON families
+had no demonstrated legitimate refusals and were deliberately not added.
+No new capability, no sandbox weakening; worker-security 51/51 green and
+frozen security/fast overlap scope preserved 1:1.

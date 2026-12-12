@@ -1,4 +1,4 @@
-<!-- verified-against: 1.02.09 --># Installation Guide
+<!-- verified-against: 1.02.10 --># Installation Guide
 
 <!-- This file is the canonical source. The docs/getting-started/installation.md copy is maintained for the doc site build. -->
 

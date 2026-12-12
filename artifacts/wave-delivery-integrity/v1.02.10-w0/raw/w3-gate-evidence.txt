@@ -1,0 +1,4 @@
+v1.02.10 W3 #10249 gate evidence: deterministic native-tools fixtures and
+negative controls retained unchanged; no authorized model/budget and VPS
+unreachable, so the controlled real-model comparison is recorded as missing,
+never a pass. v1.02.09-release observational sessions unavailable locally.

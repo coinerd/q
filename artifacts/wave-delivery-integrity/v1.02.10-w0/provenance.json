@@ -1,0 +1,59 @@
+{
+ "baseline": "6e041a356d6032dc831b4a477f7fb57015b72cda",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G1-G30 dispositions preserved (G4 NOT MET; G26-G29 PASS; G30 PASS with controlled real-model run recorded as missing); G31+ remain prospective/unfrozen. Historical-measured, deterministic-fixture, observational and controlled-real-model evidence classes are never interchanged.",
+  "merge-evidence": "W0-W4 batched into PR #10251; qualified head 5dc232f6bb6ff4acd639c0734625619df9d05c45 (derived README-metrics repair after W1); squash-merged to main as 24ed85140c9399090e83ee99f6f8f37e60aea718; exact-tree identity verified 6b0358c9c8c72db7d7e259c1915d3f06942841d5.",
+  "publication": "annotated tag v1.02.10 on the qualified release commit after exact-head review, release preflight and protected CI; asset/workflow facts asserted only after observation"
+ },
+ "milestone": 916,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.02.10",
+ "waves": [
+  {
+   "ci": "194 held-out sessions / 393 files / 716 decoded entries / 0 corrupt lines; 0 extra and 0 missing session IDs; no historical command executed",
+   "head": "6e041a356d6032dc831b4a477f7fb57015b72cda",
+   "issue": 10246,
+   "merge": "24ed85140c9399090e83ee99f6f8f37e60aea718",
+   "pr": 10251,
+   "review": "characterization-only: held-out corpus analyzed before any production recommender change; analyzed artifacts retained under .planning/v10210-research/results/w0/",
+   "wave": "W0"
+  },
+  {
+   "ci": "PR #10251 protected CI 18/18 complete, 0 failed, mergeable clean at 5dc232f6b; post-merge main CI run 48968203434 verified separately",
+   "head": "5dc232f6bb6ff4acd639c0734625619df9d05c45",
+   "issue": 10247,
+   "merge": "24ed85140c9399090e83ee99f6f8f37e60aea718",
+   "pr": 10251,
+   "review": "exact-head static reviews APPROVED on invariants; parent re-executed all gates in the authoritative worktree; RED->GREEN author-guard test captured",
+   "wave": "W1"
+  },
+  {
+   "ci": "no schema/contract change; worker-security 51/51 and frozen overlap scope preserved",
+   "head": "5dc232f6bb6ff4acd639c0734625619df9d05c45",
+   "issue": 10248,
+   "merge": "24ed85140c9399090e83ee99f6f8f37e60aea718",
+   "pr": 10251,
+   "review": "ranking-only disposition; no managed-job or speculative capability admitted; sandbox restrictions unchanged",
+   "wave": "W2"
+  },
+  {
+   "ci": "native-tools deterministic harness and negative controls retained; no authorized controlled run",
+   "head": "5dc232f6bb6ff4acd639c0734625619df9d05c45",
+   "issue": 10249,
+   "merge": "24ed85140c9399090e83ee99f6f8f37e60aea718",
+   "pr": 10251,
+   "review": "controlled real-model comparison recorded missing, never a pass; deterministic fixtures unchanged",
+   "wave": "W3"
+  },
+  {
+   "ci": "full local suite 200/200 files; focused set 156 passed; raco make, metadata lint and release-prep --verify-derived green; protected CI PASS 18/18",
+   "head": "5dc232f6bb6ff4acd639c0734625619df9d05c45",
+   "issue": 10250,
+   "merge": "24ed85140c9399090e83ee99f6f8f37e60aea718",
+   "pr": 10251,
+   "review": "qualification and release-preparation evidence recorded in .planning/v10210-research/RELEASE-VERIFICATION-V1.02.10.md",
+   "wave": "W4"
+  }
+ ]
+}

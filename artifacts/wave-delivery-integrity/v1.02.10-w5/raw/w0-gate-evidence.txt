@@ -1,0 +1,6 @@
+v1.02.10 W5 provenance input (W0 held-out analysis): analyzer run on the
+recomputed 194-session / 393-file held-out corpus recorded 716 decoded entries,
+0 corrupt lines, 26 author-hook refusals and 0 sandbox refusals. Recommendation
+accuracy/adoption and successful continuation after refusal were not measurable
+from logs; no historical command was executed and no sensitive log content is
+published in this register. Evidence class: historical-measured.

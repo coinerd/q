@@ -1,0 +1,4 @@
+v1.02.10 W5 provenance input (W2 ranking / W3 evaluation): no speculative
+capability was added; controlled real-model effectiveness is missing (no
+authorized run, VPS unreachable), and deterministic fixtures are retained as
+mapping-coverage evidence only. G1-G30 preserved verbatim; G31+ unfrozen.

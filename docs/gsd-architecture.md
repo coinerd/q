@@ -310,7 +310,7 @@ consumer deletes what it cannot prove.
 
 Every module under `extensions/gsd/` is classified (domain, effects,
 parameters, dependencies) and the declared effects must match the source. At
-v1.02.09 that is 117 modules (the inventory test pins the count); the
+v1.02.10 that is 117 modules (the inventory test pins the count); the
 number is asserted against the directory listing by the inventory test, so it
 cannot drift silently. The rules that keep the contract single-owner:
 
