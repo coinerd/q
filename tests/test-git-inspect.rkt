@@ -3,7 +3,7 @@
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
 
-;; tests/test-git-inspect.rkt — v1.02.09 W2 coverage for the read-only
+;; tests/test-git-inspect.rkt — W2 coverage for the read-only
 ;; git-inspect native tool. All fixtures are created locally with `git init`
 ;; and one benign commit; no historical command is ever executed.
 

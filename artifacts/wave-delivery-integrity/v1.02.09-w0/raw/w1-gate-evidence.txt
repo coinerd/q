@@ -1,0 +1,5 @@
+v1.02.09 W0 #10238 / W1 #10239 gate evidence: analyzer bf2f6e23b read
+1,204 session logs, analyzed 809, held out 194, 114 refusals of which
+only 19 are qualified legitimate redirection cases. W1 is
+documentation/discovery-only for seven tools; no schema or authority
+change. Exact-head reviews APPROVED; CI cycles repaired and re-reviewed.

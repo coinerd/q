@@ -1,0 +1,6 @@
+v1.02.09 integration evidence: W0-W4 batched into PR #10243 at final
+reviewed head a9de503e9, squash-merged as c619a8e12c; protected CI
+18/18 at final head and post-merge main 18/18. W4 harness: 28 records
+(19 qualified cases, 8 negative controls, 1 summary), coverage 1.000
+with the real production recommender, 0/8 controls newly permitted.
+All records deterministic-fixture; controlled real-model run missing.

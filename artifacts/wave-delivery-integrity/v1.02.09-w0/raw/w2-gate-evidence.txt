@@ -1,0 +1,5 @@
+v1.02.09 W2 #10240 gate evidence: one new read-only git-inspect tool,
+fixed 5-subcommand enum, per-subcommand flag allowlist, no shell,
+allowed-root validation, bounded output/timeout, structured result;
+read-only/auto-approved. 19 dedicated tests plus registry parity green.
+No generic command execution; no mutating capability added.
