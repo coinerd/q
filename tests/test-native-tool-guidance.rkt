@@ -1,6 +1,6 @@
 #lang racket
 
-;; @speed fast  ;; @suite security
+;; @speed fast  ;; @suite default
 ;; @boundary unit
 
 ;; tests/test-native-tool-guidance.rkt — W3 (v1.02.09)
