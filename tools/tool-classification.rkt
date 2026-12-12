@@ -46,6 +46,8 @@
         'auto-approved
         "date"
         'auto-approved
+        "git-inspect"
+        'auto-approved
         ;; ── Session / state (safe state mutation) ──
         "session_recall"
         'auto-approved
