@@ -2,7 +2,7 @@
 
 ;; @speed fast
 ;; @suite default
-;; @boundary io
+;; @boundary unit
 
 ;; tests/test-native-tools-eval.rkt — focused tests for the v1.02.09 W4
 ;; native-tool deterministic-fixture evaluation harness (issue #10242).
