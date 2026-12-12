@@ -62,7 +62,11 @@
 
 ;; One decision shared by the hook and final effective-invocation policy.
 ;; Diagnostics expose only owner scope, never arbitrary arguments or outside paths.
-(define author-tool-names '("read" "grep" "find" "ls" "glob" "write" "edit"))
+;; v1.02.10 W1: git-inspect is a read-only, auto-approved native tool that gives
+;; author workers a safe path for the read-only git inspections that historical
+;; held-out logs show being blocked by this guard. Adding it here also surfaces
+;; it in the `permitted tools` diagnostic (capability-aware discovery).
+(define author-tool-names '("read" "grep" "find" "ls" "glob" "write" "edit" "git-inspect"))
 (define (author-scope-tool-names scope)
   (if (valid-author-scope? scope)
       author-tool-names
@@ -89,7 +93,7 @@
         (public-text tool)
         (hash-ref scope 'phase)
         (string-join author-tool-names ", "))]
-      [(member tool '("read" "grep" "find" "ls" "glob")) #f]
+      [(member tool '("read" "grep" "find" "ls" "glob" "git-inspect")) #f]
       [else
        (define raw (and (hash? args) (hash-ref args 'path #f)))
        (define repo (simplify-path (hash-ref scope 'repo) #f))

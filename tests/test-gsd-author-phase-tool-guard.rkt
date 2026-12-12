@@ -16,6 +16,21 @@
   (test-suite "author phase admission"
     (test-case "trusted phase parameter is exported"
       (check-true (parameter? phase-parameter)))
+    (test-case "read-only git-inspect is admitted in author phases and named in denials"
+      (define repo (make-temporary-file "author-gi~a" 'directory))
+      (dynamic-wind
+       void
+       (lambda ()
+         (define scope (hasheq 'phase 'implementation 'repo repo 'files '() 'tests '()))
+         (define (action tool)
+           (parameterize ([phase-parameter scope]
+                          [current-directory repo])
+             (hook-result-action (gsd-tool-guard (hasheq 'tool-name tool 'tool-arguments (hasheq))))))
+         (check-eq? (action "git-inspect") 'pass)
+         (check-not-false (member "git-inspect" (author-scope-tool-names scope)))
+         (define denial (author-scope-denial scope "bash" (hasheq)))
+         (check-regexp-match #px"permitted tools:.*git-inspect" denial))
+       (lambda () (delete-directory/files repo))))
     (test-case "both phases admit exactly their frozen paths"
       (check-true (parameter? phase-parameter))
       (when (parameter? phase-parameter)
