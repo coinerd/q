@@ -103,6 +103,7 @@
                           "readme-status"
                           "changelog-dates"
                           "tests"
+                          "metadata-classification"
                           "deprecation"
                           "ci-readiness"
                           "ivg"
