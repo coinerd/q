@@ -15,7 +15,7 @@
 ;; register-default-tools! — registers all tools
 ;; ============================================================
 
-(test-case "register-default-tools! registers all 35 built-in tools"
+(test-case "register-default-tools! registers all 36 built-in tools"
   (define reg (make-tool-registry))
   (register-default-tools! reg)
   (define names (sort (tool-names reg) string<?))
@@ -40,6 +40,7 @@
                         "edit"
                         "find"
                         "firecrawl"
+                        "git-inspect"
                         "grep"
                         "list-memory"
                         "ls"

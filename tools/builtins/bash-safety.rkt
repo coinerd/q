@@ -61,6 +61,7 @@
          destructive-reason
          destructive-diagnostic
          destructive-diagnostic-message
+         native-tool-recommendation
          sanctioned-scratch-root
          current-sanctioned-scratch-root
          scratch-redirection-guidance
@@ -265,6 +266,55 @@
        "Safer alternative: use the structured write/edit tools for file changes. This session has "
        "no trusted scratch root, so no redirection target is sanctioned; repository paths, the "
        "scratch base itself, sibling sessions and arbitrary /tmp paths stay blocked")))
+
+;; ── W3 (v1.02.09): advisory native-tool recommendations ────────────────
+;; Pure, side-effect-free mapping from an unambiguous operation family to a
+;; fixed advisory string. This NEVER changes a refusal decision, NEVER
+;; executes a transformed command and NEVER falls back to another plane:
+;; callers only ever *append* the returned string to a diagnostic that has
+;; already refused the command. Unmapped families (notably destructive
+;; removal: rm/rmdir/clean/reset) return the empty string so the block stays
+;; a block and no removal tool is ever recommended. These markers are
+;; intentionally distinct from (and complementary to) the scratch guidance
+;; above; they do not repeat it.
+(define native-redirection-recommendation
+  (string-append
+   "Native alternative: use the write or edit tool to persist output captured from the tool result; "
+   "disposable output may be redirected only below the session scratch root."))
+
+(define native-read-recommendation
+  "Native alternative: use the read (with offset/limit), grep, find or ls tool instead of this shell command.")
+
+(define native-git-recommendation
+  "Native alternative: use the git-inspect tool for read-only git status/log/diff/show/rev-parse with structured results.")
+
+(define (native-redirection-diagnostic? diagnostic)
+  (cond
+    [(eq? diagnostic 'redirection) #t]
+    [(string? diagnostic) (regexp-match? #rx"redirection" diagnostic)]
+    [else #f]))
+
+;; Pure lexical check (no filesystem access, no parameter reads): a real
+;; output redirection target. Complements the diagnostic reason because a
+;; `> /etc/passwd` redirect is often reported as 'destructive-pattern-in-body
+;; rather than 'redirection. /dev/null and fd dups are not file writes.
+(define (native-redirection-in-command? command)
+  (for/or ([target (in-list (redirection-targets command))])
+    (and (not (string=? target "/dev/null")) (not (string-prefix? target "&")))))
+
+(define (native-tool-recommendation diagnostic command)
+  (define leading (first-word-of command))
+  (cond
+    ;; Destructive removal stays blocked with NO tool recommendation.
+    [(and leading (member leading '("rm" "rmdir" "clean" "reset"))) ""]
+    ;; Redirection / destructive-redirection outranks the leading token so
+    ;; e.g. `cat > file` still gets the write/edit + scratch-root advisory.
+    [(or (native-redirection-diagnostic? diagnostic) (native-redirection-in-command? command))
+     native-redirection-recommendation]
+    [(and leading (member leading '("cat" "head" "tail" "grep" "find" "ls" "wc")))
+     native-read-recommendation]
+    [(equal? leading "git") native-git-recommendation]
+    [else ""]))
 
 (define (redirection-targets text)
   (define without-process-substitution (regexp-replace* #rx">\\([^)]*\\)" text ""))
@@ -561,17 +611,26 @@
               [target (and (eq? segment-reason 'redirection) (forbidden-redirection-target segment))])
          (hasheq 'reason segment-reason 'segment segment 'target target))))
 
-(define (destructive-diagnostic-message command)
+(define (destructive-diagnostic-message command [include-recommendation? #t])
   (define diagnostic (destructive-diagnostic command))
-  (if diagnostic
-      (format "reason=~a~a; segment=~a"
-              (hash-ref diagnostic 'reason)
-              (let ([target (hash-ref diagnostic 'target #f)])
-                (if target
-                    (format "; target=~a" target)
-                    ""))
-              (hash-ref diagnostic 'segment))
-      "reason=none"))
+  (define base
+    (if diagnostic
+        (format "reason=~a~a; segment=~a"
+                (hash-ref diagnostic 'reason)
+                (let ([target (hash-ref diagnostic 'target #f)])
+                  (if target
+                      (format "; target=~a" target)
+                      ""))
+                (hash-ref diagnostic 'segment))
+        "reason=none"))
+  ;; W3: advisory only — append a pure recommendation string to the existing
+  ;; diagnostic; the refusal decision is untouched. Callers that compose the
+  ;; recommendation themselves (main bash.rkt) pass #f to avoid duplication.
+  (define recommendation
+    (native-tool-recommendation (and diagnostic (hash-ref diagnostic 'reason)) command))
+  (if (and diagnostic include-recommendation? (not (string=? recommendation "")))
+      (string-append base "\n" recommendation)
+      base))
 
 ;; Check if a command is destructive: top-level pattern list OR mutation
 ;; evidence anywhere in nested substitution/loop bodies. Neutral control
@@ -644,11 +703,16 @@
          (regexp-match? #rx"self-match" (shell-risk-finding-message f)))
        "matches the running agent's own process (self-match)"]
       [else "kills by name or unpinned pattern rather than a recorded PID"]))
-  (format
-   "Refused: destructive process command (~a risk) — ~a.\n\
-           Kill by a recorded PID instead: save the PID at spawn time \
-           (e.g. `echo $! > pidfile`), then `kill \"$(cat pidfile)\"`.\n\
-           Command: ~a"
-   worst
-   reason
-   command))
+  (define recommendation (native-tool-recommendation 'process-kill command))
+  (string-append
+   (format
+    "Refused: destructive process command (~a risk) — ~a.\n\
+            Kill by a recorded PID instead: save the PID at spawn time \
+            (e.g. `echo $! > pidfile`), then `kill \"$(cat pidfile)\"`.\n\
+            Command: ~a"
+    worst
+    reason
+    command)
+   (if (string=? recommendation "")
+       ""
+       (string-append "\n" recommendation))))

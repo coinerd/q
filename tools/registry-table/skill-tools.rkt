@@ -28,20 +28,22 @@
      'required
      '("content")
      'properties
-     (hasheq 'content
-             (hasheq 'type "string" 'description "The conclusion text")
-             'category
-             (hasheq 'type
-                     "string"
-                     'description
-                     "Category: fact, decision, pattern, error-cause, test-result (default: fact)")
-             'tags
-             (hasheq 'type
-                     "array"
-                     'items
-                     (hasheq 'type "string")
-                     'description
-                     "List of relevance tags for state-aware filtering (JSON strings, normalized internally)")))
+     (hasheq
+      'content
+      (hasheq 'type "string" 'description "The conclusion text")
+      'category
+      (hasheq 'type
+              "string"
+              'description
+              "Category: fact, decision, pattern, error-cause, test-result (default: fact)")
+      'tags
+      (hasheq
+       'type
+       "array"
+       'items
+       (hasheq 'type "string")
+       'description
+       "List of relevance tags for state-aware filtering (JSON strings, normalized internally)")))
     tool-save-conclusion
     #f
     'memory-write)
@@ -322,7 +324,10 @@
    ;; delete-lines
    (make-tool-spec*
     "delete-lines"
-    "Delete a range of lines from a file by line number. Use instead of edit for removing 3+ consecutive lines."
+    (string-append
+     "Delete a bounded range of lines from a file by 1-based line number. Use instead of shell `sed -i`, "
+     "`awk -i`, in-place rewrites or redirection when removing 3+ consecutive lines; read the file first "
+     "to identify exact line numbers. Deletes are backed up and applied atomically.")
     (hasheq 'type
             "object"
             'required

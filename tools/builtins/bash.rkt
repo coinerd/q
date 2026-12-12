@@ -50,7 +50,9 @@
          (only-in "bash-safety.rkt"
                   destructive-patterns
                   destructive-command?
+                  destructive-reason
                   destructive-diagnostic-message
+                  native-tool-recommendation
                   current-sanctioned-scratch-root
                   scratch-redirection-guidance
                   high-risk-command?
@@ -236,9 +238,7 @@
 ;; or a symlink — arms nothing. This is read-only and never repairs a root.
 (define (bash-scratch-policy-root exec-ctx)
   (define root (and exec-ctx (exec-context-scratch-root exec-ctx)))
-  (and root
-       (existing-trusted-session-scratch-root? root)
-       root))
+  (and root (existing-trusted-session-scratch-root? root) root))
 
 ;; W2: structured port preservation. stderr is labelled in the model-facing
 ;; rendering and never silently concatenated onto stdout without identity.
@@ -281,13 +281,19 @@
          [else #t]))
      (cond
        [(not (policy-allows? command))
-        (make-error-result (format "Blocked by execution policy (allowlist mode): ~a" command))]
+        (make-error-result
+         (string-append (format "Blocked by execution policy (allowlist mode): ~a" command)
+                        "\n"
+                        (native-tool-recommendation (destructive-reason command) command)))]
        ;; Block takes priority
        [(and block-destructive? (destructive-command? command))
-        (make-error-result (format "Blocked destructive command (~a): ~a\n~a"
-                                   (destructive-diagnostic-message command)
-                                   command
-                                   (scratch-redirection-guidance)))]
+        (let ([diag (destructive-diagnostic-message command #f)])
+          (make-error-result (string-append (format "Blocked destructive command (~a): ~a\n~a"
+                                                    diag
+                                                    command
+                                                    (scratch-redirection-guidance))
+                                            "\n"
+                                            (native-tool-recommendation diag command))))]
        ;; BUG-0066: process-kill patterns (kill-by-name, unpinned
        ;; pkill/pgrep loops, self-matching interpreter kills) are refused
        ;; outright with the recorded-PID safe alternative.

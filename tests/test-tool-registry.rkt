@@ -495,8 +495,8 @@
         (check-equal? (tool-spec-description spec) (tool-description t))))
 
     (test-case "tool-specs count includes memory tools"
-      ;; 27 existing + 8 memory = 35
-      (check-equal? (length tool-specs) 35))
+      ;; 28 core (incl. git-inspect) + 8 memory = 36
+      (check-equal? (length tool-specs) 36))
 
     (test-case "existing tools still work after memory addition"
       (define reg (make-tool-registry))
