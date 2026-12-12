@@ -14,6 +14,12 @@
          racket/runtime-path
          "../util/config-paths.rkt")
 
+;; v1.03.00 W2 activation surface. Plain provide because these are internal
+;; query helpers consumed by the four feature-gate modules, not public CLI API.
+(provide v103-activation-flag-keys
+         v103-activation-setting
+         v103-session-flag)
+
 ;; Resolve worker-main.rkt to an absolute path at compile time.
 ;; This ensures the execution plane works regardless of current-directory.
 (define-runtime-path default-worker-main-rkt "../sandbox/worker-main.rkt")
@@ -748,3 +754,41 @@
 ;; HMAC secret for signing capability tokens. Required for broker operation.
 (define (broker-capability-secret settings)
   (setting-ref* settings '(mas broker capability-secret) #f))
+
+;; ============================================================
+;; v1.03.00 activation surface (W2 #10255)
+;; ============================================================
+;;
+;; These accessors are the minimal documented settings surface for the
+;; delivered-but-inactive v1.02.x mechanisms. Every default is #f: feature-off
+;; sessions stay byte-identical to v1.02.10. Activation of any flag is a W4
+;; decision (#10257) and must be backed by controlled real-model evidence.
+;;
+;; Settings paths (all default #f):
+;;   v1.activation.task-ledger-enabled?
+;;   v1.activation.context-selection-authority-enabled?
+;;   v1.activation.compaction-entity-preservation-enabled?
+;;   v1.activation.memory-staleness-filter-enabled?
+;;   v1.activation.contribution-acceptance-enabled?
+
+(define v103-activation-flag-keys
+  '(task-ledger-enabled? context-selection-authority-enabled?
+                         compaction-entity-preservation-enabled?
+                         memory-staleness-filter-enabled?
+                         contribution-acceptance-enabled?))
+
+(define (v103-activation-setting settings key)
+  (define raw (setting-ref* settings (list 'v1 'activation key) #f))
+  (and (boolean? raw) raw))
+
+(define (v103-session-flag cfg key)
+  ;; An explicit session-config value wins (preserves all existing benchmark
+  ;; and test fixtures). Otherwise resolve the documented settings path from
+  ;; the q-settings value already carried in every session config.
+  (cond
+    [(and (hash? cfg) (hash-has-key? cfg key))
+     (define explicit (hash-ref cfg key #f))
+     (and (boolean? explicit) explicit)]
+    [else
+     (define settings (and (hash? cfg) (hash-ref cfg 'settings #f)))
+     (and settings (v103-activation-setting settings key))]))

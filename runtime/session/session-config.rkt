@@ -344,7 +344,14 @@
                context-assembly-profile
                memory-backend
                memory-auto-extraction-enabled
-               memory-auto-extraction-min-confidence))
+               memory-auto-extraction-min-confidence
+               ;; v1.03.00 W2 activation surface: explicit session-config
+               ;; values are preserved; all default to #f when absent.
+               task-ledger-enabled?
+               context-selection-authority-enabled?
+               compaction-entity-preservation-enabled?
+               memory-staleness-filter-enabled?
+               contribution-acceptance-enabled?))
   (define base
     (if (hash? h)
         (make-immutable-hash (hash->list h))

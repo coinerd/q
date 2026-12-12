@@ -39,6 +39,11 @@
         (list "changelog-dates" "scripts/lint-changelog-dates.rkt" '() #f)
         (list "audit" "scripts/audit-project.rkt" '("--ci") #t)
         (list "tests" "scripts/lint-tests.rkt" '() #f)
+        ;; W5: first-class named check. Metadata classification (schema v1)
+        ;; previously failed only in protected CI's lint-quality lane; the
+        ;; generic mandatory missing-script guard below fails closed if the
+        ;; canonical checker is absent from the invocation context.
+        (list "metadata-classification" "scripts/run-tests/classify.rkt" '("--lint-metadata") #f)
         (list "deprecation" "scripts/lint-deprecation-deadlines.rkt" '("--ci") #f)
         (list "ci-readiness" "scripts/lint-ci-readiness.rkt" '() #f)
         (list "arch" "scripts/arch-report.rkt" '("--ci") #t)
