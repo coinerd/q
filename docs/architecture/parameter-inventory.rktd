@@ -364,7 +364,8 @@
                              (current-max-write-bytes . CONFIGURATION))
  ("tools/file-mutation-queue.rkt" (current-file-mutation-queue-hook . SERVICE_HANDLE)
                                   (current-file-mutation-queue-owner . TURN_LOCAL))
- ("tools/scheduler-execution.rkt" (max-parallel-tools . CONFIGURATION))
+ ("tools/scheduler-execution.rkt" (current-committed-tool-observer . SERVICE_HANDLE)
+                                  (max-parallel-tools . CONFIGURATION))
  ;; W2 single trusted scratch allocation. The base directory is a platform
  ;; policy knob (default `<platform-temp>/q-agent-scratch`) overridable by the
  ;; trusted caller, so CONFIGURATION. The adopted session root is bound for

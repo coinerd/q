@@ -1,0 +1,195 @@
+#lang racket/base
+;; One private, pre-provisioned authority per OFFLINE pair. Not an approval
+;; mechanism. No implicit initialization, recovery by resetting, or live adapter.
+(require racket/list
+         racket/sandbox
+         (only-in "real-provider.rkt" enforce-ceiling! compute-cost-usd)
+         (only-in "coding.rkt" current-coding-price-table)
+         (only-in "../../extensions/gsd/supplemental-evidence-authority.rkt"
+                  current-supplemental-authority-root
+                  call-with-supplemental-authority-lock)
+         (only-in "../../extensions/gsd/supplemental-evidence-store.rkt"
+                  root!
+                  read-sealed
+                  seal
+                  atomic-write!
+                  present?))
+(provide initialize-campaign!
+         campaign-state
+         call-with-campaign-arm
+         campaign-totals)
+
+(define model "glm-5.3-flash")
+(define prices (hash model (cons 10 40)))
+(define plan "offline-v2:B,T:110000/4000/12/1/1260000/600000:10/40")
+(define (now)
+  (inexact->exact (floor (current-inexact-milliseconds))))
+(define (locked root f)
+  (parameterize ([current-supplemental-authority-root root])
+    (define path (build-path (root!) "campaign.json"))
+    (call-with-supplemental-authority-lock (lambda () (f path)))))
+(define (initialize-campaign! root)
+  (locked root
+          (lambda (path)
+            (when (present? path)
+              (error 'campaign "already provisioned"))
+            (atomic-write! path (seal (hasheq 'plan plan 'phase "ready" 'attempts '() 'start #f))))))
+(define (load! path)
+  (define state (read-sealed path))
+  (unless (equal? (hash-ref state 'plan) plan)
+    (error 'campaign "wrong plan"))
+  state)
+(define (campaign-state root)
+  (locked root load!))
+(define (transition! root change)
+  (locked root
+          (lambda (path)
+            (define state (seal (change (load! path))))
+            (atomic-write! path state)
+            state)))
+(define (campaign-totals state [arm #f])
+  (define rows
+    (filter (lambda (r) (or (not arm) (equal? arm (hash-ref r 'arm)))) (hash-ref state 'attempts)))
+  (define (sum selector)
+    (for/sum ([r (in-list rows)]) (selector (or (hash-ref r 'actual) (hash-ref r 'reserved)))))
+  (define in (sum car))
+  (define out (sum cadr))
+  (define (observed pick)
+    (for/sum ([r rows] #:when (hash-ref r 'actual)) (pick (hash-ref r 'actual))))
+  ;; input/output-tokens are encumbered authority, NOT a billing observation.
+  (hasheq 'observed-input
+          (observed car)
+          'observed-output
+          (observed cadr)
+          'unresolved-input
+          (- in (observed car))
+          'unresolved-output
+          (- out (observed cadr))
+          'input-tokens
+          in
+          'output-tokens
+          out
+          'provider-quota
+          (length rows)
+          'retries
+          (count (lambda (r) (equal? "retry" (hash-ref r 'purpose))) rows)
+          'unresolved
+          (count (lambda (r) (not (hash-ref r 'actual))) rows)
+          'spend-usd
+          (parameterize ([current-coding-price-table prices])
+            (compute-cost-usd model in out))))
+(define (check! state arm)
+  (for ([scope (in-list (list arm #f))]
+        [n '(1 2)])
+    (define totals (campaign-totals state scope))
+    (for ([key '(input-tokens output-tokens provider-quota retries spend-usd)]
+          [limit '(110000 4000 12 1 1.26)])
+      (enforce-ceiling! key (hash-ref totals key) (* n limit)))))
+(define (usage-pair usage)
+  (define (field keys)
+    (define vs
+      (remove-duplicates (for/list ([k (in-list keys)]
+                                    #:when (hash-has-key? usage k))
+                           (hash-ref usage k))))
+    (unless (and (= 1 (length vs)) (exact-nonnegative-integer? (car vs)))
+      (error 'campaign "uncertain usage"))
+    (car vs))
+  (unless (and (hash? usage)
+               (for/and ([k (in-hash-keys usage)])
+                 (memq k
+                       '(prompt_tokens input_tokens
+                                       inputTokens
+                                       completion_tokens
+                                       output_tokens
+                                       outputTokens
+                                       total_tokens
+                                       estimated?)))
+               (not (hash-ref usage 'estimated? #f)))
+    (error 'campaign "missing usage"))
+  (define pair
+    (list (field '(prompt_tokens input_tokens inputTokens))
+          (field '(completion_tokens output_tokens outputTokens))))
+  (when (and (hash-has-key? usage 'total_tokens)
+             (not (equal? (hash-ref usage 'total_tokens) (apply + pair))))
+    (error 'campaign "inconsistent usage"))
+  pair)
+
+;; Claim once, before setup. A killed or interrupted owner strands its arm;
+;; a pending physical request holds the entire bound. Never hold a lock over I/O.
+(define (call-with-campaign-arm root arm proc)
+  (unless (memq arm '(B T))
+    (error 'campaign "unknown arm"))
+  (define name (symbol->string arm))
+  (define start (current-inexact-monotonic-milliseconds))
+  (define claimed
+    (transition! root
+                 (lambda (s)
+                   (unless (equal? (hash-ref s 'phase) (if (eq? arm 'B) "ready" "B-done"))
+                     (error 'campaign "out of sequence"))
+                   (define t (now))
+                   (when (and (hash-ref s 'start) (< t (hash-ref s 'end)))
+                     (error 'campaign "clock rollback"))
+                   (hash-set* s 'phase name 'start (or (hash-ref s 'start) t) 'arm-start t))))
+  (define (remaining)
+    (define t (now))
+    (define elapsed (- t (hash-ref claimed 'arm-start)))
+    (define ms
+      (min (- 600000 elapsed)
+           (- 600000 (- (current-inexact-monotonic-milliseconds) start))
+           (- 1200000 (- t (hash-ref claimed 'start)))))
+    (unless (and (>= elapsed 0) (> ms 0))
+      (error 'campaign "deadline"))
+    (/ ms 1000))
+  (define (idle! state)
+    (unless (and (equal? (hash-ref state 'phase) name)
+                 (zero? (hash-ref (campaign-totals state) 'unresolved)))
+      (error 'campaign "inactive or pending"))
+    (remaining))
+  (define (dispatch purpose in out thunk)
+    (unless (and (memq purpose '(task smoke retry verification child recovery))
+                 (exact-nonnegative-integer? in)
+                 (exact-nonnegative-integer? out)
+                 (<= out 1024))
+      (error 'campaign "unbounded request"))
+    (define ticket
+      (transition!
+       root
+       (lambda (s)
+         (idle! s)
+         (define row
+           (hasheq 'arm name 'purpose (symbol->string purpose) 'reserved (list in out) 'actual #f))
+         (define next (hash-update s 'attempts (lambda (rows) (append rows (list row)))))
+         (check! next name)
+         next)))
+    (define-values (response usage) (call-with-limits (min 60 (remaining)) #f thunk))
+    (define actual (usage-pair usage))
+    (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
+    (transition! root
+                 (lambda (s)
+                   (unless (equal? ticket s)
+                     (error 'campaign "stale ticket"))
+                   (define rows (hash-ref s 'attempts))
+                   (hash-set* s
+                              'attempts
+                              (append (drop-right rows 1)
+                                      (list (hash-set (last rows) 'actual actual)))
+                              'phase
+                              (if overflow? "overrun" name))))
+    (when overflow?
+      (error 'campaign "producer violated bound"))
+    (remaining)
+    response)
+  (define result (call-with-limits (remaining) #f (lambda () (proc dispatch))))
+  (transition! root
+               (lambda (s)
+                 (idle! s)
+                 (unless (positive? (hash-ref (campaign-totals s name) 'provider-quota))
+                   (error 'campaign "empty arm"))
+                 ;; Only the v2 driver returns a redacted JSON record. Persist it
+                 ;; in the same commit as the terminal state, before final export.
+                 (define next
+                   (if (hash? result)
+                       (hash-set s arm result)
+                       s))
+                 (hash-set* next 'phase (string-append name "-done") 'end (now))))
+  result)

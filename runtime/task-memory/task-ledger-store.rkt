@@ -63,7 +63,13 @@
 (define (task-ledger-enabled? cfg)
   (and cfg
        (with-handlers ([exn:fail? (lambda (_) #f)])
-         (eq? #t (v103-session-flag cfg 'task-ledger-enabled?)))))
+         ;; SDK session-config implements gen:dict, not hash?. Project only
+         ;; an explicit C1 override; leave settings/default resolution alone.
+         (define flags
+           (if (and (not (hash? cfg)) (dict? cfg) (dict-has-key? cfg 'task-ledger-enabled?))
+               (hasheq 'task-ledger-enabled? (dict-ref cfg 'task-ledger-enabled?))
+               cfg))
+         (eq? #t (v103-session-flag flags 'task-ledger-enabled?)))))
 
 ;; The ledger lives beside <session-dir>/session.jsonl.
 (define (task-ledger-path-for session-dir)

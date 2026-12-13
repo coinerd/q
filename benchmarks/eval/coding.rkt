@@ -432,9 +432,23 @@
 
 ;; task-check-results: apply the task's checks to a project directory.
 ;; Returns (listof (hasheq 'label symbol? 'ok? boolean?)).
+(require "behavioral-oracle.rkt")
+(provide behavioral-coding-task)
+;; Scripted v1 remains a byte/shape characterization, never the v2 oracle.
+(define (behavioral-coding-task id)
+  (define original (lookup-coding-task id))
+  (define spec (coding-task-spec original))
+  (struct-copy coding-task
+               original
+               [variant 'behavior-v2]
+               [defect-label id]
+               [checks '()]
+               [spec (struct-copy mission-spec spec [prompts (list (behavior-prompt id))])]))
 (define (task-check-results task dir)
-  (for/list ([c (in-list (coding-task-checks task))])
-    (hasheq 'label (car c) 'ok? ((cadr c) dir))))
+  (if (eq? (coding-task-variant task) 'behavior-v2)
+      (behavioral-results (coding-task-id task) dir)
+      (for/list ([c (in-list (coding-task-checks task))])
+        (hasheq 'label (car c) 'ok? ((cadr c) dir)))))
 
 ;; ------------------------------------------------------------
 ;; Event-derived effectiveness counters
