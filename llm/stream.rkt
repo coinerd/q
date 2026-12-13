@@ -16,7 +16,7 @@
          "request-policy.rkt"
          racket/port
          racket/match
-         (only-in (submod json for-extension) read-json*))
+         (only-in "../util/json/strict-json.rkt" strict-json-read))
 
 ;; Accumulator for partial tool-call deltas (I-09)
 (struct tool-call-accum (id name arguments) #:transparent)
@@ -358,25 +358,11 @@
     [(sse-done? data-str) 'done]
     [strict?
      ;; Do not leak data in parse diagnostics or skip ambiguous evidence.
-     (define in (open-input-string data-str))
      (define parsed
        (with-handlers ([exn:fail? (lambda (_) #f)])
-         ;; Check decoded keys before the standard JSON reader collapses pairs.
-         (define (unique-object pairs)
-           (define h (make-immutable-hasheq pairs))
-           (unless (= (hash-count h) (length pairs))
-             (error 'stream "duplicate key"))
-           h)
-         (define obj
-           (read-json* 'stream
-                       in
-                       #:replace-malformed-surrogate? #f
-                       #:null 'null
-                       #:make-object unique-object
-                       #:make-list values
-                       #:make-key string->symbol
-                       #:make-string values))
-         (and (hash? obj) (eof-object? (read-json in)) obj)))
+         ;; Validate the restricted fixture grammar (unique decoded keys,
+         ;; safe integers only) before decoding with canonical symbol keys.
+         (and (hash? (strict-json-read data-str)) (string->jsexpr data-str))))
      (or parsed (error 'stream-sse-events "malformed data"))]
     [else
      (with-handlers ([exn:fail? (lambda (e)
@@ -589,7 +575,10 @@
        (if (and (> len 0) (= (bytes-ref raw (sub1 len)) 13))
            (subbytes raw 0 (sub1 len))
            raw))
-     (with-handlers ([exn:fail? (lambda (_e) (bytes->string/latin-1 stripped))])
+     (with-handlers ([exn:fail? (lambda (_e)
+                                  (if strict?
+                                      (error 'stream-sse-events "malformed UTF-8")
+                                      (bytes->string/latin-1 stripped)))])
        (bytes->string/utf-8 stripped)))
    ;; Pop the next complete line from pending bytes, or #f.
    (define (pending-line!)
