@@ -1,3 +1,123 @@
+## v1.03.00 — 2026-12-13
+
+Released 2026-12-13.
+
+> v1.03.00: tracked as release milestone #917. **Activated** in this release:
+> the documented `v1.activation.*` configuration surface, the C1–C4 production
+> call sites behind off-by-default flags, the opt-in C6 contribution-acceptance
+> seam, and the identity-pinned controlled-evaluation harness. These are
+> integration and observability surfaces; no capability default is turned on.
+> **Not activated**: the integrated A3 experimental configuration as a
+> production default; any `v1.activation.*` key set to `#t` in production; C7
+> retry recovery (still unwired); expansion of the narrow v1.02.10
+> `git-inspect` author-phase admission; any change to G1–G30 (G4 remains NOT
+> MET and G30 remains PASS with its controlled-evidence gap); and any
+> retroactive change to frozen G31–G34 thresholds or W3/W4 dispositions.
+
+### User-Visible Changes
+
+- Activation evidence and configuration (W0/W2, #10253/#10255): the C1–C9
+  capability/evidence register records production call sites, evidence classes
+  and defaults. Five documented `v1.activation.*` settings keys are added with
+  `#f` defaults; explicit session-config values take precedence. C1–C4 gates
+  are wired to their existing call sites, the C6 contribution acceptor is an
+  opt-in seam, and C7 is deliberately left unwired pending live retry-path
+  integration evidence.
+- Controlled-evaluation readiness (W1, #10254): a real-provider producer and a
+  provider-factory seam reuse the existing mission/eval infrastructure. The
+  default path remains byte-identical to the scripted benchmark; controlled
+  runs require explicit authorization, exact provider/model identity, frozen
+  cumulative ceilings, redaction and class-separated envelopes.
+- Bounded controlled campaign (W3, #10256): a frozen authorization preceded
+  any provider call. Six runs were retained (two smoke, four pilot) under the
+  configured identity `openai-compatible` / `glm-5.3-flash` /
+  `default-no-override`, with zero infra-failures, zero authorization
+  refusals and no ceiling breach. The frozen effectiveness bar was not met:
+  A3 tokens per completed task were 94,547 versus A1 43,948 (2.15×, threshold
+  ≤ 1.25×) with one paired round (threshold ≥ 2). The proposal verdict is
+  `not-supported`.
+- Final qualification (W4, #10257): the owner accepted `not-supported` and
+  directed no promotion of A3. Production defaults remain unchanged, C1–C4
+  remain individually configurable, C6 stays an opt-in seam, C7 stays unwired,
+  C8 retains only the narrow v1.02.10 admission, and C5/C9 are unchanged. The
+  eight unused authorized W3 runs remain unused; no new campaign was run.
+- Process efficiency (W5, #10258): `metadata-classification` is mandatory in
+  both `scripts/lint-all.rkt` and pre-commit fast checks, and
+  `scripts/preflight-derived.rkt --check` verifies derived artifacts read-only
+  while canonical regeneration remains a separate operation.
+
+### Features
+
+- No new end-user capability, tool, schema or execution authority is added by
+  this release. The added surface is configuration, evaluation infrastructure
+  and derived-artifact verification, all behind `#f` defaults or opt-in seams.
+
+### Bug Fixes
+
+- Controlled real-model completion is decided by independent file checks, so a
+  scripted final-text/status mismatch cannot be reported as a capability
+  failure when checks pass; conversely, missing evidence stays `missing`.
+- The real-provider producer separates the credential alias from the runtime
+  provider identity, and JSON envelopes normalize symbols/paths so retained
+  records serialize without leaking credential-shaped values.
+- Result independence of the default provider-factory path is pinned by a
+  characterization test; derived artifacts are regenerated only by canonical
+  generators and verified idempotently.
+
+### Breaking / Behavior Changes
+
+- None. Existing tool contracts, schemas, capabilities, classification and
+  sandbox restrictions are unchanged; feature-off behavior remains
+  byte-identical. Previously configured sessions keep their settings and no
+  migration of session JSONL is required.
+
+### Migration Notes
+
+- No user action is required. Version surfaces are synchronized to
+  v1.03.00 by the canonical version and derived-surface scripts. To exercise
+  any new capability, an operator must explicitly set the relevant
+  `v1.activation.*` key; no promotion occurs by installing this release.
+
+### Testing
+
+- Focused deterministic qualification: 20 real-provider tests, 8 controlled
+  campaign tests, 9 activation-surface tests, 7 derived-preflight tests, plus
+  parameter-inventory and subsystem-map suites; all green at the merged code
+  baseline (`6738dac31`).
+- Protected CI was 18/18 complete with 0 failed and mergeable `clean` for PR
+  #10259 (implementation, merged as `734ce092`) and PR #10260 (campaign,
+  merged as `6738dac31`); each exact head was independently reviewed APPROVED.
+- Release candidate gates: `scripts/preflight-derived.rkt --check` 3/3 PASS,
+  `scripts/metrics.rkt --lint README.md` 5/5,
+  `scripts/release-prep.rkt --verify-derived` OK,
+  `scripts/check-lint-alignment.rkt` PASS, and canonical wave/provenance
+  register verification. Comprehensive regression remains owned by protected
+  CI, not by targeted local runs.
+
+### Operational / Release
+
+- Evidence classes are disjoint: `historical-measured`,
+  `deterministic-fixture`, `observational` and `controlled real-model`.
+  Absence is `missing`, never `pass`. Historical/A0 runs were not reconstructed
+  or rerun.
+- The controlled pilot's 2.15× figure uses one verified completion per arm;
+  the all-run pilot expenditure ratio (A3 136,542 vs A1 103,307 tokens,
+  ≈1.32×) is a distinct metric and includes failed `feature` runs. The 2.15×
+  is traced to more provider calls, tools, verification attempts and abandoned
+  work in one A3 run, not to a proven context-size penalty or any individual
+  flag. Full prompts and per-turn context deltas were not retained, so
+  repeated-context growth is insufficient evidence; no delegation event was
+  retained, so no C6 overhead or benefit can be attributed.
+- G31–G34 are recorded without threshold changes: G31 satisfied as a
+  disposition (owner decision on record, no activation); G32 satisfied by
+  six identity-pinned class-separated records; G33 satisfied by no W4 source
+  change and the default provider-factory characterization; G34 satisfied by
+  read-only derived verification.
+- No default activation, protected release policy change, workflow change,
+  tag or release asset was created before the release candidate. V1.02.10
+  remains the previous release; v1.03.00 publication is performed only from
+  the exact qualified tree after all final gates pass.
+
 ## v1.02.10 — 2026-12-12
 
 Released 2026-12-12.

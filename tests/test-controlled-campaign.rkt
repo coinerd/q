@@ -5,7 +5,7 @@
 
 #lang racket
 
-;; tests/test-controlled-campaign.rkt — v1.03.00 W3 deterministic qualification.
+;; tests/test-controlled-campaign.rkt — W3 deterministic qualification.
 ;; No provider is contacted: the campaign driver is qualified with the existing
 ;; scripted provider seam and with negative controls only.
 

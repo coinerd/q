@@ -1,6 +1,6 @@
 # Safe Racket Editing Rules
 
-<!-- verified-against: 1.02.10 -->
+<!-- verified-against: 1.03.00 -->
 
 This runbook is the canonical operating guide for editing Racket-family source
 files in q. It applies to `.rkt`, `.rktl`, and `.scrbl` files; q's edit-time
