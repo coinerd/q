@@ -222,6 +222,15 @@
                  (zero? (hash-ref (campaign-totals state) 'unresolved)))
       (error 'campaign "inactive or pending"))
     (remaining))
+  ;; A time limit interrupts its worker, not necessarily every nested
+  ;; transport worker or open socket. Own the resources outside that limit.
+  (define (bounded seconds thunk)
+    (define owner (make-custodian))
+    (dynamic-wind void
+                  (lambda ()
+                    (parameterize ([current-custodian owner])
+                      (call-with-limits seconds #f thunk)))
+                  (lambda () (custodian-shutdown-all owner))))
   (define (dispatch purpose in out thunk #:stream-endpoint [endpoint #f])
     (unless (and (or (not endpoint)
                      (and (string? endpoint)
@@ -263,11 +272,10 @@
       (record! "invalid" #f status #f)
       (error 'campaign "invalid stream identity"))
     (define-values (response usage)
-      (call-with-limits (min 60 (remaining))
-                        #f
-                        (if endpoint
-                            (lambda () (consume-stream (thunk) endpoint out reject!))
-                            thunk)))
+      (bounded (min 60 (remaining))
+               (if endpoint
+                   (lambda () (consume-stream (thunk) endpoint out reject!))
+                   thunk)))
     (define actual (usage-pair usage))
     (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
     (define details (hash-ref usage 'completion_tokens_details #f))
@@ -279,7 +287,7 @@
       (error 'campaign "producer violated bound"))
     (remaining)
     response)
-  (define result (call-with-limits (remaining) #f (lambda () (proc dispatch))))
+  (define result (bounded (remaining) (lambda () (proc dispatch))))
   (transition! root
                (lambda (s)
                  (idle! s)

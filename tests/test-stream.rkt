@@ -81,7 +81,9 @@
   (check-false (stream-chunk-provenance (stream-chunk #f #f #f #f #f #f))))
 
 (test-case "strict SSE must not silently accept EOF or discard malformed data"
-  (for ([wire '("" "data: bad\n\ndata: [DONE]\n\n")])
+  (for ([wire '("" "data: bad\n\ndata: [DONE]\n\n"
+                   "data: {\"model\":\"other\",\"mo\\u0064el\":\"expected\"}\n\n"
+                   "data: {\"usage\":{\"completion_tokens\":98,\"completion_tokens\":2}}\n\n")])
     (define next (stream-sse-events (open-input-string wire) list #:strict? #t))
     (check-exn #rx"incomplete|malformed" next)))
 

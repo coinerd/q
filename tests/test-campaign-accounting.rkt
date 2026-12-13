@@ -75,8 +75,13 @@
 
 ;; Physical HTTP, but only to an ephemeral local fixture. No credential lookup,
 ;; nonlocal address, provider or historical campaign configuration.
-(define (exercise-stream d trace)
+(define (exercise-stream d trace [fault #f])
   (define cust (make-custodian))
+  (define cancel? (memq fault '(setup lazy)))
+  (define owner (box #f))
+  (define closed (make-semaphore))
+  (define (interrupt!)
+    (break-thread (unbox owner)))
   (dynamic-wind
    void
    (lambda ()
@@ -98,15 +103,25 @@
                      (read-bytes n in)
                      (loop n))])))
           (set-box! captured (list (rows d) (bytes->jsexpr bytes)))
-          (display
-           "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nX-Request-ID: private-id\r\n\r\n"
-           out)
-          (for ([event trace])
-            (fprintf out
-                     "data: ~a\n\n"
-                     (if (symbol? event)
-                         "[DONE]"
-                         (jsexpr->string event))))
+          (cond
+            [(eq? fault 'setup) (interrupt!)]
+            [else
+             (display
+              "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nX-Request-ID: private-id\r\n"
+              out)
+             (when (eq? fault 'header)
+               (display "X-Request-ID: bad id\r\n" out))
+             (display "\r\n" out)
+             (for ([event trace])
+               (fprintf out
+                        "data: ~a\n\n"
+                        (if (symbol? event)
+                            "[DONE]"
+                            (jsexpr->string event))))
+             (flush-output out)])
+          (when cancel?
+            (when (eof-object? (read-byte in))
+              (semaphore-post closed)))
           (close-output-port out)
           (close-input-port in)))
        (define adapter
@@ -114,16 +129,24 @@
           (hash 'api-key "dummy" 'base-url endpoint 'model "wrong-default")
           #:strict-stream? #t))
        (define req (make-model-request '() '() (hasheq 'model "glm-5.3-flash" 'max-tokens 20)))
+       (define (start)
+         (set-box! owner (current-thread))
+         (define next (provider-stream adapter req))
+         (if (eq? fault 'lazy)
+             (lambda ()
+               (begin0 (next)
+                 (interrupt!)))
+             next))
        (define result
-         (with-handlers ([exn:fail? (lambda (_) #f)])
+         (with-handlers ([exn:break? (lambda (_) 'cancelled)]
+                         [exn:fail? (lambda (_) #f)])
            (call-with-campaign-arm d
                                    'B
                                    (lambda (dispatch)
-                                     (dispatch 'retry
-                                               100
-                                               20
-                                               (lambda () (provider-stream adapter req))
-                                               #:stream-endpoint endpoint)))))
+                                     (dispatch 'retry 100 20 start #:stream-endpoint endpoint)))))
+       (when cancel?
+         (check-equal? result 'cancelled)
+         (check-not-false (sync/timeout 2 closed)))
        (check-not-false (unbox captured))
        (match-define (list (list ticket) body) (unbox captured))
        (check-equal? (hash-ref ticket 'reserved) '(100 20))
@@ -150,6 +173,19 @@
                     'completion_tokens_details
                     (hasheq 'reasoning_tokens 10))))
   (define good (list first-frame stop last-frame 'done))
+  (for ([fault '(setup lazy header reasoning)])
+    (fixture
+     (lambda (d)
+       (define trace
+         (case fault
+           [(setup lazy) (list first-frame)]
+           [(reasoning)
+            (cons (hasheq 'choices (list (hasheq 'delta (hasheq 'reasoning_content 123)))) good)]
+           [else good]))
+       (check-equal? (exercise-stream d trace fault) (and (memq fault '(setup lazy)) 'cancelled))
+       (check-false (hash-ref (first (rows d)) 'actual))
+       (check-equal? (hash-ref (campaign-totals (campaign-state d)) 'unresolved-output) 20)
+       (blocked d))))
   (for ([status '("match" "unavailable" "mismatch" "mismatch" "conflict" #f #f #f #f #f #f)]
         [trace (list good
                      (cdr good)

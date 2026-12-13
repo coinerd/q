@@ -15,7 +15,8 @@
          "model.rkt"
          "request-policy.rkt"
          racket/port
-         racket/match)
+         racket/match
+         (only-in (submod json for-extension) read-json*))
 
 ;; Accumulator for partial tool-call deltas (I-09)
 (struct tool-call-accum (id name arguments) #:transparent)
@@ -360,7 +361,21 @@
      (define in (open-input-string data-str))
      (define parsed
        (with-handlers ([exn:fail? (lambda (_) #f)])
-         (define obj (read-json in))
+         ;; Check decoded keys before the standard JSON reader collapses pairs.
+         (define (unique-object pairs)
+           (define h (make-immutable-hasheq pairs))
+           (unless (= (hash-count h) (length pairs))
+             (error 'stream "duplicate key"))
+           h)
+         (define obj
+           (read-json* 'stream
+                       in
+                       #:replace-malformed-surrogate? #f
+                       #:null 'null
+                       #:make-object unique-object
+                       #:make-list values
+                       #:make-key string->symbol
+                       #:make-string values))
          (and (hash? obj) (eof-object? (read-json in)) obj)))
      (or parsed (error 'stream-sse-events "malformed data"))]
     [else
