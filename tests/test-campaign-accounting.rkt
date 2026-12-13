@@ -88,7 +88,8 @@
      (parameterize ([current-custodian cust])
        (define listener (tcp-listen 0 1 #t "127.0.0.1"))
        (define-values (_ port _a _b) (tcp-addresses listener #t))
-       (define endpoint (format "http://127.0.0.1:~a/v1" port))
+       (define wire? (memq fault '(wire setup)))
+       (define endpoint (format "http://127.0.0.1:~a/~a" port (if wire? "api/coding/paas/v4" "v1")))
        (define captured (box #f))
        (thread
         (lambda ()
@@ -140,16 +141,23 @@
        (define result
          (with-handlers ([exn:break? (lambda (_) 'cancelled)]
                          [exn:fail? (lambda (_) #f)])
-           (call-with-campaign-arm d
-                                   'B
-                                   (lambda (dispatch)
-                                     (dispatch 'retry 100 20 start #:stream-endpoint endpoint)))))
+           (call-with-campaign-arm
+            d
+            'B
+            (lambda (dispatch)
+              (set-box! owner (current-thread))
+              (if wire?
+                  (dispatch 'retry 'remaining 20 req #:stream-endpoint endpoint)
+                  (dispatch 'retry 100 20 start #:stream-endpoint endpoint))))))
        (when cancel?
          (check-equal? result 'cancelled)
          (check-not-false (sync/timeout 2 closed)))
        (check-not-false (unbox captured))
        (match-define (list (list ticket) body) (unbox captured))
-       (check-equal? (hash-ref ticket 'reserved) '(100 20))
+       (check-equal? (hash-ref ticket 'reserved)
+                     (if wire?
+                         '(110000 20)
+                         '(100 20)))
        (check-false (hash-ref ticket 'actual))
        (check-equal? (hash-ref body 'model) "glm-5.3-flash")
        (check-equal? (hash-ref body 'max_tokens) 20)
@@ -173,9 +181,39 @@
                     'completion_tokens_details
                     (hasheq 'reasoning_tokens 10))))
   (define good (list first-frame stop last-frame 'done))
+  ;; The owned path takes a model request, not a producer thunk. Only
+  ;; the external HTTP peer is substituted. Retry must spend a ticket.
+  (for ([trace (list good
+                     (cdr good)
+                     (cons (hasheq 'model "wrong") good)
+                     (cons (hasheq 'id "different") good)
+                     (drop-right good 1)
+                     (list first-frame stop 'done)
+                     (list (hash-remove first-frame 'id) stop last-frame 'done))]
+        [status '("match" "unavailable" "mismatch" "conflict" #f #f "unavailable")])
+    (fixture (lambda (d)
+               (define result (exercise-stream d trace 'wire))
+               (define row (first (rows d)))
+               (check-equal? (hash-ref row 'identity-disposition #f) status)
+               (check-equal? (hash-ref row 'purpose) "retry")
+               (check-equal? (hash-ref row 'actual) (and (equal? trace good) '(40 12)))
+               (check-false (regexp-match? #rx"private-|different|wrong"
+                                           (jsexpr->string (campaign-state d))))
+               (unless result
+                 (blocked d)))))
   (define tool (hasheq 'index 0 'function (hasheq 'arguments "{}")))
   (define (tool-frame calls)
     (hasheq 'choices (list (hasheq 'delta (hasheq 'tool_calls calls)))))
+  (fixture (lambda (d)
+             (define trace
+               (list first-frame
+                     (tool-frame (list tool))
+                     (tool-frame (list (hash-set tool 'index 1)))
+                     (hasheq 'choices (list (hasheq 'finish_reason "tool_calls")))
+                     last-frame
+                     'done))
+             (check-false (exercise-stream d trace 'wire))
+             (blocked d)))
   (fixture (lambda (d)
              (define trace
                (list first-frame
@@ -235,6 +273,57 @@
              (check-false (hash-ref row 'actual))
              (check-equal? (hash-ref (campaign-totals (campaign-state d)) 'unresolved-output) 20)
              (blocked d)))))))
+
+(test-case "owned adapter refuses overrides, workers, spent authority and failed reservation before dial"
+  (for ([fault '(model temperature retry size child verification journal)])
+    (fixture
+     (lambda (d)
+       (define listener (tcp-listen 0 1 #t "127.0.0.1"))
+       (define-values (_ port _a _b) (tcp-addresses listener #t))
+       (define endpoint (format "http://127.0.0.1:~a/api/coding/paas/v4" port))
+       (define req
+         (make-model-request '()
+                             '()
+                             (case fault
+                               [(model) (hasheq 'model "fallback")]
+                               [(temperature) (hasheq 'temperature 0)]
+                               [else (hasheq)])))
+       (define refused? #f)
+       (define guard
+         (make-security-guard (current-security-guard)
+                              (lambda (_who path modes)
+                                (when (and (eq? fault 'journal)
+                                           path
+                                           (memq 'write modes)
+                                           (regexp-match? #rx"[.]supplemental-.*[.]tmp"
+                                                          (path->string path)))
+                                  (set! refused? #t)
+                                  (error 'fixture "injected journal failure")))
+                              void))
+       (dynamic-wind
+        void
+        (lambda ()
+          (check-exn exn:fail?
+                     (lambda ()
+                       (call-with-campaign-arm
+                        d
+                        'B
+                        (lambda (dispatch)
+                          (when (eq? fault 'retry)
+                            (request dispatch 'retry))
+                          (when (eq? fault 'size)
+                            (request dispatch 'task 109999 1))
+                          (parameterize ([current-security-guard guard])
+                            (dispatch (if (memq fault '(retry child verification)) fault 'task)
+                                      'remaining
+                                      1024
+                                      req
+                                      #:stream-endpoint endpoint))))))
+          (check-equal? refused? (eq? fault 'journal))
+          (check-false (sync/timeout 0 listener))
+          (check-equal? (length (rows d)) (if (memq fault '(retry size)) 1 0))
+          (blocked d))
+        (lambda () (tcp-close listener)))))))
 
 (test-case "nonlocal fixture endpoint rejected before ticket or callback"
   (fixture (lambda (d)

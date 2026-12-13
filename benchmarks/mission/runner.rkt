@@ -53,7 +53,7 @@
           [run-mission (->* (mission-spec? exact-nonnegative-integer?) (#:keep-dirs? boolean?) hash?)]
           [run-mission/checkout
            (->* (mission-spec? exact-nonnegative-integer?)
-                (#:keep-dirs? boolean?)
+                (#:keep-dirs? boolean? #:prompt-seconds (or/c #f exact-positive-integer?))
                 (values hash? path? path? (listof any/c)))]
           [remove-mission-dirs (-> path-string? path-string? void?)]
           [aggregate-workload (->* ((listof hash?)) (#:rounds exact-nonnegative-integer?) hash?)]
@@ -370,7 +370,8 @@
 ;; the sessions are closed and the temp dirs removed before returning, and
 ;; the returned handles are dead; with #t the caller owns cleanup
 ;; (close-session! per runtime + remove-mission-dirs).
-(define (run-mission/checkout spec round #:keep-dirs? [keep-dirs? #f])
+(require (only-in racket/sandbox call-with-limits))
+(define (run-mission/checkout spec round #:keep-dirs? [keep-dirs? #f] #:prompt-seconds [seconds #f])
   (define name (mission-spec-name spec))
   (define-values (project sessions) (make-temp-mission-dirs))
   ((mission-spec-setup spec) project)
@@ -418,7 +419,11 @@
     (define-values (_rt-next result)
       (parameterize ([current-directory project]
                      [current-max-consecutive-tool-calls 1000])
-        (run-prompt! (hash-ref (unbox rtd) 'rt) prompt)))
+        (define (run!)
+          (run-prompt! (hash-ref (unbox rtd) 'rt) prompt))
+        (if seconds
+            (call-with-limits seconds #f run!)
+            (run!))))
     (define p-end (current-inexact-milliseconds))
     (set! final-texts (cons (extract-result-text result) final-texts))
     ;; Resume workloads close and reopen the session between prompt halves.

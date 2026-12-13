@@ -2,6 +2,10 @@
 ;; One private, pre-provisioned authority per OFFLINE pair. Not an approval
 ;; mechanism. No implicit initialization, recovery by resetting, or live adapter.
 (require racket/list
+         json
+         (only-in "../../llm/provider.rkt" provider-stream)
+         (only-in "../../llm/openai-compatible.rkt" make-openai-compatible-provider)
+         (only-in "../../llm/model.rkt" model-request? model-request-settings)
          racket/sandbox
          (only-in "real-provider.rkt" enforce-ceiling! compute-cost-usd)
          (only-in "coding.rkt" current-coding-price-table)
@@ -136,8 +140,10 @@
 ;; Strict, bounded loopback fixture only. One physical adapter invocation,
 ;; including lazy reads, under the same reservation and deadline. Correlate
 ;; sparse wire assertions in memory; no native ids enter the journal.
-(define (consume-stream next endpoint cap reject!)
+(define (consume-stream next endpoint cap reject! [outbound-id #f])
   (define ids (make-hasheq))
+  (when outbound-id
+    (hash-set! ids 'q-request-id outbound-id))
   (define matched? #f)
   (let loop ([chunks '()]
              [finished? #f]
@@ -145,7 +151,7 @@
     (define c (next))
     (cond
       [(not c)
-       (unless matched?
+       (unless (and matched? (or (not outbound-id) (hash-ref ids 'native-response-id #f)))
          (reject! "unavailable"))
        (unless (and finished? usage)
          (error 'campaign "incomplete stream"))
@@ -176,6 +182,11 @@
                       (equal? (hash-ref p 'identity-disposition) "match"))
            (reject! "mismatch"))
          (set! matched? #t))
+       ;; R is serial: at most one logical tool per response (possibly
+       ;; fragmented), hence at most 12 operations under the 64-op cap.
+       (define delta (stream-chunk-delta-tool-call c))
+       (when (and outbound-id delta (not (equal? (hash-ref delta 'index #f) 0)))
+         (error 'campaign "unexpected tool batch"))
        (define final? (stream-chunk-done? c))
        (define u (stream-chunk-usage c))
        (when (or usage
@@ -231,34 +242,115 @@
                     (parameterize ([current-custodian owner])
                       (call-with-limits seconds #f thunk)))
                   (lambda () (custodian-shutdown-all owner))))
-  (define (dispatch purpose in out thunk #:stream-endpoint [endpoint #f])
-    (unless (and (or (not endpoint)
-                     (and (string? endpoint)
-                          (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]+/v1$" endpoint)
-                          (exact-positive-integer? in)
-                          (exact-positive-integer? out)))
-                 (memq purpose '(task smoke retry verification child recovery))
-                 (exact-nonnegative-integer? in)
+  (define (dispatch purpose bound cap source #:stream-endpoint [target #f])
+    (define wire? (model-request? source))
+    (define endpoint (and target (string->immutable-string target)))
+    ;; Only a deterministic loopback peer may take the owned adapter path.
+    ;; Hold ALL remaining input, never a component estimate. This is not a
+    ;; tokenizer guarantee: a remote account needs a proven bound before use.
+    (define totals (and wire? (campaign-totals (campaign-state root) name)))
+    (define in
+      (if wire?
+          (- 110000 (hash-ref totals 'input-tokens))
+          bound))
+    (define out
+      (if wire?
+          (min cap (- 4000 (hash-ref totals 'output-tokens)))
+          cap))
+    (unless (and (exact-nonnegative-integer? in)
                  (exact-nonnegative-integer? out)
-                 (<= out 1024))
+                 (<= out 1024)
+                 (if wire?
+                     (and (eq? bound 'remaining)
+                          (memq purpose '(task retry))
+                          (positive? in)
+                          (positive? out)
+                          endpoint
+                          (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$"
+                                         endpoint)
+                          (for/and ([(k v) (in-hash (model-request-settings source))])
+                            (case k
+                              [(model) (equal? v model)]
+                              [(max-tokens) (equal? v out)]
+                              [else #f])))
+                     (and (memq purpose '(task smoke retry verification child recovery))
+                          (or (not endpoint)
+                              (and (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]+/v1$" endpoint)
+                                   (positive? in)
+                                   (positive? out))))))
       (error 'campaign "unbounded request"))
-    (define ticket
-      (transition!
-       root
-       (lambda (s)
-         (idle! s)
-         (define row
-           (hasheq 'arm name 'purpose (symbol->string purpose) 'reserved (list in out) 'actual #f))
-         (define next (hash-update s 'attempts (lambda (rows) (append rows (list row)))))
-         (check! next name)
-         next)))
+    (define ticket #f)
+    (define (offset-ms)
+      (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) start))))
+    (define outbound-id #f)
+    (define (reserve! [size #f])
+      (when ticket
+        (error 'campaign "duplicate send"))
+      (set!
+       ticket
+       (transition!
+        root
+        (lambda (s)
+          (idle! s)
+          (define row
+            (hasheq 'arm name 'purpose (symbol->string purpose) 'reserved (list in out) 'actual #f))
+          ;; A concurrent settlement invalidates the preview, even if a
+          ;; previous request used zero tokens. No duplicate ordinals.
+          (when (and size (not (equal? totals (campaign-totals s name))))
+            (error 'campaign "stale preview"))
+          (define attempt
+            (if size
+                (hash-set* row
+                           'wire-bytes
+                           size
+                           'logical
+                           (add1 (hash-ref totals 'provider-quota))
+                           'worker
+                           0
+                           'start-ms
+                           (offset-ms)
+                           'outbound
+                           "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default")
+                row))
+          (define next (hash-update s 'attempts (lambda (rows) (append rows (list attempt)))))
+          (check! next name)
+          next)))
+      (remaining)
+      (void))
+    (define (permit! url bs id)
+      (define body (bytes->jsexpr bs))
+      (unless (and (equal? url (string-append endpoint "/chat/completions"))
+                   (<= (bytes-length bs) in)
+                   (for/and ([k (in-hash-keys body)])
+                     (memq k '(model messages tools max_tokens stream stream_options)))
+                   (equal? (hash-ref body 'model) model)
+                   (equal? (hash-ref body 'max_tokens) out)
+                   (eq? (hash-ref body 'stream) #t)
+                   (equal? (hash-ref body 'stream_options) (hasheq 'include_usage #t)))
+        (error 'campaign "unexpected outbound request"))
+      (set! outbound-id id)
+      (reserve! (bytes-length bs)))
+    (unless wire?
+      (reserve!))
+    (define (thunk)
+      (if wire?
+          (provider-stream
+           (make-openai-compatible-provider
+            (hasheq 'api-key "loopback" 'base-url endpoint 'model model 'max-tokens out)
+            #:strict-stream? #t
+            #:before-stream-send permit!)
+           source)
+          (source)))
     (define (record! phase actual disposition reasoning)
       (transition! root
                    (lambda (s)
                      (unless (equal? ticket s)
                        (error 'campaign "stale ticket"))
                      (define rows (hash-ref s 'attempts))
-                     (define row (hash-set (last rows) 'actual actual))
+                     (define row
+                       (if wire?
+                           (hash-set* (last rows) 'actual actual 'end-ms (offset-ms))
+                           (hash-set (last rows) 'actual actual)))
                      (define identified
                        (if disposition
                            (hash-set row 'identity-disposition disposition)
@@ -274,7 +366,11 @@
     (define-values (response usage)
       (bounded (min 60 (remaining))
                (if endpoint
-                   (lambda () (consume-stream (thunk) endpoint out reject!))
+                   (lambda ()
+                     (define next (thunk))
+                     (unless ticket
+                       (error 'campaign "missing send permit"))
+                     (consume-stream next endpoint out reject! outbound-id))
                    thunk)))
     (define actual (usage-pair usage))
     (define overflow? (or (> (car actual) in) (> (cadr actual) out)))

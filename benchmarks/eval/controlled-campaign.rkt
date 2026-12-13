@@ -72,31 +72,50 @@
                                                                #:wall-ms 600000)
                           #:tool-set '("read" "edit" "write" "bash")))
 
-;; A fixture turn has a single declared final usage snapshot, no adapter
-;; retries and no transport. Only this bounded scripted stream is buffered;
-;; a live stream cannot be qualified by its normalized chunks.
-(define (producer dispatch purpose on-request [register! void])
+;; Either a fixed script or an owned strict adapter, never a fallback.
+(define (producer dispatch purpose on-request register! endpoint)
   (lambda (spec project _sessions)
-    (define script ((mission-spec-script spec) project))
-    (register! (length script))
+    (define script
+      (if endpoint
+          '()
+          ((mission-spec-script spec) project)))
+    (register! (if endpoint
+                   12
+                   (length script)))
     (for ([turn script])
       (for ([item turn]
             #:when (eq? (car item) 'usage))
         (define u (cadr item))
         (unless (and (<= 0 (hash-ref u 'inputTokens) 1024) (<= 0 (hash-ref u 'outputTokens) 256))
           (error 'fixture "usage outside fixture bounds"))))
-    (define impl (scripted-provider-impl (make-scripted-provider script #:name model)))
-    (define remaining (length script))
+    (define impl
+      (and (not endpoint) (scripted-provider-impl (make-scripted-provider script #:name model))))
+    (define remaining
+      (if endpoint
+          12
+          (length script)))
     (define (send req thunk)
       (unless (positive? remaining)
         (error 'fixture "unscheduled request"))
-      (set! remaining (sub1 remaining))
+      ;; Do not allow the outer loop to retry an ambiguous exchange, even
+      ;; if setup failed before a ticket was committed.
+      (define prior remaining)
+      (set! remaining 0)
       (on-request req)
-      (dispatch purpose 1024 256 thunk))
+      (begin0 (if endpoint
+                  (dispatch purpose 'remaining 1024 req #:stream-endpoint endpoint)
+                  (dispatch purpose 1024 256 thunk))
+        (set! remaining (sub1 prior))))
     (make-provider
-     (lambda () (provider-name impl))
-     (lambda () (provider-capabilities impl))
+     (lambda () model)
+     (lambda ()
+       (if endpoint
+           (hasheq 'streaming #t 'token-counting #f)
+           (provider-capabilities impl)))
      (lambda (req)
+       (when endpoint
+         (set! remaining 0)
+         (error 'fixture "streaming required"))
        (send req
              (lambda ()
                (define response (provider-send impl req))
@@ -162,7 +181,10 @@
         [("tool") 'tool]
         [else 'other]))
     (hash-update h group (lambda (n) (+ n (size m))))))
-(define (call-with-offline-pair root purpose run)
+(define (call-with-offline-pair root purpose run #:loopback-port [port #f])
+  (when (and port (not (and (eq? purpose 'task) (exact-integer? port) (<= 1 port 65535))))
+    (error 'fixture "invalid loopback schedule"))
+  (define endpoint (and port (format "http://127.0.0.1:~a/api/coding/paas/v4" port)))
   (define records
     (for/list ([arm '(B T)])
       (call-with-campaign-arm
@@ -194,14 +216,25 @@
                        (lambda (req)
                          (set! assemblies (cons (assembly req) assemblies))
                          (observe req))
-                       register!))
+                       register!
+                       endpoint))
            (define raw (run arm cfg make-producer))
+           (define state (campaign-state root))
+           (define name (symbol->string arm))
+           (define rows
+             (filter (lambda (r) (equal? name (hash-ref r 'arm))) (hash-ref state 'attempts)))
+           (when endpoint
+             (define totals (campaign-totals state name))
+             (define completed (hash-ref raw 'completed-streams))
+             (unless (and (<= 1 completed expected)
+                          (zero? (hash-ref totals 'unresolved))
+                          (for/and ([key '(observed-input observed-output)])
+                            (= (hash-ref totals key) (hash-ref raw key))))
+               (error 'fixture "adapter reconciliation failed"))
+             (set! expected completed))
            (unless (= (length assemblies) expected)
              (error 'fixture "assembly coverage"))
            (define record (hash-set raw 'assemblies (reverse assemblies)))
-           (define rows
-             (filter (lambda (r) (equal? (symbol->string arm) (hash-ref r 'arm)))
-                     (hash-ref (campaign-state root) 'attempts)))
            (define result (hash-set* record 'arm (symbol->string arm) 'requests rows))
            (unless (and (= expected (length rows))
                         (null? (hash-ref (hash-ref result 'economy) 'retry-classes))
