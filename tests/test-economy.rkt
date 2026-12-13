@@ -6,6 +6,21 @@
 (require rackunit
          json
          "../benchmarks/eval/economy.rkt")
+(require "../agent/event-structs.rkt"
+         "../agent/event-json.rkt")
+(test-case "typed retry event survives serialization and the reason allowlist"
+  (define evt
+    (make-auto-retry-start-event #:attempt 1
+                                 #:max-retries 2
+                                 #:delay-ms 10
+                                 #:error "CANARY"
+                                 #:error-type 'timeout
+                                 #:session-id "s"
+                                 #:turn-id "t"))
+  (define-values (_ report) (make-economy (current-directory)))
+  (define r (report '() (list (hash-ref (typed-event->jsexpr evt) 'errorType))))
+  (check-equal? (hash-ref r 'retry-classes) '("timeout"))
+  (check-false (string-contains? (jsexpr->string r) "CANARY")))
 (test-case "same final arguments, not call IDs; a successful retry is not ineffective"
   (define d (make-temporary-file "q-observe~a" 'directory))
   (define-values (observe report) (make-economy d))

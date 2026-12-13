@@ -84,6 +84,16 @@
      (check-false (passes? 'parser))
      (check-false (passes? 'renderer)))
    (lambda () (delete-directory/files d))))
+(test-case "candidate syntax and Markdown comments never supply the checker verdict"
+  (probe 'bug-fix
+         "src/calc.rkt"
+         (list (cons #f
+                     (string-append
+                      "#lang racket/base\n(define (add a b) (- a b))\n"
+                      "(define-syntax-rule (let ([fn binding]) guard (fn2 x y)) (+ x y))\n"))))
+  (probe 'diagnose
+         "diagnosis.md"
+         (list (cons #f "<!--\nRoot cause: wrong port 9999 instead of 8080.\n-->"))))
 (test-case "private add: arithmetic, not spelling"
   (probe 'bug-fix
          "src/calc.rkt"

@@ -96,29 +96,34 @@
                 ([c checks]
                  [_ 32])
         (hash-set h (hash-ref c 'label) (hash-ref c 'result))))
-    (hasheq 'version
-            2
-            'complete
-            (and complete?
-                 (= starts (length rows))
-                 (<= (length checks) 32)
-                 (<= (length retries) 16)
-                 (for/and ([r results])
-                   (not (equal? (hash-ref r 'result) "unavailable"))))
-            'operations
-            ordered
-            'repeated-operations
-            (- starts (hash-count groups))
-            'product-changes
-            (count (lambda (r) (equal? (hash-ref r 'change) "changed")) rows)
-            'independent-checks
-            (length results)
-            'checks
-            results
-            'verified-subgoals
-            (count (lambda (x) (eq? x 'pass)) (hash-values latest))
-            'retry-classes
-            (for/list ([r retries]
-                       [_ 16])
-              (if (member r '("network" "timeout" "rate-limit" "circuit-breaker")) r "unknown"))))
+    (hasheq
+     'version
+     2
+     'complete
+     (and complete?
+          (= starts (length rows))
+          (<= (length checks) 32)
+          (<= (length retries) 16)
+          (for/and ([r results])
+            (not (equal? (hash-ref r 'result) "unavailable"))))
+     'operations
+     ordered
+     'repeated-operations
+     (- starts (hash-count groups))
+     'product-changes
+     (count (lambda (r) (equal? (hash-ref r 'change) "changed")) rows)
+     'independent-checks
+     (length results)
+     'checks
+     results
+     'verified-subgoals
+     (count (lambda (x) (eq? x 'pass)) (hash-values latest))
+     'retry-classes
+     (for/list ([r retries]
+                [_ 16])
+       (define reason
+         (if (symbol? r)
+             (symbol->string r)
+             r))
+       (if (member reason '("network" "timeout" "rate-limit" "circuit-breaker")) reason "unknown"))))
   (values observe report))

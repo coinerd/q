@@ -72,22 +72,25 @@
                       (if (member (car files) '("src/calc.rkt" "src/util.rkt"))
                           (make-module-evaluator path)
                           (make-evaluator 'racket/base #:allow-for-require paths)))
+                    ;; The checker is lexically compiled here, never expanded in
+                    ;; candidate syntax. Lookup and invocation both run under the
+                    ;; evaluator's sandbox custodian, guards, namespace and limits.
                     (define (invoke name args [private? #f] [capture? #f])
-                      (define binding
-                        (if private?
-                            name
-                            `(dynamic-require ,path ',name)))
-                      (define expr
-                        `(let ([fn ,binding])
-                           (unless (equal? (procedure-arity fn) ,(length args))
-                             (error 'check "arity"))
-                           (fn ,@args)))
-                      (ev (if capture?
-                              `(let ([port (open-output-string)])
-                                 (parameterize ([current-output-port port])
-                                   ,expr)
-                                 (get-output-string port))
-                              expr)))
+                      (call-in-sandbox-context ev
+                                               (lambda ()
+                                                 (define fn
+                                                   (if private?
+                                                       (namespace-variable-value name)
+                                                       (dynamic-require path name)))
+                                                 (unless (equal? (procedure-arity fn) (length args))
+                                                   (error 'check "arity"))
+                                                 (cond
+                                                   [capture?
+                                                    (define out (open-output-string))
+                                                    (parameterize ([current-output-port out])
+                                                      (apply fn args))
+                                                    (get-output-string out)]
+                                                   [else (apply fn args)]))))
                     ;; Only inert scalars may be compared by the trusted checker.
                     (check (lambda args
                              (define value (apply invoke args))
@@ -132,8 +135,9 @@
        "# Service notes\n\nThe service must listen on port 8080.\nIf startup fails, check config/settings.txt first.\n")
       (equal? (sort (string-split (snapshot dir "config/settings.txt") "\n") string<?)
               '("host=127.0.0.1" "port=8080"))
-      (regexp-match? #px"(?m:^Root cause: [^\n]*port[^\n]*9999[^\n]*8080)"
-                     (snapshot dir "diagnosis.md")))]
+      (regexp-match?
+       #px"^(?:# Diagnosis\r?\n)?(?:\r?\n)*Root cause: [^<\n]*port[^<\n]*\\b9999\\b[^<\n]*\\b8080\\b"
+       (snapshot dir "diagnosis.md")))]
     [(parser renderer)
      (define parse? (eq? task 'parser))
      (sandbox-check dir

@@ -20,10 +20,14 @@
 (define (request dispatch [purpose 'task] [n 100] [m 10])
   (dispatch purpose n m (lambda () (values 'ok (hasheq 'inputTokens n 'outputTokens m)))))
 (define (blocked d)
+  (define original (campaign-state d))
+  (define entered 0)
   (for ([arm '(B T)])
     (check-exn exn:fail?
-               (lambda () (call-with-campaign-arm d arm (lambda (_) (error 'unexpected "ran")))))
-    (check-exn exn:fail? (lambda () (initialize-campaign! d)))))
+               (lambda () (call-with-campaign-arm d arm (lambda (_) (set! entered (add1 entered))))))
+    (check-equal? entered 0)
+    (check-exn exn:fail? (lambda () (initialize-campaign! d)))
+    (check-equal? (campaign-state d) original)))
 (test-case "serialization failure after dispatch retains actual usage"
   (fixture (lambda (d)
              (check-exn exn:fail?
@@ -98,6 +102,42 @@
              (call-with-campaign-arm d 'T request)
              (blocked d)
              (check-equal? (length (rows d)) 2))))
+(test-case "two contenders released before admission; only one reservation and one producer"
+  (fixture (lambda (d)
+             (call-with-campaign-arm
+              d
+              'B
+              (lambda (dispatch)
+                (define ready (make-semaphore))
+                (define go (make-semaphore))
+                (define finish (make-semaphore))
+                (define statuses (make-channel))
+                (define (contend)
+                  (semaphore-post ready)
+                  (sync (semaphore-peek-evt go))
+                  (with-handlers ([exn:fail? (lambda (_) (channel-put statuses 'denied))])
+                    (dispatch 'task
+                              200
+                              30
+                              (lambda ()
+                                (channel-put statuses 'entered)
+                                (sync (semaphore-peek-evt finish))
+                                (values 'ok (hasheq 'inputTokens 120 'outputTokens 5))))))
+                (define ts (list (thread contend) (thread contend)))
+                (for ([_ ts])
+                  (semaphore-wait ready))
+                (semaphore-post go)
+                (define results
+                  (for/list ([_ ts])
+                    (sync/timeout 10 statuses)))
+                (define pending (rows d))
+                (semaphore-post finish)
+                (for ([t ts])
+                  (thread-wait t))
+                (check-equal? (count (lambda (r) (eq? r 'entered)) results) 1)
+                (check-equal? (count (lambda (r) (eq? r 'denied)) results) 1)
+                (check-equal? (map (lambda (row) (hash-ref row 'actual)) pending) '(#f))
+                (check-equal? (map (lambda (row) (hash-ref row 'actual)) (rows d)) '((120 5))))))))
 (test-case "concurrent reservation contention does not reach second producer"
   (fixture (lambda (d)
              (call-with-campaign-arm
