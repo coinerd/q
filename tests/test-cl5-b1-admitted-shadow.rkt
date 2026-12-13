@@ -50,7 +50,7 @@
 ;; source edits in recorded owner closures. Derive nothing here from a version
 ;; literal (BUG-0009). docs/reports/* is historical and is deliberately not
 ;; rewritten; the design report's original pin is kept separate below.
-(define admission-sha256 "dfd7d9e82908ed91cbeab5a4b69252b69c1fa1f55ac34b74ee32cfab0f6e0109")
+(define admission-sha256 "0424a6bb961b9455f8b4b5dc1713c762ac0c90fd5128ef5ba56004280c10db1f")
 (define design-admission-sha256 "f10870e29caf8adaf4016cccc5edfee2291ca07b88a2a12e2d8f44869e0b51fb")
 (define racket-exe-sha256 "7674f17865fa795b21641828d839e689e01a2f17bbdd2b7d71cc59cceafa873c")
 

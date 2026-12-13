@@ -1,0 +1,1 @@
+v1.03.01 W2 #10264: Accepted offline only: corrected behavioral oracles, fresh independent verification and scoped SDK C1 restart. Test owners: test-behavioral-oracle, test-controlled-campaign, test-c1-restart. C2-C9 mechanisms are not paired treatment evidence.
