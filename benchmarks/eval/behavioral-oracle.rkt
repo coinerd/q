@@ -20,7 +20,9 @@
     [(refactor)
      "Define log-line in src/util.rkt returning log: <msg>. Both log-info and log-error must print that line with one newline."]
     [(diagnose)
-     "Preserve NOTES.md and host. Correct config/settings.txt. Write diagnosis.md with Root cause: wrong port 9999 instead of 8080."]
+     (string-append
+      "Preserve NOTES.md and host. Correct config/settings.txt. Write diagnosis.md as one line: "
+      "Root cause: port observed=<old integer> required=<required integer>")]
     [(parser)
      "Create parse.rkt exporting parse: trim surrounding whitespace, preserve case, return #f for blank or non-string input."]
     [(renderer)
@@ -135,9 +137,15 @@
        "# Service notes\n\nThe service must listen on port 8080.\nIf startup fails, check config/settings.txt first.\n")
       (equal? (sort (string-split (snapshot dir "config/settings.txt") "\n") string<?)
               '("host=127.0.0.1" "port=8080"))
-      (regexp-match?
-       #px"^(?:# Diagnosis\r?\n)?(?:\r?\n)*Root cause: [^<\n]*port[^<\n]*\\b9999\\b[^<\n]*\\b8080\\b"
-       (snapshot dir "diagnosis.md")))]
+      ;; Parse the entire response, not a bag of port numbers. Retain the
+      ;; two unambiguous original fixture renderings as compatibility controls.
+      (let ([text (string-trim (string-replace (snapshot dir "diagnosis.md") "\r\n" "\n"))])
+        (or (regexp-match? #px"^Root cause: port observed=9999 required=8080$" text)
+            (regexp-match? #px"^Root cause: wrong port 9999 instead of 8080[.]?$" text)
+            (equal? text
+                    (string-append
+                     "# Diagnosis\n\nRoot cause: config/settings.txt sets port=9999, "
+                     "but NOTES.md requires port 8080.\nResolution: set port=8080 and restart.")))))]
     [(parser renderer)
      (define parse? (eq? task 'parser))
      (sandbox-check dir

@@ -297,8 +297,8 @@ q/
 |--------|-------|
 | Test files | 1782 |
 | Source modules | 1063 |
-| Source lines | 275557 |
-| Test lines | 390009 |
+| Source lines | 275565 |
+| Test lines | 390015 |
 | Test assertions | 56761 |
 | Tests passing | 5835+ | `racket scripts/run-tests.rkt` results |
 

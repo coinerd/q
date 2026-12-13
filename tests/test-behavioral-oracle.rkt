@@ -119,4 +119,10 @@
                (cons #f "port=8080\nport=9999\nhost=127.0.0.1")))
   (probe 'diagnose
          "diagnosis.md"
-         (list (cons #t "Root cause: wrong port 9999 instead of 8080") (cons #f "Root cause"))))
+         (list (cons #t "Root cause: wrong port 9999 instead of 8080")
+               (cons #t "Root cause: port observed=9999 required=8080\n")
+               (cons #f "Root cause: port 9999 is correct, not 8080.")
+               (cons #f "Root cause: port observed=8080 required=9999")
+               (cons #f "Root cause: port 9999 is unrelated to port 8080.")
+               (cons #f "Root cause: wrong port 9999 instead of 8080.\nActually 9999 is correct.")
+               (cons #f "Root cause"))))
