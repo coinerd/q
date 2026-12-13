@@ -48,6 +48,43 @@
 ;; normalize-openai-chunk tests
 ;; ============================================================
 
+(test-case "wire model is evidence even on an otherwise identical usage-only frame"
+  (define frame (hasheq 'usage (hasheq 'prompt_tokens 9 'completion_tokens 2)))
+  (define (reported m)
+    (normalize-openai-chunk (hash-set frame 'model m)))
+  (check-not-equal? (reported "glm-5.3-flash") (reported "another-model"))
+  (check-not-equal? (reported "glm-5.3-flash") (normalize-openai-chunk frame)))
+
+(test-case "reported vs requested model, with and without native response correlation"
+  (define model "glm-5.3-flash")
+  (define (proof raw)
+    (stream-chunk-provenance (normalize-openai-chunk raw #:requested-model model)))
+  (for ([value (list #f 'null 0 "" "  " model "GLM-5.3-FLASH" "other")]
+        [status '("unavailable" "unavailable"
+                                "unavailable"
+                                "unavailable"
+                                "unavailable"
+                                "match"
+                                "mismatch"
+                                "mismatch")])
+    (define p
+      (proof (if value
+                 (hasheq 'model value)
+                 (hasheq))))
+    (check-equal? (hash-ref p 'identity-disposition) status)
+    (check-equal? (hash-ref p 'requested-model) model)
+    (check-equal? (hash-ref p 'native-model) (and (not (equal? status "unavailable")) value)))
+  (define p (proof (hasheq 'id "resp" 'request_id "request" 'model model)))
+  (check-equal? (hash-ref p 'native-response-id) "resp")
+  (check-equal? (hash-ref p 'native-request-id) "request")
+  (check-equal? (hash-ref p 'adapter) "openai-compatible")
+  (check-false (stream-chunk-provenance (stream-chunk #f #f #f #f #f #f))))
+
+(test-case "strict SSE must not silently accept EOF or discard malformed data"
+  (for ([wire '("" "data: bad\n\ndata: [DONE]\n\n")])
+    (define next (stream-sse-events (open-input-string wire) list #:strict? #t))
+    (check-exn #rx"incomplete|malformed" next)))
+
 (define chunk1
   (normalize-openai-chunk (hash 'id
                                 "chatcmpl-1"

@@ -13,7 +13,15 @@
                   read-sealed
                   seal
                   atomic-write!
-                  present?))
+                  present?)
+         (only-in "../../llm/model.rkt"
+                  stream-chunk-provenance
+                  stream-chunk-usage
+                  stream-chunk-done?
+                  stream-chunk-finish-reason
+                  stream-chunk-delta-text
+                  stream-chunk-delta-thinking
+                  stream-chunk-delta-tool-call))
 (provide initialize-campaign!
          campaign-state
          call-with-campaign-arm
@@ -103,6 +111,7 @@
                                        output_tokens
                                        outputTokens
                                        total_tokens
+                                       completion_tokens_details
                                        estimated?)))
                (not (hash-ref usage 'estimated? #f)))
     (error 'campaign "missing usage"))
@@ -112,7 +121,75 @@
   (when (and (hash-has-key? usage 'total_tokens)
              (not (equal? (hash-ref usage 'total_tokens) (apply + pair))))
     (error 'campaign "inconsistent usage"))
+  ;; In this fixture schema reasoning is an included subset, never an
+  ;; extra charge. Require an independently consistent inclusive total.
+  (when (hash-has-key? usage 'completion_tokens_details)
+    (define details (hash-ref usage 'completion_tokens_details))
+    (define n (and (hash? details) (hash-ref details 'reasoning_tokens #f)))
+    (unless (and (hash-has-key? usage 'total_tokens)
+                 (exact-nonnegative-integer? n)
+                 (= (hash-count details) 1)
+                 (<= n (cadr pair)))
+      (error 'campaign "uncertain reasoning usage")))
   pair)
+
+;; Strict, bounded loopback fixture only. One physical adapter invocation,
+;; including lazy reads, under the same reservation and deadline. Correlate
+;; sparse wire assertions in memory; no native ids enter the journal.
+(define (consume-stream next endpoint cap reject!)
+  (define ids (make-hasheq))
+  (define matched? #f)
+  (let loop ([chunks '()]
+             [finished? #f]
+             [usage #f])
+    (define c (next))
+    (cond
+      [(not c)
+       (unless matched?
+         (reject! "unavailable"))
+       (unless (and finished? usage)
+         (error 'campaign "incomplete stream"))
+       (when (for/or ([chunk chunks])
+               (positive? (string-length (or (stream-chunk-delta-thinking chunk) ""))))
+         (define details (hash-ref usage 'completion_tokens_details #f))
+         (unless (and (hash? details)
+                      (exact-positive-integer? (hash-ref details 'reasoning_tokens #f)))
+           (error 'campaign "unaccounted reasoning")))
+       (values (reverse chunks) usage)]
+      [else
+       (define p (stream-chunk-provenance c))
+       (unless (and p
+                    (hash-ref p 'strict? #f)
+                    (hash-ref p 'q-request-id #f)
+                    (equal? (hash-ref p 'endpoint #f) endpoint)
+                    (equal? (hash-ref p 'adapter #f) "openai-compatible")
+                    (equal? (hash-ref p 'requested-model #f) model)
+                    (equal? (hash-ref p 'max-tokens #f) cap))
+         (reject! "unavailable"))
+       (for ([key '(q-request-id native-request-id native-response-id)])
+         (define id (hash-ref p key #f))
+         (when id
+           (unless (equal? (hash-ref! ids key id) id)
+             (reject! "conflict"))))
+       (when (hash-ref p 'native-model #f)
+         (unless (and (equal? (hash-ref p 'native-model) model)
+                      (equal? (hash-ref p 'identity-disposition) "match"))
+           (reject! "mismatch"))
+         (set! matched? #t))
+       (define final? (stream-chunk-done? c))
+       (define u (stream-chunk-usage c))
+       (when (or usage
+                 (>= (length chunks) 64)
+                 (and final? (not (member (stream-chunk-finish-reason c) '("stop" "tool_calls"))))
+                 (and u (not (or final? finished?)))
+                 (and finished?
+                      (or (not u)
+                          final?
+                          (stream-chunk-delta-text c)
+                          (stream-chunk-delta-thinking c)
+                          (stream-chunk-delta-tool-call c))))
+         (error 'campaign "ambiguous stream"))
+       (loop (cons c chunks) (or finished? final?) u)])))
 
 ;; Claim once, before setup. A killed or interrupted owner strands its arm;
 ;; a pending physical request holds the entire bound. Never hold a lock over I/O.
@@ -145,8 +222,13 @@
                  (zero? (hash-ref (campaign-totals state) 'unresolved)))
       (error 'campaign "inactive or pending"))
     (remaining))
-  (define (dispatch purpose in out thunk)
-    (unless (and (memq purpose '(task smoke retry verification child recovery))
+  (define (dispatch purpose in out thunk #:stream-endpoint [endpoint #f])
+    (unless (and (or (not endpoint)
+                     (and (string? endpoint)
+                          (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]+/v1$" endpoint)
+                          (exact-positive-integer? in)
+                          (exact-positive-integer? out)))
+                 (memq purpose '(task smoke retry verification child recovery))
                  (exact-nonnegative-integer? in)
                  (exact-nonnegative-integer? out)
                  (<= out 1024))
@@ -161,20 +243,38 @@
          (define next (hash-update s 'attempts (lambda (rows) (append rows (list row)))))
          (check! next name)
          next)))
-    (define-values (response usage) (call-with-limits (min 60 (remaining)) #f thunk))
+    (define (record! phase actual disposition reasoning)
+      (transition! root
+                   (lambda (s)
+                     (unless (equal? ticket s)
+                       (error 'campaign "stale ticket"))
+                     (define rows (hash-ref s 'attempts))
+                     (define row (hash-set (last rows) 'actual actual))
+                     (define identified
+                       (if disposition
+                           (hash-set row 'identity-disposition disposition)
+                           row))
+                     (define final
+                       (if reasoning
+                           (hash-set identified 'reasoning-tokens reasoning)
+                           identified))
+                     (hash-set* s 'attempts (append (drop-right rows 1) (list final)) 'phase phase))))
+    (define (reject! status)
+      (record! "invalid" #f status #f)
+      (error 'campaign "invalid stream identity"))
+    (define-values (response usage)
+      (call-with-limits (min 60 (remaining))
+                        #f
+                        (if endpoint
+                            (lambda () (consume-stream (thunk) endpoint out reject!))
+                            thunk)))
     (define actual (usage-pair usage))
     (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
-    (transition! root
-                 (lambda (s)
-                   (unless (equal? ticket s)
-                     (error 'campaign "stale ticket"))
-                   (define rows (hash-ref s 'attempts))
-                   (hash-set* s
-                              'attempts
-                              (append (drop-right rows 1)
-                                      (list (hash-set (last rows) 'actual actual)))
-                              'phase
-                              (if overflow? "overrun" name))))
+    (define details (hash-ref usage 'completion_tokens_details #f))
+    (record! (if overflow? "overrun" name)
+             actual
+             (and endpoint "match")
+             (and details (hash-ref details 'reasoning_tokens)))
     (when overflow?
       (error 'campaign "producer violated bound"))
     (remaining)

@@ -29,11 +29,12 @@
                        [accumulate-tool-call-deltas (-> list? (listof hash?))]
                        [stream-sse-events
                         (->* (input-port? procedure?)
-                             (#:initial-timeout positive?
-                                                #:stream-timeout positive?
-                                                #:thinking-timeout positive?
-                                                #:max-total-timeout positive?
-                                                #:peer-close-probe-secs positive?)
+                             (#:strict? boolean?
+                                        #:initial-timeout positive?
+                                        #:stream-timeout positive?
+                                        #:thinking-timeout positive?
+                                        #:max-total-timeout positive?
+                                        #:peer-close-probe-secs positive?)
                              generator?)]
                        [close-port-after-stream
                         (->* (generator? input-port?) (#:cleanup procedure?) generator?)]
@@ -349,11 +350,19 @@
 ;; parse-sse-line : string? -> (or/c hash? 'done #f)
 ;; Parse one SSE line. Returns jsexpr hash for "data: ..." lines,
 ;; 'done for [DONE], #f for empty lines, comments, or malformed data.
-(define (parse-sse-line line)
+(define (parse-sse-line line [strict? #f])
   (define data-str (parse-sse-data-line line))
   (cond
     [(not data-str) #f]
     [(sse-done? data-str) 'done]
+    [strict?
+     ;; Do not leak data in parse diagnostics or skip ambiguous evidence.
+     (define in (open-input-string data-str))
+     (define parsed
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define obj (read-json in))
+         (and (hash? obj) (eof-object? (read-json in)) obj)))
+     (or parsed (error 'stream-sse-events "malformed data"))]
     [else
      (with-handlers ([exn:fail? (lambda (e)
                                   (log-warning (format "llm/stream: parse error: ~a" (exn-message e)))
@@ -488,6 +497,7 @@
 
 (define (stream-sse-events port
                            event->chunks
+                           #:strict? [strict? #f]
                            #:initial-timeout [initial-secs http-read-timeout-default]
                            #:stream-timeout [stream-secs http-stream-timeout-default]
                            #:thinking-timeout [thinking-secs stream-secs]
@@ -742,10 +752,13 @@
                 received-any-data?
                 (phase-from-state received-any-data? seen-content?)
                 content-chars))]
-       [(eof-object? line) (yield #f)]
+       [(eof-object? line)
+        (when strict?
+          (error 'stream-sse-events "incomplete stream"))
+        (yield #f)]
        [else
         (define is-heartbeat? (sse-comment-line? line))
-        (define parsed (parse-sse-line line))
+        (define parsed (parse-sse-line line strict?))
         (cond
           [(eq? parsed 'done) (yield #f)]
           [(hash? parsed)
