@@ -83,6 +83,37 @@
       (for/and ([k keys]
                 #:when (hash-has-key? raw k))
         (and (field k) (equal? expected (field k)))))
+    ;; The normalized contract carries only one tool delta per frame. Never
+    ;; settle strict evidence after silently projecting away extra output.
+    (define (valid-tool-deltas? calls)
+      (match calls
+        ['() #t]
+        [(list (? hash? call))
+         (define f (hash-ref call 'function #f))
+         (and (exact-nonnegative-integer? (hash-ref call 'index #f))
+              (equal? (hash-ref call 'type "function") "function")
+              (string? (hash-ref call 'id ""))
+              (hash? f)
+              (or (hash-has-key? f 'name) (hash-has-key? f 'arguments))
+              (string? (hash-ref f 'name ""))
+              (string? (hash-ref f 'arguments "")))]
+        [_ #f]))
+    (define (valid-choice? choice)
+      (and (hash? choice)
+           (equal? (hash-ref choice 'index 0) 0)
+           (for/and ([k (in-hash-keys choice)])
+             (memq k '(index finish_reason delta)))
+           (let ([delta (hash-ref choice 'delta (hasheq))]
+                 [finish (hash-ref choice 'finish_reason 'null)])
+             (and (or (eq? finish 'null) (string? finish))
+                  (hash? delta)
+                  (equal? (hash-ref delta 'role "assistant") "assistant")
+                  (for/and ([k (in-hash-keys delta)])
+                    (memq k '(role content reasoning_content tool_calls)))
+                  (valid-tool-deltas? (hash-ref delta 'tool_calls '()))
+                  (for/and ([key '(content reasoning_content)])
+                    (define value (hash-ref delta key 'null))
+                    (or (eq? value 'null) (string? value)))))))
     (unless (and (not (hash-has-key? raw 'error))
                  (or (not header-id) (equal? request-id header-id))
                  (consistent? request-id '(request_id requestId))
@@ -90,15 +121,7 @@
                  (consistent? reported '(model))
                  (or (eq? (hash-ref raw 'usage 'null) 'null) (hash? (hash-ref raw 'usage)))
                  (let ([choices (hash-ref raw 'choices '())])
-                   (and (list? choices)
-                        (<= (length choices) 1)
-                        (for/and ([choice choices])
-                          (and (hash? choice)
-                               (let ([delta (hash-ref choice 'delta (hasheq))])
-                                 (and (hash? delta)
-                                      (for/and ([key '(content reasoning_content)])
-                                        (define value (hash-ref delta key 'null))
-                                        (or (eq? value 'null) (string? value))))))))))
+                   (and (list? choices) (<= (length choices) 1) (andmap valid-choice? choices))))
       (error 'openai "invalid stream evidence")))
   (define disposition
     (cond

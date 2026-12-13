@@ -173,6 +173,22 @@
                     'completion_tokens_details
                     (hasheq 'reasoning_tokens 10))))
   (define good (list first-frame stop last-frame 'done))
+  (define tool (hasheq 'index 0 'function (hasheq 'arguments "{}")))
+  (define (tool-frame calls)
+    (hasheq 'choices (list (hasheq 'delta (hasheq 'tool_calls calls)))))
+  (fixture (lambda (d)
+             (define trace
+               (list first-frame
+                     (tool-frame (list tool))
+                     (hasheq 'choices (list (hasheq 'finish_reason "tool_calls")))
+                     last-frame
+                     'done))
+             (check-equal? (stream-chunk-delta-tool-call (second (exercise-stream d trace))) tool)))
+  (for ([calls (list (list tool (hash-set tool 'index 1)) tool (list #f) (list (hasheq)) 'null)])
+    (fixture (lambda (d)
+               (check-false (exercise-stream d (cons (tool-frame calls) good)))
+               (check-false (hash-ref (first (rows d)) 'actual))
+               (blocked d))))
   (for ([fault '(setup lazy header reasoning)])
     (fixture
      (lambda (d)
