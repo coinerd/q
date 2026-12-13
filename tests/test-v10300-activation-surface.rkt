@@ -1,6 +1,6 @@
 #lang racket
 
-;; v1.03.00 W2 (#10255): activation surface and C6 acceptance boundary.
+;; W2 (#10255): activation surface and C6 acceptance boundary.
 ;; Every test is deterministic; no provider calls and no network access.
 
 (require rackunit

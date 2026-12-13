@@ -52,7 +52,12 @@
   (let* ([parts (map string->number (string-split s "."))]
          [patch (+ (list-ref parts 2) delta)])
     (string-join (append (map number->string (take parts 2)) (list (number->string patch))) ".")))
-(define V0 (patch-bumped-version q-version -1))
+(define V0
+  (let* ([parts (string-split q-version ".")]
+         [patch (string->number (caddr parts))])
+    (if (> patch 0)
+        (patch-bumped-version q-version -1)
+        (format "~a.~a.99" (car parts) (sub1 (string->number (cadr parts)))))))
 ;; The simulated next version after a bump — deliberately NOT the canonical.
 (define V2 (patch-bumped-version q-version +1))
 
@@ -111,8 +116,7 @@
                  (format "> synchronized to v~a.\n\n" prior-version)))
 
 (define (fixture-changelog version synchronized-version)
-  (string-append (fixture-current-entry version synchronized-version)
-                 (fixture-prior-entry (patch-bumped-version version -1))))
+  (string-append (fixture-current-entry version synchronized-version) (fixture-prior-entry V0)))
 
 (define FROZEN-REGISTER "{\n \"schema\": \"wave-delivery-integrity-register/1\"\n}\n")
 (define FROZEN-REPRO "{\n \"schema\": \"wave-delivery-integrity-reproduction/1\"\n}\n")

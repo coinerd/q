@@ -1,0 +1,68 @@
+{
+ "baseline": "6738dac31edbf828ab20f3d2d0388a1bd55a2db5",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; sha256 binding required",
+  "gate-honesty": "G1-G30 dispositions preserved (G4 NOT MET; G26-G29 PASS; G30 PASS with controlled real-model run recorded missing for v1.02.10); G31-G34 recorded without threshold changes: G31 satisfied as a no-activation disposition, G32 6/6 identity-pinned class-separated records, G33 feature-off byte-identity, G34 read-only derived verification. Evidence classes historical-measured, deterministic-fixture, observational and controlled-real-model are never interchanged; absence is missing.",
+  "merge-evidence": "W0/W1/W2/W5 batched into PR #10259, final head e993ff5483208c6cbc59249dceea522a8c116011, squash-merged to main as 734ce092892d74705cc94ad3a3fd73771a133531; W3 in PR #10260, final head 2739e21cbae7410763be81de1c41fee9010db5b8, squash-merged as 6738dac31edbf828ab20f3d2d0388a1bd55a2db5; both exact heads APPROVED with protected CI 18/18, 0 failed",
+  "publication": "annotated tag v1.03.00 on the qualified release commit after exact-head review, release preflight and protected CI; asset/workflow facts asserted only after observation"
+ },
+ "milestone": 917,
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.03.00",
+ "waves": [
+  {
+   "ci": "W0 evidence register: 194 held-out sessions / 393 files / 716 decoded entries / 0 corrupt lines reused from v1.02.10; C1-C9 call sites and evidence classes recorded; no historical command executed",
+   "head": "e993ff5483208c6cbc59249dceea522a8c116011",
+   "issue": 10253,
+   "merge": "734ce092892d74705cc94ad3a3fd73771a133531",
+   "pr": 10259,
+   "review": "evidence register and activation matrix read as a decision instrument; G1-G30 preserved; no production activation",
+   "wave": "W0"
+  },
+  {
+   "ci": "W1 real-provider harness: 20 deterministic qualification tests green; default provider-factory characterization pins the original scripted path; no provider contacted in qualification",
+   "head": "e993ff5483208c6cbc59249dceea522a8c116011",
+   "issue": 10254,
+   "merge": "734ce092892d74705cc94ad3a3fd73771a133531",
+   "pr": 10259,
+   "review": "exact-head APPROVED after characterization test added; authorization, identity, ceiling and redaction guards retained",
+   "wave": "W1"
+  },
+  {
+   "ci": "W2 activation surface: 9 deterministic tests green; five v1.activation.* keys default #f with explicit session-config precedence; C6 contribution acceptance requires independent verified artifacts",
+   "head": "e993ff5483208c6cbc59249dceea522a8c116011",
+   "issue": 10255,
+   "merge": "734ce092892d74705cc94ad3a3fd73771a133531",
+   "pr": 10259,
+   "review": "C7 deliberately unwired; C5/C9 unchanged; contribution acceptor registered in parameter inventory",
+   "wave": "W2"
+  },
+  {
+   "ci": "W3 bounded controlled campaign: 6 retained identity-pinned records, 0 infra-failures, 0 authorization refusals, 0 ceiling breaches; 68 deterministic qualification tests green at final head",
+   "head": "2739e21cbae7410763be81de1c41fee9010db5b8",
+   "issue": 10256,
+   "merge": "6738dac31edbf828ab20f3d2d0388a1bd55a2db5",
+   "pr": 10260,
+   "review": "final exact head APPROVED; protected CI 18/18; frozen effectiveness bar not met, verdict not-supported",
+   "wave": "W3"
+  },
+  {
+   "ci": "W4 final qualification: focused deterministic tests green; preflight-derived 3/3 PASS; metrics 5/5; release-derived OK; lint alignment PASS; no source change",
+   "head": "6738dac31edbf828ab20f3d2d0388a1bd55a2db5",
+   "issue": 10257,
+   "merge": "6738dac31edbf828ab20f3d2d0388a1bd55a2db5",
+   "pr": 10260,
+   "review": "owner-directed no activation; W3 not-supported accepted; G31-G34 reconciliation recorded in W4-ACTIVATION-DECISION.md",
+   "wave": "W4"
+  },
+  {
+   "ci": "W5 process efficiency: metadata-classification mandatory in lint-all and pre-commit fast checks; read-only derived preflight 3/3 PASS with canonical-only regeneration; 7 deterministic tests green",
+   "head": "e993ff5483208c6cbc59249dceea522a8c116011",
+   "issue": 10258,
+   "merge": "734ce092892d74705cc94ad3a3fd73771a133531",
+   "pr": 10259,
+   "review": "regeneration is canonical-only; no protected policy or workflow weakened",
+   "wave": "W5"
+  }
+ ]
+}

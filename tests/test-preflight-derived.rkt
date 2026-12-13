@@ -5,7 +5,7 @@
 
 #lang racket
 
-;; q/tests/test-preflight-derived.rkt — v1.03.00 W5.
+;; q/tests/test-preflight-derived.rkt — W5 derived-preflight qualification.
 ;; Pins the deterministic classification/reporting contract of
 ;; scripts/preflight-derived.rkt and its structural refusal to mutate in
 ;; --check mode.
