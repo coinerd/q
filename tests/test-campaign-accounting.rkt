@@ -28,6 +28,248 @@
     (check-equal? entered 0)
     (check-exn exn:fail? (lambda () (initialize-campaign! d)))
     (check-equal? (campaign-state d) original)))
+(test-case "a final reasoning subset is counted once; ambiguous or additional charges stay pending"
+  (define u (hasheq 'prompt_tokens 40 'completion_tokens 12 'total_tokens 52))
+  (define (details n)
+    (hash-set u 'completion_tokens_details (hasheq 'reasoning_tokens n)))
+  (for ([usage (list (details 10)
+                     (details 13)
+                     (details -1)
+                     (details 0.5)
+                     (hash-set u 'reasoning_tokens 3)
+                     (hash-remove (details 5) 'total_tokens))]
+        [ok? '(#t #f #f #f #f #f)])
+    (fixture (lambda (d)
+               (define (go)
+                 (call-with-campaign-arm d
+                                         'B
+                                         (lambda (dispatch)
+                                           (dispatch 'retry 100 20 (lambda () (values 'ok usage))))))
+               (if ok?
+                   (check-not-exn go)
+                   (check-exn exn:fail? go))
+               (define row (first (rows d)))
+               (check-equal? (hash-ref row 'actual) (and ok? '(40 12)))
+               (check-equal? (hash-ref row 'reasoning-tokens #f) (and ok? 10))
+               (define totals (campaign-totals (campaign-state d)))
+               (check-equal? (hash-ref totals 'retries) 1)
+               (check-equal? (hash-ref totals 'output-tokens) (if ok? 12 20))
+               (unless ok?
+                 (blocked d))))))
+
+(test-case "a result persistence failure cannot authorize the next arm or replay the first"
+  (fixture (lambda (d)
+             (check-exn exn:fail?
+                        (lambda ()
+                          (call-with-campaign-arm d
+                                                  'B
+                                                  (lambda (dispatch)
+                                                    (request dispatch)
+                                                    (hasheq 'not-json (void))))))
+             (check-equal? (hash-ref (first (rows d)) 'actual) '(100 10))
+             (blocked d))))
+
+(require "../llm/model.rkt"
+         "../llm/provider.rkt"
+         "../llm/openai-compatible.rkt")
+
+;; Physical HTTP, but only to an ephemeral local fixture. No credential lookup,
+;; nonlocal address, provider or historical campaign configuration.
+(define (exercise-stream d trace [fault #f])
+  (define cust (make-custodian))
+  (define cancel? (memq fault '(setup lazy)))
+  (define owner (box #f))
+  (define closed (make-semaphore))
+  (define (interrupt!)
+    (break-thread (unbox owner)))
+  (dynamic-wind
+   void
+   (lambda ()
+     (parameterize ([current-custodian cust])
+       (define listener (tcp-listen 0 1 #t "127.0.0.1"))
+       (define-values (_ port _a _b) (tcp-addresses listener #t))
+       (define endpoint (format "http://127.0.0.1:~a/v1" port))
+       (define captured (box #f))
+       (thread
+        (lambda ()
+          (define-values (in out) (tcp-accept listener))
+          (define bytes
+            (let loop ([n 0])
+              (define h (read-line in 'any))
+              (match (regexp-match #px"(?i:^Content-Length: *([0-9]+))" h)
+                [(list _ v) (loop (string->number v))]
+                [_
+                 (if (equal? h "")
+                     (read-bytes n in)
+                     (loop n))])))
+          (set-box! captured (list (rows d) (bytes->jsexpr bytes)))
+          (cond
+            [(eq? fault 'setup) (interrupt!)]
+            [else
+             (display
+              "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nX-Request-ID: private-id\r\n"
+              out)
+             (when (eq? fault 'header)
+               (display "X-Request-ID: bad id\r\n" out))
+             (display "\r\n" out)
+             (for ([event trace])
+               (fprintf out
+                        "data: ~a\n\n"
+                        (if (symbol? event)
+                            "[DONE]"
+                            (jsexpr->string event))))
+             (flush-output out)])
+          (when cancel?
+            (when (eof-object? (read-byte in))
+              (semaphore-post closed)))
+          (close-output-port out)
+          (close-input-port in)))
+       (define adapter
+         (make-openai-compatible-provider
+          (hash 'api-key "dummy" 'base-url endpoint 'model "wrong-default")
+          #:strict-stream? #t))
+       (define req (make-model-request '() '() (hasheq 'model "glm-5.3-flash" 'max-tokens 20)))
+       (define (start)
+         (set-box! owner (current-thread))
+         (define next (provider-stream adapter req))
+         (if (eq? fault 'lazy)
+             (lambda ()
+               (begin0 (next)
+                 (interrupt!)))
+             next))
+       (define result
+         (with-handlers ([exn:break? (lambda (_) 'cancelled)]
+                         [exn:fail? (lambda (_) #f)])
+           (call-with-campaign-arm d
+                                   'B
+                                   (lambda (dispatch)
+                                     (dispatch 'retry 100 20 start #:stream-endpoint endpoint)))))
+       (when cancel?
+         (check-equal? result 'cancelled)
+         (check-not-false (sync/timeout 2 closed)))
+       (check-not-false (unbox captured))
+       (match-define (list (list ticket) body) (unbox captured))
+       (check-equal? (hash-ref ticket 'reserved) '(100 20))
+       (check-false (hash-ref ticket 'actual))
+       (check-equal? (hash-ref body 'model) "glm-5.3-flash")
+       (check-equal? (hash-ref body 'max_tokens) 20)
+       (check-true (hash-ref body 'stream))
+       (check-true (hash-ref (hash-ref body 'stream_options) 'include_usage))
+       (check-false (hash-has-key? body 'reasoning))
+       result))
+   (lambda () (custodian-shutdown-all cust))))
+
+(test-case "meter a strict loopback stream until DONE; mismatched, partial and uncertain attempts stay reserved"
+  (define first-frame (hasheq 'model "glm-5.3-flash" 'id "private-response" 'usage 'null))
+  (define stop (hasheq 'choices (list (hasheq 'finish_reason "stop"))))
+  (define last-frame
+    (hasheq 'usage
+            (hasheq 'prompt_tokens
+                    40
+                    'completion_tokens
+                    12
+                    'total_tokens
+                    52
+                    'completion_tokens_details
+                    (hasheq 'reasoning_tokens 10))))
+  (define good (list first-frame stop last-frame 'done))
+  (define tool (hasheq 'index 0 'function (hasheq 'arguments "{}")))
+  (define (tool-frame calls)
+    (hasheq 'choices (list (hasheq 'delta (hasheq 'tool_calls calls)))))
+  (fixture (lambda (d)
+             (define trace
+               (list first-frame
+                     (tool-frame (list tool))
+                     (hasheq 'choices (list (hasheq 'finish_reason "tool_calls")))
+                     last-frame
+                     'done))
+             (check-equal? (stream-chunk-delta-tool-call (second (exercise-stream d trace))) tool)))
+  (for ([calls (list (list tool (hash-set tool 'index 1)) tool (list #f) (list (hasheq)) 'null)])
+    (fixture (lambda (d)
+               (check-false (exercise-stream d (cons (tool-frame calls) good)))
+               (check-false (hash-ref (first (rows d)) 'actual))
+               (blocked d))))
+  (for ([fault '(setup lazy header reasoning)])
+    (fixture
+     (lambda (d)
+       (define trace
+         (case fault
+           [(setup lazy) (list first-frame)]
+           [(reasoning)
+            (cons (hasheq 'choices (list (hasheq 'delta (hasheq 'reasoning_content 123)))) good)]
+           [else good]))
+       (check-equal? (exercise-stream d trace fault) (and (memq fault '(setup lazy)) 'cancelled))
+       (check-false (hash-ref (first (rows d)) 'actual))
+       (check-equal? (hash-ref (campaign-totals (campaign-state d)) 'unresolved-output) 20)
+       (blocked d))))
+  (for ([status '("match" "unavailable" "mismatch" "mismatch" "conflict" #f #f #f #f #f #f)]
+        [trace (list good
+                     (cdr good)
+                     (cons (hasheq 'model "other") good)
+                     (list first-frame (hasheq 'model "other") stop last-frame 'done)
+                     (cons (hasheq 'id "other") good)
+                     (cons (hasheq 'request_id "other") good)
+                     (drop-right good 1)
+                     (list first-frame stop 'done)
+                     (list first-frame last-frame 'done)
+                     (list first-frame stop last-frame last-frame 'done)
+                     (list first-frame last-frame stop 'done))])
+    (fixture
+     (lambda (d)
+       (define result (exercise-stream d trace))
+       (define row (first (rows d)))
+       (check-equal? (hash-ref row 'purpose) "retry")
+       (check-equal? (hash-ref row 'identity-disposition #f) status)
+       (when result
+         (check-false (regexp-match? #rx"private-" (format "~s" result))))
+       (check-false (regexp-match? #rx"private-" (jsexpr->string (campaign-state d))))
+       (if (equal? trace good)
+           (begin
+             (check-equal? (hash-ref (stream-chunk-provenance (first result)) 'native-request-id)
+                           "private-id")
+             (check-equal? (hash-ref row 'actual) '(40 12))
+             (check-equal? (hash-ref row 'identity-disposition) "match")
+             (check-equal? (hash-ref row 'reasoning-tokens) 10))
+           (begin
+             (check-false result)
+             (check-false (hash-ref row 'actual))
+             (check-equal? (hash-ref (campaign-totals (campaign-state d)) 'unresolved-output) 20)
+             (blocked d)))))))
+
+(test-case "nonlocal fixture endpoint rejected before ticket or callback"
+  (fixture (lambda (d)
+             (define entered 0)
+             (check-exn #rx"unbounded request"
+                        (lambda ()
+                          (call-with-campaign-arm
+                           d
+                           'B
+                           (lambda (dispatch)
+                             (dispatch 'task
+                                       200
+                                       30
+                                       (lambda () (set! entered (add1 entered)))
+                                       #:stream-endpoint "https://example.invalid/v1")))))
+             (check-equal? entered 0)
+             (check-equal? (rows d) '())
+             (blocked d))))
+
+(test-case "reasoning deltas without inclusive reasoning accounting strand the reservation"
+  (fixture (lambda (d)
+             (define trace
+               (list (hasheq 'model
+                             "glm-5.3-flash"
+                             'choices
+                             (list (hasheq 'delta (hasheq 'reasoning_content "private-thinking"))))
+                     (hasheq 'choices
+                             (list (hasheq 'finish_reason "stop"))
+                             'usage
+                             (hasheq 'prompt_tokens 40 'completion_tokens 12 'total_tokens 52))
+                     'done))
+             (check-false (exercise-stream d trace))
+             (check-false (hash-ref (first (rows d)) 'actual))
+             (blocked d))))
+
 (test-case "serialization failure after dispatch retains actual usage"
   (fixture (lambda (d)
              (check-exn exn:fail?

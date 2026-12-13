@@ -153,8 +153,11 @@
                         '("parse.rkt")
                         '("parse.rkt" "render.rkt"))
                     (lambda (call)
-                      (for/and ([row samples]
-                                [i (in-naturals 7)])
+                      ;; Vary the index independently of the parsed value and call order.
+                      (for*/and ([row samples]
+                                 [i (if parse?
+                                        '(1)
+                                        '(7 1 43))])
                         (define want (cadr row))
                         (if parse?
                             (equal? want (call 'parse (list (car row))))

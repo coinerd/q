@@ -39,7 +39,8 @@
          (only-in "conn-pool.rkt" current-conn-pool pool-acquire! pool-release! pool-send-request!))
 
 ;; Provider constructor
-(provide (contract-out [make-openai-compatible-provider (-> (or/c hash? openai-config?) provider?)]
+(provide (contract-out [make-openai-compatible-provider
+                        (->* ((or/c hash? openai-config?)) (#:strict-stream? boolean?) provider?)]
                        [openai-build-request-body (->* (model-request?) (#:stream? boolean?) hash?)]
                        [openai-parse-response (-> (or/c hash? #f) model-response?)])
          openai-normalize-message
@@ -47,9 +48,9 @@
          openai-wrap-stream-error
          ;; v0.99.84: Stream chunk normalization moved from llm/stream.rkt
          ;; Provider-specific OpenAI wire-format parsing belongs in the adapter.
-         (contract-out [normalize-openai-chunk (-> hash? (or/c stream-chunk? any/c))]
-                       [normalize-openai-chunks
-                        (-> (listof hash?) (listof (or/c stream-chunk? any/c)))]))
+         (contract-out
+          [normalize-openai-chunk (->* (hash?) (#:requested-model (or/c string? #f)) stream-chunk?)]
+          [normalize-openai-chunks (-> (listof hash?) (listof (or/c stream-chunk? any/c)))]))
 
 ;; ============================================================
 ;; Stream chunk normalization (moved from llm/stream.rkt in v0.99.84)
@@ -65,7 +66,82 @@
 ;; normalize-openai-chunk : hash? -> stream-chunk?
 ;; Normalize a single OpenAI-format streaming response object into a stream-chunk.
 ;; Provider-specific: parses choices/delta/content/reasoning_content/tool_calls/usage.
-(define (normalize-openai-chunk raw)
+(define (normalize-openai-chunk raw #:requested-model [requested #f] #:transport [transport (hasheq)])
+  ;; Never fill in missing native data from configuration. The request proof
+  ;; is shared by the frames of one physical response, not by model alias.
+  (define (field key)
+    (define v (hash-ref raw key #f))
+    (and (string? v) (non-empty-string? (string-trim v)) v))
+  (define reported (field 'model))
+  (define response-id (or (field 'id) (field 'responseId)))
+  (define header-id (hash-ref transport 'native-request-id #f))
+  (define request-id (or (field 'request_id) (field 'requestId) header-id))
+  ;; Unlike a non-streaming response, an individual frame may have only
+  ;; a model, only an id, or neither. Preserve each fact independently.
+  (when (hash-ref transport 'strict? #f)
+    (define (consistent? expected keys)
+      (for/and ([k keys]
+                #:when (hash-has-key? raw k))
+        (and (field k) (equal? expected (field k)))))
+    ;; The normalized contract carries only one tool delta per frame. Never
+    ;; settle strict evidence after silently projecting away extra output.
+    (define (valid-tool-deltas? calls)
+      (match calls
+        ['() #t]
+        [(list (? hash? call))
+         (define f (hash-ref call 'function #f))
+         (and (exact-nonnegative-integer? (hash-ref call 'index #f))
+              (equal? (hash-ref call 'type "function") "function")
+              (string? (hash-ref call 'id ""))
+              (hash? f)
+              (or (hash-has-key? f 'name) (hash-has-key? f 'arguments))
+              (string? (hash-ref f 'name ""))
+              (string? (hash-ref f 'arguments "")))]
+        [_ #f]))
+    (define (valid-choice? choice)
+      (and (hash? choice)
+           (equal? (hash-ref choice 'index 0) 0)
+           (for/and ([k (in-hash-keys choice)])
+             (memq k '(index finish_reason delta)))
+           (let ([delta (hash-ref choice 'delta (hasheq))]
+                 [finish (hash-ref choice 'finish_reason 'null)])
+             (and (or (eq? finish 'null) (string? finish))
+                  (hash? delta)
+                  (equal? (hash-ref delta 'role "assistant") "assistant")
+                  (for/and ([k (in-hash-keys delta)])
+                    (memq k '(role content reasoning_content tool_calls)))
+                  (valid-tool-deltas? (hash-ref delta 'tool_calls '()))
+                  (for/and ([key '(content reasoning_content)])
+                    (define value (hash-ref delta key 'null))
+                    (or (eq? value 'null) (string? value)))))))
+    (unless (and (not (hash-has-key? raw 'error))
+                 (or (not header-id) (equal? request-id header-id))
+                 (consistent? request-id '(request_id requestId))
+                 (consistent? response-id '(id responseId))
+                 (consistent? reported '(model))
+                 (or (eq? (hash-ref raw 'usage 'null) 'null) (hash? (hash-ref raw 'usage)))
+                 (let ([choices (hash-ref raw 'choices '())])
+                   (and (list? choices) (<= (length choices) 1) (andmap valid-choice? choices))))
+      (error 'openai "invalid stream evidence")))
+  (define disposition
+    (cond
+      [(not (and reported requested)) "unavailable"]
+      [(string=? requested reported) "match"]
+      [else "mismatch"]))
+  (define provenance
+    (hash-set* transport
+               'adapter
+               "openai-compatible"
+               'requested-model
+               requested
+               'native-model
+               reported
+               'native-response-id
+               response-id
+               'native-request-id
+               request-id
+               'identity-disposition
+               disposition))
   (define choices (hash-ref raw 'choices '()))
   ;; DeepSeek and some other OpenAI-compatible endpoints emit "usage": null on
   ;; intermediate streaming chunks (only the final chunk carries a usage hash).
@@ -111,7 +187,8 @@
                      usage
                      (and (string? finish-reason) #t)
                      #:delta-thinking delta-thinking
-                     #:finish-reason finish-reason))
+                     #:finish-reason finish-reason
+                     #:provenance provenance))
 
 ;; ============================================================
 ;; OpenAI Config struct (T2-4)
@@ -334,7 +411,29 @@
 ;; Provider constructor
 ;; ============================================================
 
-(define (make-openai-compatible-provider config)
+;; http-sendrecv returns header lines; the pooled path returns pairs. Only
+;; the request correlation field crosses this boundary, never the headers.
+(define (stream-request-id headers strict?)
+  (for/fold ([seen #f]) ([h headers])
+    (define line
+      (if (pair? h)
+          (bytes-append (car h) #":" (cdr h))
+          h))
+    (when (and strict?
+               (bytes? line)
+               (regexp-match? #px#"(?i:^[ \t]*x-request-id)(?:[ \t:]|$)" line)
+               (or (regexp-match? #rx#"," line)
+                   (not (regexp-match? #px#"(?i:^x-request-id:)[ \t]*[!-~]+[ \t]*$" line))))
+      (error 'openai "malformed request id"))
+    (match (and (bytes? line) (regexp-match #px#"(?i:^x-request-id:)[ \t]*([^ \t\r\n]+)[ \t]*$" line))
+      [(list _ id)
+       (define value (bytes->string/utf-8 id #\?))
+       (when (and strict? seen (not (equal? value seen)))
+         (error 'openai "ambiguous request id"))
+       value]
+      [_ seen])))
+
+(define (make-openai-compatible-provider config #:strict-stream? [strict? #f])
   (define cfg
     (if (openai-config? config)
         config
@@ -501,11 +600,29 @@
       (when (>= status-code 300)
         (define err-body (read-response-body/timeout response-port))
         (check-provider-status! "OpenAI" status-line err-body))
-      (values response-port policy cleanup-response!)))
+      ;; The body, not the configured default, is authoritative. Never retain
+      ;; URL credentials, a query, fragment, raw request or response headers.
+      (define endpoint
+        (and (not (url-user uri))
+             (null? (url-query uri))
+             (not (url-fragment uri))
+             (string-trim base-url "/")))
+      (define transport
+        (hasheq 'endpoint
+                endpoint
+                'q-request-id
+                (gen-q-request-id)
+                'native-request-id
+                (stream-request-id response-headers strict?)
+                'max-tokens
+                (hash-ref body 'max_tokens #f)
+                'strict?
+                strict?))
+      (values response-port policy cleanup-response! stream-model-name transport)))
 
   (define (stream req)
     (define _stream-t0 (current-inexact-milliseconds))
-    (define-values (response-port policy cleanup-thunk)
+    (define-values (response-port policy cleanup-thunk requested transport)
       (with-handlers ([exn:fail? (lambda (e)
                                    (if (provider-error? e)
                                        (raise e)
@@ -536,12 +653,15 @@
      void
      (lambda ()
        (define gen
-         (stream-sse-events response-port
-                            (lambda (parsed) (list (normalize-openai-chunk parsed)))
-                            #:initial-timeout (request-network-policy-initial-idle-secs policy)
-                            #:thinking-timeout (request-network-policy-thinking-idle-secs policy)
-                            #:stream-timeout (request-network-policy-content-idle-secs policy)
-                            #:max-total-timeout (request-network-policy-stream-total-secs policy)))
+         (stream-sse-events
+          response-port
+          (lambda (parsed)
+            (list (normalize-openai-chunk parsed #:requested-model requested #:transport transport)))
+          #:strict? strict?
+          #:initial-timeout (request-network-policy-initial-idle-secs policy)
+          #:thinking-timeout (request-network-policy-thinking-idle-secs policy)
+          #:stream-timeout (request-network-policy-content-idle-secs policy)
+          #:max-total-timeout (request-network-policy-stream-total-secs policy)))
        ;; Own the response port for the complete lifetime of the lazy generator.
        ;; close-port-after-stream preserves the port across yields and also closes
        ;; it when a consumer abandons and collects the returned generator.

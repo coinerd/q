@@ -112,13 +112,32 @@
 (struct stream-chunk (delta-text delta-tool-call delta-thinking usage done? finish-reason)
   #:transparent)
 
+;; Preserve the public six-field constructor, match patterns and plain chunks.
+;; Transport provenance is separate from usage, including on text-only frames.
+(struct attributed-chunk stream-chunk (provenance)
+  #:transparent
+  #:property prop:custom-write
+  (lambda (_ out _mode) (display "#<stream-chunk>" out)))
+(provide stream-chunk-provenance)
+(define (stream-chunk-provenance c)
+  (and (attributed-chunk? c) (attributed-chunk-provenance c)))
+
 (define (make-stream-chunk delta-text
                            delta-tool-call
                            usage
                            done?
                            #:delta-thinking [delta-thinking #f]
-                           #:finish-reason [finish-reason #f])
-  (stream-chunk delta-text delta-tool-call delta-thinking usage done? finish-reason))
+                           #:finish-reason [finish-reason #f]
+                           #:provenance [provenance #f])
+  (if provenance
+      (attributed-chunk delta-text
+                        delta-tool-call
+                        delta-thinking
+                        usage
+                        done?
+                        finish-reason
+                        provenance)
+      (stream-chunk delta-text delta-tool-call delta-thinking usage done? finish-reason)))
 
 ;; ============================================================
 ;; tool-call-intent — unified AST for provider tool-call data
@@ -207,7 +226,9 @@
                        [jsexpr->model-response (-> hash? model-response?)]
                        [make-stream-chunk
                         (->* ((or/c string? #f) (or/c hash? #f) (or/c hash? #f) boolean?)
-                             (#:delta-thinking (or/c string? #f) #:finish-reason finish-reason/c)
+                             (#:delta-thinking (or/c string? #f)
+                                               #:finish-reason finish-reason/c
+                                               #:provenance (or/c hash? #f))
                              stream-chunk?)]
                        [make-tool-call-intent (-> string? string? hash? tool-call-intent?)]
                        [tool-call-intent->hash (-> tool-call-intent? hash?)]

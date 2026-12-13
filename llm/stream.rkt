@@ -15,7 +15,8 @@
          "model.rkt"
          "request-policy.rkt"
          racket/port
-         racket/match)
+         racket/match
+         (only-in "../util/json/strict-json.rkt" strict-json-read))
 
 ;; Accumulator for partial tool-call deltas (I-09)
 (struct tool-call-accum (id name arguments) #:transparent)
@@ -29,11 +30,12 @@
                        [accumulate-tool-call-deltas (-> list? (listof hash?))]
                        [stream-sse-events
                         (->* (input-port? procedure?)
-                             (#:initial-timeout positive?
-                                                #:stream-timeout positive?
-                                                #:thinking-timeout positive?
-                                                #:max-total-timeout positive?
-                                                #:peer-close-probe-secs positive?)
+                             (#:strict? boolean?
+                                        #:initial-timeout positive?
+                                        #:stream-timeout positive?
+                                        #:thinking-timeout positive?
+                                        #:max-total-timeout positive?
+                                        #:peer-close-probe-secs positive?)
                              generator?)]
                        [close-port-after-stream
                         (->* (generator? input-port?) (#:cleanup procedure?) generator?)]
@@ -349,11 +351,19 @@
 ;; parse-sse-line : string? -> (or/c hash? 'done #f)
 ;; Parse one SSE line. Returns jsexpr hash for "data: ..." lines,
 ;; 'done for [DONE], #f for empty lines, comments, or malformed data.
-(define (parse-sse-line line)
+(define (parse-sse-line line [strict? #f])
   (define data-str (parse-sse-data-line line))
   (cond
     [(not data-str) #f]
     [(sse-done? data-str) 'done]
+    [strict?
+     ;; Do not leak data in parse diagnostics or skip ambiguous evidence.
+     (define parsed
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         ;; Validate the restricted fixture grammar (unique decoded keys,
+         ;; safe integers only) before decoding with canonical symbol keys.
+         (and (hash? (strict-json-read data-str)) (string->jsexpr data-str))))
+     (or parsed (error 'stream-sse-events "malformed data"))]
     [else
      (with-handlers ([exn:fail? (lambda (e)
                                   (log-warning (format "llm/stream: parse error: ~a" (exn-message e)))
@@ -488,6 +498,7 @@
 
 (define (stream-sse-events port
                            event->chunks
+                           #:strict? [strict? #f]
                            #:initial-timeout [initial-secs http-read-timeout-default]
                            #:stream-timeout [stream-secs http-stream-timeout-default]
                            #:thinking-timeout [thinking-secs stream-secs]
@@ -564,7 +575,10 @@
        (if (and (> len 0) (= (bytes-ref raw (sub1 len)) 13))
            (subbytes raw 0 (sub1 len))
            raw))
-     (with-handlers ([exn:fail? (lambda (_e) (bytes->string/latin-1 stripped))])
+     (with-handlers ([exn:fail? (lambda (_e)
+                                  (if strict?
+                                      (error 'stream-sse-events "malformed UTF-8")
+                                      (bytes->string/latin-1 stripped)))])
        (bytes->string/utf-8 stripped)))
    ;; Pop the next complete line from pending bytes, or #f.
    (define (pending-line!)
@@ -742,10 +756,13 @@
                 received-any-data?
                 (phase-from-state received-any-data? seen-content?)
                 content-chars))]
-       [(eof-object? line) (yield #f)]
+       [(eof-object? line)
+        (when strict?
+          (error 'stream-sse-events "incomplete stream"))
+        (yield #f)]
        [else
         (define is-heartbeat? (sse-comment-line? line))
-        (define parsed (parse-sse-line line))
+        (define parsed (parse-sse-line line strict?))
         (cond
           [(eq? parsed 'done) (yield #f)]
           [(hash? parsed)

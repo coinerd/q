@@ -73,10 +73,16 @@
       parse)
      (check-true (passes? 'parser))
      (check-false (passes? 'renderer))
-     (display-to-file
-      (string-append "#lang racket/base\n(require \"parse.rkt\") (provide render) "
-                     "(define (render i x) (and (parse x) (format \"~a. ~a\" i (parse x))))")
-      (build-path d "render.rkt"))
+     (define (renderer! source)
+       (display-to-file (string-append "#lang racket/base\n(require \"parse.rkt\") (provide render) "
+                                       source)
+                        (build-path d "render.rkt")
+                        #:exists 'truncate))
+     ;; A counter starting at 7 is not the supplied index.
+     (renderer!
+      "(define n 6) (define (render i x) (set! n (add1 n)) (and (parse x) (format \"~a. ~a\" n (parse x))))")
+     (check-false (passes? 'renderer))
+     (renderer! "(define (render i x) (and (parse x) (format \"~a. ~a\" i (parse x))))")
      (check-true (passes? 'renderer))
      (display-to-file "#lang racket/base\n(provide parse) (define (parse x) x)"
                       parse
