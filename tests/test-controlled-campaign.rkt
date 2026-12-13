@@ -108,36 +108,36 @@
         (close-session! sess)
         (remove-mission-dirs project sessions)))))
 
+(require "../benchmarks/eval/campaign-accounting.rkt")
 (define campaign-tests
-  (test-suite "campaign driver with scripted provider"
-    (test-case "smoke runs A1 then A3 and keeps one controlled evidence class"
-      (define scripted-cfg (hash-set* cfg 'provider-name "glm-5.3-flash" 'model "glm-5.3-flash"))
-      (define result
-        (run-campaign #:config scripted-cfg
-                      #:stage 'smoke
-                      #:repo-dir repo
-                      #:authorize? #t
-                      #:producer (scripted-builder "glm-5.3-flash")))
-      (check-equal? (hash-ref result 'requested-runs) 2)
-      (check-equal? (hash-ref result 'completed-runs) 2)
-      (check-equal? (hash-ref result 'arms) '("a1" "a3"))
-      (check-false (hash-ref result 'abort))
-      (define aggregate (hash-ref result 'aggregate))
-      (check-equal? (hash-ref aggregate 'evidence-class) 'controlled-real-model)
-      (check-equal? (hash-ref aggregate 'rounds) 2)
-      (check-not-exn (lambda () (with-output-to-string (lambda () (write-json (jsonable result)))))))
-    (test-case "pilot can be capped to the owner-directed minimal run count"
-      (define scripted-cfg (hash-set* cfg 'provider-name "glm-5.3-flash" 'model "glm-5.3-flash"))
-      (define result
-        (run-campaign #:config scripted-cfg
-                      #:stage 'pilot
-                      #:repo-dir repo
-                      #:authorize? #t
-                      #:max-runs 4
-                      #:producer (scripted-builder "glm-5.3-flash")))
-      (check-equal? (hash-ref result 'requested-runs) 4)
-      (check-equal? (hash-ref result 'completed-runs) 4)
-      (check-false (hash-ref result 'abort)))))
+  (test-suite "v2 campaign"
+    (test-case "closed historical CLI cannot dispatch with old authorization"
+      (check-exn exn:fail? (lambda () (run-campaign #:config cfg #:authorize? #t))))
+    (test-case "scripted smoke is accounted and redacted, never real evidence"
+      (for ([task '(bug-fix feature refactor diagnose)])
+        (define d (make-temporary-file "q-smoke~a" 'directory))
+        (file-or-directory-permissions d #o700)
+        (dynamic-wind
+         void
+         (lambda ()
+           (initialize-campaign! d)
+           (define result (run-campaign #:root d #:stage 'smoke #:task task #:repo-dir repo))
+           (check-equal? (hash-ref result 'evidence-class) "deterministic-fixture")
+           (check-equal? (hash-ref (hash-ref result 'totals) 'unresolved) 0)
+           (check-equal? (map (lambda (r) (hash-ref r 'arm)) (hash-ref result 'records)) '("B" "T"))
+           (for ([row (hash-ref result 'records)])
+             (check-true (hash-ref row 'verified) (symbol->string task))
+             (define economy (hash-ref row 'economy))
+             (check-true (hash-ref economy 'complete))
+             (check-true (positive? (hash-ref economy 'product-changes)))
+             (check-equal? (hash-ref economy 'independent-checks) (if (eq? task 'feature) 2 1))
+             (when (eq? task 'bug-fix)
+               (check-equal? (hash-ref (hash-ref result 'totals) 'provider-quota) 8)
+               (check-equal? (hash-ref economy 'bash-starts) 1)))
+           (check-false (regexp-match? #rx"final-text|preview|abandoned-work|src/"
+                                       (jsexpr->string result)))
+           (check-exn exn:fail? (lambda () (run-campaign #:root d #:repo-dir repo))))
+         (lambda () (delete-directory/files d)))))))
 
 (run-tests (test-suite "controlled campaign"
              frozen-config-tests

@@ -65,7 +65,12 @@
 ;; v1.03.00 W1: provider-factory seam. The default factory reproduces the
 ;; original scripted-provider path exactly; controlled real-model runs inject
 ;; a factory that returns a wrapped real provider impl plus its accounting.
-(provide current-provider-factory
+;; Eval-only hooks. No new runtime event payloads, and no policy decisions.
+(define current-mission-boundary (make-parameter void))
+(define current-mission-retry (make-parameter void))
+(provide current-mission-boundary
+         current-mission-retry
+         current-provider-factory
          current-mission-config-extras
          provider-accounting-records
          provider-accounting-input-tokens
@@ -82,6 +87,10 @@
   (define (tap evt)
     (when (event? evt)
       (define name (event-event evt))
+      (when (equal? name "auto-retry.start")
+        (define payload (event-payload evt))
+        ((current-mission-retry)
+         (and (hash? payload) (hash-ref payload 'errorType (hash-ref payload 'error-type #f)))))
       (when (member name
                     '("tool.execution.started" "tool.execution.completed"
                                                "tool.execution.correlated-completed"
@@ -330,6 +339,7 @@
   (when (mission-spec-parallel? spec)
     (define sess (runtime-rt-session rt-open))
     (guarded-set-config! sess (dict-set (agent-session-config sess) 'parallel-tools #t)))
+  ((current-mission-boundary) 'opened (runtime-rt-session rt-open) project)
   (define init-ms (- (current-inexact-milliseconds) init-start))
   (define info (make-hasheq))
   (hash-set! info 'provider provider-accounting)
@@ -418,7 +428,12 @@
       (define r-start (current-inexact-milliseconds))
       (unless (string? sid)
         (error 'run-mission/checkout "resume workload: no session id captured"))
+      ((current-mission-boundary) 'closed (runtime-rt-session rt-cur) project)
       (define rt-resumed (open-session rt-cur sid))
+      (define resumed (runtime-rt-session rt-resumed))
+      (for ([(key value) (in-hash (current-mission-config-extras))])
+        (guarded-set-config! resumed (dict-set (agent-session-config resumed) key value)))
+      ((current-mission-boundary) 'reopened resumed project)
       (hash-set! (unbox rtd) 'rt rt-resumed)
       (hash-set! (unbox rtd) 'resume-ms (- (current-inexact-milliseconds) r-start))))
 

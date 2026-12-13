@@ -50,8 +50,10 @@
                   model-response-stop-reason
                   stream-chunk?
                   stream-chunk-usage)
-         (only-in "../../runtime/provider/provider-factory.rkt" create-provider-for-name)
-         (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key)
+         "economy.rkt"
+         (only-in "../../tools/scheduler-execution.rkt" current-committed-tool-observer)
+         (only-in "../mission/runner.rkt" current-mission-retry)
+         (only-in "coding.rkt" behavioral-coding-task)
          (only-in "../../tools/permission-gate.rkt"
                   permission-config?
                   permission-config-policy-mode
@@ -527,19 +529,10 @@
                                      #:max-tokens [max-tokens #f]
                                      #:credential-name [credential-name #f])
   (authorize-controlled-run! cfg)
-  (define ident (controlled-config-identity cfg))
-  (define name (controlled-identity-effective-provider ident))
-  (define model (controlled-identity-effective-model ident))
+  ;; The v1.03.00 authorization is closed. Even an old CLI or a caller
+  ;; holding its config cannot turn a fixture reservation into network I/O.
   (lambda (_spec _project _sessions)
-    ;; A credential may be stored under a config alias (for example
-    ;; glm-5.3-flash) while the adapter reports its own provider name.
-    (define cred
-      (lookup-credential (or credential-name name)
-                         provider-config
-                         #:project-dir (or project-dir (current-directory))))
-    (unless cred
-      (raise-controlled! 'credential-missing (format "no credential for ~a" name) name))
-    (create-provider-for-name name base-url (credential-api-key cred) model max-tokens)))
+    (raise-controlled! 'authorization-required "live campaign closed" #f)))
 
 ;; ------------------------------------------------------------
 ;; Redaction and reproducible manifest
@@ -907,8 +900,13 @@
   (unless (coding-task? task)
     (raise-controlled! 'bad-task "expected a frozen coding-task" #f))
   (authorize-controlled-run! cfg)
+  (set! task (behavioral-coding-task (coding-task-id task)))
   (define dirs-box (box #f))
-  (define factory (make-controlled-provider-factory cfg make-impl #:dirs-box dirs-box))
+  (define-values (observe report) (make-economy dir))
+  (define retries '())
+  (define (factory spec project sessions)
+    (set!-values (observe report) (make-economy project))
+    ((make-controlled-provider-factory cfg make-impl #:dirs-box dirs-box) spec project sessions))
   (define caught (box #f))
   (define-values (metrics project sessions runtimes)
     (with-handlers ([exn:fail:controlled-run? (lambda (e)
@@ -917,7 +915,11 @@
                                                 (when d
                                                   (remove-mission-dirs (car d) (cdr d)))
                                                 (values #f #f #f '()))])
-      (parameterize ([current-provider-factory factory])
+      (parameterize ([current-provider-factory factory]
+                     [current-committed-tool-observer (lambda (name args) (observe name args))]
+                     [current-mission-retry (lambda (r)
+                                              (when (< (length retries) 17)
+                                                (set! retries (cons r retries))))])
         (run-mission/checkout (coding-task-spec task) round #:keep-dirs? #t))))
   (define infra-exn (unbox caught))
   (define events (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
@@ -925,10 +927,21 @@
     (if (pair? runtimes)
         (hash-ref (unbox (car runtimes)) 'provider)
         #f))
+  (define retries* (reverse retries))
+  (define ops (hash-ref (report '() retries*) 'operations))
   (define checks
-    (if (path? project)
-        (task-check-results task project)
-        '()))
+    (cond
+      [(not (path? project)) '()]
+      [else
+       (define results (task-check-results task project))
+       (if (eq? (coding-task-id task) 'feature)
+           (let* ([first-op (and (pair? ops) (car ops))]
+                  [ok? (and first-op
+                            (equal? (hash-ref first-op 'tool) "read")
+                            (equal? (hash-ref first-op 'target) "app")
+                            (not (hash-ref first-op 'failed)))])
+             (cons (hasheq 'label 'read-first 'ok? ok? 'result (if ok? 'pass 'fail)) results))
+           results)]))
   (define record
     (build-controlled-record task
                              round
@@ -946,4 +959,21 @@
   (when (path? project)
     (remove-mission-dirs project sessions))
   ;; Rebuild the record with the caller's repo dir in the manifest.
-  (hash-set record 'manifest (build-execution-manifest cfg #:repo-dir dir)))
+  (define economy (report checks retries*))
+  (hash-set* record
+             'manifest
+             (build-execution-manifest cfg #:repo-dir dir)
+             'economy
+             (hash-set* economy
+                        'correlated-completions
+                        (hash-ref record 'useful-progress)
+                        'bash-starts
+                        (hash-ref record 'verification-attempts)
+                        'excess-mutation-starts
+                        (hash-ref record 'abandoned-work)
+                        'reused-call-ids
+                        (hash-ref record 'repeated-ineffective-tool-calls)
+                        'complete
+                        (and (hash-ref economy 'complete)
+                             (pair? checks)
+                             (= (length ops) (length (started-tool-events events)))))))

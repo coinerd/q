@@ -75,7 +75,12 @@
                   preflight-entry-error-message
                   safe-mode-invocation-denial))
 
-(provide tool-pre-hook-payload
+(require (only-in "../util/tool/tool-types.rkt" tool-result-is-error?))
+;; Trusted, opt-in measurement at the only boundary with the validated,
+;; approved invocation. Never publish arguments on the event bus.
+(define current-committed-tool-observer (make-parameter #f))
+(provide current-committed-tool-observer
+         tool-pre-hook-payload
          tool-pre-hook-payload?
          tool-pre-hook-payload-tool-name
          tool-pre-hook-payload-args
@@ -310,6 +315,17 @@
            ;; is missing or not a permission-config, execution is refused.
            (define perm-cfg (exec-context-permission-config exec-ctx))
            (define (execute-committed-invocation)
+             (define observer (current-committed-tool-observer))
+             (define finish
+               (and observer
+                    (with-handlers ([exn:fail? (lambda (_) #f)])
+                      (observer tc-name final-args))))
+             (define result (execute-approved-tool))
+             (when finish
+               (with-handlers ([exn:fail? void])
+                 (finish (tool-result-is-error? result))))
+             result)
+           (define (execute-approved-tool)
              ;; R-03/R-22: Use tool-dangerous? metadata instead of hardcoded list.
              ;; final-args is the exact immutable object approved above.
              (define exec-result
