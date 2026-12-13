@@ -1,0 +1,80 @@
+{
+ "baseline": "e397279ddf1714403b09e8aa60a8eecb7dc07edc",
+ "checks": {
+  "gate-honesty": "G1-G34 preserved. No new live data. Success is workflow conclusion only; skipped checks are not passes.",
+  "review": "Independent review of implementation heads, not release approval. Merge trees compared to reviewed heads."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "9347e71fbdc09acf68dc2a9e3930250a681334a1",
+   "merged-tree-id": "81cf02a3051cf913a41ae88f25c903449eb9d5d2",
+   "pr": 10267,
+   "protected-ci": 49129147205,
+   "reviewed": "75eeb2de4f3896eb16b5155c02f6726b38de38fc"
+  },
+  {
+   "conclusion": "success",
+   "merge": "fce247afed9e83d2b049cbd726c6ccff53a464f2",
+   "merged-tree-id": "0bda950a912c2017ececd5912e7a23e5a3557cf8",
+   "pr": 10268,
+   "protected-ci": 49138572084,
+   "reviewed": "6ceab3aad480f3644a59f17aec6cb9b2d5cb1e08"
+  },
+  {
+   "conclusion": "success",
+   "merge": "3976f04f4cef1e30ec9a4f7a606ab7dba8f2bee1",
+   "merged-tree-id": "266507eafec8a427ecf34e3e01431957b6c41f0f",
+   "pr": 10269,
+   "protected-ci": 49146971300,
+   "reviewed": "9e16d18f018011a32b9240ea1a5e08d49afde945"
+  }
+ ],
+ "milestone": 918,
+ "plan": "91aa8bb1eca50b2e27cfb1d105eef14e6aeac0e3af9f60526db0ade51cf07932",
+ "recorded-head": "3976f04f4cef1e30ec9a4f7a606ab7dba8f2bee1",
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.03.01",
+ "waves": [
+  {
+   "disposition": "Historical reconciliation only: six retained records, one missing smoke envelope. Pilot 2.15x not-supported. $6.82329 conservative exposure / $1.82329 potential excess unresolved, not confirmed overbilling.",
+   "issue": 10262,
+   "prs": [
+    10267
+   ],
+   "wave": "W0"
+  },
+  {
+   "disposition": "Accepted offline only: sealed one-use arms, pre-send reservations, physical attempts and retries, usage and streaming identity checks. Test owners: test-campaign-accounting, test-openai-compatible, test-stream, test-economy. No account or remote enforcement claim.",
+   "issue": 10263,
+   "prs": [
+    10267,
+    10268,
+    10269
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Accepted offline only: corrected behavioral oracles, fresh independent verification and scoped SDK C1 restart. Test owners: test-behavioral-oracle, test-controlled-campaign, test-c1-restart. C2-C9 mechanisms are not paired treatment evidence.",
+   "issue": 10264,
+   "prs": [
+    10267,
+    10268,
+    10269
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "NOT RUN. No live campaign calls or campaign expenditure. Missing q permission and account bounds. No new effectiveness evidence or default promotion. Deferrals: #10270.",
+   "issue": 10265,
+   "prs": [],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Owner narrowed release to Measurement Integrity & Evaluation Reliability. See docs/reports/offline-qualification-v1.03.01.md for rollback, security and capability decisions. Release gates recorded separately after observation.",
+   "issue": 10266,
+   "prs": [],
+   "wave": "W4"
+  }
+ ]
+}

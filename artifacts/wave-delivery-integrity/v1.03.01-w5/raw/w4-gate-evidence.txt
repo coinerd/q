@@ -1,0 +1,1 @@
+v1.03.01 W4 #10266: Owner narrowed release to Measurement Integrity & Evaluation Reliability. See docs/reports/offline-qualification-v1.03.01.md for rollback, security and capability decisions. Release gates recorded separately after observation.

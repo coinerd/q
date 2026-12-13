@@ -1,0 +1,5 @@
+v1.03.01 W1 #10263: Accepted offline only: sealed one-use arms, pre-send reservations, physical attempts and retries, usage and streaming identity checks. Test owners: test-campaign-accounting, test-openai-compatible, test-stream, test-economy. No account or remote enforcement claim.
+v1.03.01 W2 #10264: Accepted offline only: corrected behavioral oracles, fresh independent verification and scoped SDK C1 restart. Test owners: test-behavioral-oracle, test-controlled-campaign, test-c1-restart. C2-C9 mechanisms are not paired treatment evidence.
+PR #10267 protected CI 49129147205 success at 75eeb2de4f3896eb16b5155c02f6726b38de38fc; merged 9347e71fbdc09acf68dc2a9e3930250a681334a1.
+PR #10268 protected CI 49138572084 success at 6ceab3aad480f3644a59f17aec6cb9b2d5cb1e08; merged fce247afed9e83d2b049cbd726c6ccff53a464f2.
+PR #10269 protected CI 49146971300 success at 9e16d18f018011a32b9240ea1a5e08d49afde945; merged 3976f04f4cef1e30ec9a4f7a606ab7dba8f2bee1.

@@ -1,3 +1,58 @@
+## v1.03.01 — 2026-12-13
+
+Released 2026-12-13.
+
+> **Measurement Integrity & Evaluation Reliability** (milestone #918).
+> Activated for offline evaluation: independent behavioral checks, bounded
+> accounting and a deterministic restart workload. **Not activated**: live
+> campaigns, new scheduler policies or any feature default.
+
+### User-Visible Changes
+
+- Coding evaluations check behavior rather than matching one implementation.
+  The runner tests fresh snapshots independently, including parser behavior
+  after restart and integration with a numbered renderer. Alternative valid
+  solutions can pass; stale results and placeholders cannot stand in for tests.
+- Evaluation records distinguish requests, retries, tool operations, changed
+  products and verified milestones. A tool start is not progress, and a
+  repeated operation alone is not proof of waste.
+- The bounded C1 fixture closes and reopens the same SDK session in separate
+  baseline and treatment workspaces. Both retain ordinary history. Only the
+  treatment delivers the task-ledger checkpoint. This tests delivery, not
+  whether a real model uses it.
+
+### Breaking / Behavior Changes
+
+- The historical campaign entry point remains closed. Strict offline streams
+  preserve requested and native provider identity separately. Missing or
+  conflicting evidence stops the attempt instead of assuming a match.
+- The loopback workload reserves capacity durably before a direct HTTP send.
+  Uncertain usage keeps the reservation outstanding. Physical attempts are
+  not subscription credits, and reference prices are not account charges.
+
+### Migration Notes
+
+No settings migration is required. Existing feature defaults are unchanged.
+Keep previous results separate from the corrected evaluations; do not rescore
+historical runs or reuse their authorizations.
+
+### Testing
+
+Deterministic tests exercise the production streaming adapter with a local
+peer, interruption and replay refusal, restricted product writes, protected
+file denials and independent sandbox checks. See the [offline qualification
+report](https://github.com/coinerd/q/blob/v1.03.01/docs/reports/offline-qualification-v1.03.01.md).
+
+### Operational / Release
+
+W3 **NOT RUN**: zero live campaign calls and zero campaign expenditure.
+Z.ai authorization for q and account-specific quota and billing bounds remain
+unverified. There is no new real-model effectiveness or efficiency evidence.
+Live enforcement and broader worker and workload qualification are deferred
+to #10270. The earlier $6.82329 conservative exposure and $1.82329 potential
+excess remain unresolved, not confirmed overbilling. G1–G34 and prior
+evidence dispositions are unchanged.
+
 ## v1.03.00 — 2026-12-13
 
 Released 2026-12-13.

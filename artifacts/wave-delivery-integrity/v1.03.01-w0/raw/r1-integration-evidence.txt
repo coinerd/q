@@ -1,0 +1,3 @@
+v1.03.01 W0 #10262: Historical reconciliation only: six retained records, one missing smoke envelope. Pilot 2.15x not-supported. $6.82329 conservative exposure / $1.82329 potential excess unresolved, not confirmed overbilling.
+v1.03.01 W4 #10266: Owner narrowed release to Measurement Integrity & Evaluation Reliability. See docs/reports/offline-qualification-v1.03.01.md for rollback, security and capability decisions. Release gates recorded separately after observation.
+Positive direct loopback fixture per arm: seven POSTs, seven assemblies and completions, 2800/350 synthetic tokens, three independent checks passed. Only treatment receives C1 checkpoint. Deterministic substitute, not model evidence.
