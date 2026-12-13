@@ -40,7 +40,10 @@
 
 ;; Provider constructor
 (provide (contract-out [make-openai-compatible-provider
-                        (->* ((or/c hash? openai-config?)) (#:strict-stream? boolean?) provider?)]
+                        (->* ((or/c hash? openai-config?))
+                             (#:strict-stream? boolean?
+                                               #:before-stream-send (-> string? bytes? string? void?))
+                             provider?)]
                        [openai-build-request-body (->* (model-request?) (#:stream? boolean?) hash?)]
                        [openai-parse-response (-> (or/c hash? #f) model-response?)])
          openai-normalize-message
@@ -433,7 +436,11 @@
        value]
       [_ seen])))
 
-(define (make-openai-compatible-provider config #:strict-stream? [strict? #f])
+(define (make-openai-compatible-provider config
+                                         #:strict-stream? [strict? #f]
+                                         #:before-stream-send [permit! #f])
+  (when (and permit! (not strict?))
+    (error 'openai "send permit requires strict streaming"))
   (define cfg
     (if (openai-config? config)
         config
@@ -458,6 +465,8 @@
     (make-model-request (model-request-messages req) (model-request-tools req) with-max-tokens))
 
   (define (send req)
+    (when permit!
+      (error 'openai "nonstream unavailable with physical permit"))
     (define req-with-model (ensure-model-settings req))
     (define body (openai-build-request-body req-with-model))
     (define raw (do-http-request base-url api-key "/chat/completions" body))
@@ -477,7 +486,8 @@
       (string-append "/" (string-join (map (lambda (p) (path/param-path p)) (url-path uri)) "/")))
     (define headers
       (list (format "Authorization: Bearer ~a" api-key) "Content-Type: application/json"))
-    (define body-bytes (jsexpr->bytes body))
+    (define body-bytes (bytes->immutable-bytes (jsexpr->bytes body)))
+    (define request-id (and permit! (gen-q-request-id)))
     (define stream-model-name (and (hash? body) (hash-ref body 'model #f)))
 
     ;; v1.00.13 W2 (#9466): ONE resolved policy per request (RL-3). The
@@ -545,6 +555,12 @@
                (provider-sendrecv/ttfb-bounded
                 (request-network-policy-connect-ttfb-secs policy)
                 (lambda ()
+                  ;; The permit is for this exact serialized direct POST. No
+                  ;; hidden pool reacquisition, redirect or nonstream fallback.
+                  (when permit!
+                    (when pool
+                      (error 'openai "pool unavailable with physical permit"))
+                    (permit! url-str body-bytes request-id))
                   (if pool
                       ;; Pooled path: acquire from
                       ;; the pool, send via its
@@ -597,6 +613,8 @@
           (if m
               (string->number (cadr m))
               0)))
+      (when (and permit! (not (= 200 status-code)))
+        (error 'openai "unexpected status"))
       (when (>= status-code 300)
         (define err-body (read-response-body/timeout response-port))
         (check-provider-status! "OpenAI" status-line err-body))
@@ -611,7 +629,7 @@
         (hasheq 'endpoint
                 endpoint
                 'q-request-id
-                (gen-q-request-id)
+                (or request-id (gen-q-request-id))
                 'native-request-id
                 (stream-request-id response-headers strict?)
                 'max-tokens

@@ -54,15 +54,49 @@
 (define (bytes-prefix? bs prefix)
   (and (>= (bytes-length bs) (bytes-length prefix))
        (bytes=? prefix (subbytes bs 0 (bytes-length prefix)))))
-(define (run-c1-pair root)
+(require racket/set
+         (only-in "../../tools/registry.rkt" tool-names unregister-tool!)
+         (only-in "../../tools/permission-gate.rkt" make-default-permission-config))
+(define (run-c1-pair root #:loopback-port [port #f])
   (define previous-id #f)
   (define previous-dir #f)
   (define schemas #f)
   (call-with-offline-pair
    root
    'task
+   #:loopback-port port
    (lambda (arm cfg make-producer)
      (define enabled? (eq? arm 'T))
+     (define denied 0)
+     (define approved 0)
+     (define check-rows '())
+     ;; No shell, delegated tool, host edit backup or arbitrary path. These
+     ;; are the final immutable arguments after scheduler validation.
+     (define (allow? name args)
+       (define rel (hash-ref args 'path #f))
+       (cond
+         [(and (member name '("read" "write"))
+               (member rel
+                       (if restored?
+                           '("parse.rkt" "render.rkt")
+                           '("parse.rkt")))
+               (equal? (simplify-path (current-directory)) (path->directory-path previous-dir))
+               (not (link-exists? (build-path previous-dir rel))))
+          (set! approved (add1 approved))
+          #t]
+         [else
+          (set! denied (add1 denied))
+          #f]))
+     (define effective
+       (if port
+           (struct-copy controlled-config
+                        cfg
+                        [flags '(bounded-r)]
+                        [permission-config
+                         (make-default-permission-config #:auto-approved (set)
+                                                         #:callback allow?
+                                                         #:policy-mode 'strict)])
+           cfg))
      (define dirs (box #f))
      (define session #f)
      (define original #f)
@@ -93,9 +127,42 @@
             (<= (file-size path) 65536)
             (call-with-input-file path sha256-bytes)))
      (define (check! dir label)
-       (set! checks (append checks (behavioral-results label dir))))
+       (define start (current-inexact-monotonic-milliseconds))
+       (define outcomes (behavioral-results label dir))
+       (set! checks (append checks outcomes))
+       (when port
+         (define integration? (eq? label 'renderer))
+         (define revision
+           (cond
+             [integration? 3]
+             [(equal? prior-parser (parser-revision dir)) 1]
+             [else 2]))
+         (define reason
+           (cond
+             [integration? "integration"]
+             [restored? "recheck"]
+             [else "stage-end"]))
+         (define ms (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) start))))
+         (set! check-rows
+               (cons (hasheq 'revision
+                             revision
+                             'reason
+                             reason
+                             'ms
+                             ms
+                             'result
+                             (symbol->string (hash-ref (car outcomes) 'result)))
+                     check-rows))))
      (define (boundary phase sess dir)
        (set! session sess)
+       (when port
+         (define registry (agent-session-tool-registry sess))
+         (define allowed (controlled-config-tool-set effective))
+         (for ([name (tool-names registry)]
+               #:unless (member name allowed))
+           (unregister-tool! registry name))
+         (require-proof (equal? (sort allowed string<?) (sort (tool-names registry) string<?))
+                        'tool-set))
        (define sid (agent-session-session-id sess))
        (define store (agent-session-session-dir sess))
        (define events (load-task-ledger-events store))
@@ -150,8 +217,25 @@
                           (string-contains? text "# Active task checkpoint"))
                  (require-proof (and expected (string-contains? text expected)) 'matching-checkpoint)
                  (set! arrived? #t)))))
-         (set! resumed-requests (add1 resumed-requests))))
-     (define factory (make-controlled-provider-factory cfg (make-producer request) #:dirs-box dirs))
+         (when port
+           (require-proof (and history? (eq? enabled? arrived?)) 'resumed-context))
+         (set! resumed-requests (add1 resumed-requests)))
+       (when port
+         (require-proof (and (null? retries)
+                             (for/and ([c checks])
+                               (not (eq? (hash-ref c 'result) 'unavailable))))
+                        'stage-authority)))
+     (define factory
+       (make-controlled-provider-factory effective (make-producer request) #:dirs-box dirs))
+     (define guard
+       (if port
+           (make-security-guard
+            (current-security-guard)
+            void
+            (lambda (_who host dest mode)
+              (unless (and (eq? mode 'client) (equal? host "127.0.0.1") (equal? dest port))
+                (error 'fixture "egress denied"))))
+           (current-security-guard)))
      (dynamic-wind
       void
       (lambda ()
@@ -161,10 +245,18 @@
                          [current-mission-retry (lambda (r)
                                                   (when (< (length retries) 17)
                                                     (set! retries (cons r retries))))]
+                         [current-security-guard guard]
+                         [current-environment-variables (if port
+                                                            (make-environment-variables)
+                                                            (current-environment-variables))]
                          [current-committed-tool-observer track])
-            (run-mission/checkout spec 0 #:keep-dirs? #t)))
-        (require-proof (and restored? (= resumed-requests 2) (= 4 (hash-ref metrics 'provider-calls)))
-                       'resumption)
+            (run-mission/checkout spec 0 #:keep-dirs? #t #:prompt-seconds (and port 300))))
+        (require-proof
+         (and restored?
+              (if port
+                  (and (positive? resumed-requests) (<= 2 (hash-ref metrics 'provider-calls) 12))
+                  (and (= resumed-requests 2) (= 4 (hash-ref metrics 'provider-calls)))))
+         'resumption)
         (require-proof history? 'prior-contract)
         (require-proof (eq? arrived? enabled?) 'checkpoint-delivery)
         (require-proof (bytes-prefix? (file->bytes (session-log-path-for session)) prefix)
@@ -172,7 +264,12 @@
         (check! project 'parser)
         (check! project 'renderer)
         (define economy (report checks (reverse retries)))
-        (require-proof (= 2 (length (hash-ref economy 'operations)) (hash-ref metrics 'tool-count))
+        (define operations (length (hash-ref economy 'operations)))
+        (require-proof (if port
+                           (and (= approved operations)
+                                (= (+ approved denied) (hash-ref metrics 'tool-count))
+                                (<= (+ approved denied) 64))
+                           (= 2 operations (hash-ref metrics 'tool-count)))
                        'tool-coverage)
         (define fresh-events (load-task-ledger-events (agent-session-session-dir session)))
         (require-proof (if enabled?
@@ -180,30 +277,42 @@
                                 (equal? durable (take fresh-events (length durable))))
                            (null? fresh-events))
                        'ledger-continuation)
-        (hasheq 'task
-                "c1-restart-v2"
-                'stage-one-passed
-                (hash-ref (first checks) 'ok?)
-                'prior-artifact-retained
-                (and prior-parser (equal? prior-parser (parser-revision project)))
-                'post-restart-reads
-                reads
-                'post-restart-rewrites
-                rewrites
-                'economy
-                economy
-                'restored
-                restored?
-                'history-contract
-                history?
-                'checkpoint-arrived
-                arrived?
-                'ledger-events
-                (length durable)
-                'c1-exercised
-                (and arrived? (pair? durable))
-                'verified
-                (andmap (lambda (r) (hash-ref r 'ok?)) checks)))
+        (hash-set* (if port
+                       (hasheq 'checks
+                               (reverse check-rows)
+                               'denied
+                               denied
+                               'completed-streams
+                               (hash-ref metrics 'provider-calls)
+                               'observed-input
+                               (hash-ref metrics 'provider-input-tokens)
+                               'observed-output
+                               (hash-ref metrics 'provider-output-tokens))
+                       (hasheq))
+                   'task
+                   "c1-restart-v2"
+                   'stage-one-passed
+                   (hash-ref (first checks) 'ok?)
+                   'prior-artifact-retained
+                   (and prior-parser (equal? prior-parser (parser-revision project)))
+                   'post-restart-reads
+                   reads
+                   'post-restart-rewrites
+                   rewrites
+                   'economy
+                   economy
+                   'restored
+                   restored?
+                   'history-contract
+                   history?
+                   'checkpoint-arrived
+                   arrived?
+                   'ledger-events
+                   (length durable)
+                   'c1-exercised
+                   (and arrived? (pair? durable))
+                   'verified
+                   (andmap (lambda (r) (hash-ref r 'ok?)) checks)))
       (lambda ()
         (when session
           (close-session! session))

@@ -443,11 +443,14 @@
                        (hasheq 'actual actual 'expected expected))))
 
 (define (wrap-provider impl cfg st)
+  (define bounded-r? (equal? (controlled-config-flags cfg) '(bounded-r)))
   (make-provider
    (lambda () (provider-name impl))
    (lambda () (provider-capabilities impl))
    (lambda (req)
      (preflight! st cfg)
+     (when bounded-r?
+       (raise-controlled! 'infra-failure "streaming required" #f))
      (define preview (bounded-preview req))
      (define t0 (current-inexact-milliseconds))
      (define resp (guard-provider-call st (lambda () (provider-send impl req))))
@@ -458,9 +461,20 @@
      resp)
    (lambda (req)
      (preflight! st cfg)
-     (define preview (bounded-preview req))
+     (define preview
+       (if bounded-r?
+           "omitted"
+           (bounded-preview req)))
      (define t0 (current-inexact-milliseconds))
-     (define gen (guard-provider-call st (lambda () (provider-stream impl req))))
+     ;; R validates and settles the entire stream before handing any
+     ;; chunks to the reducer. Never expose a peer error or infer a retry.
+     (define gen
+       (if bounded-r?
+           (with-handlers ([exn:fail? (lambda (_) (mark-infra! st #f))])
+             (when (unbox (usage-state-failure-box st))
+               (error 'fixture "stopped"))
+             (provider-stream impl req))
+           (guard-provider-call st (lambda () (provider-stream impl req)))))
      (generator ()
                 (let loop ()
                   (define chunk (gen))

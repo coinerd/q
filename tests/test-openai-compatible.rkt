@@ -26,6 +26,36 @@
 ;; Tests for error message formatting (BUG-34)
 ;; ============================================================
 
+(require (only-in "../llm/conn-pool.rkt" current-conn-pool make-conn-pool))
+(test-case "strict physical permit sees serialized bytes before dial; no pool or send bypass"
+  (define listener (tcp-listen 0 1 #t "127.0.0.1"))
+  (define-values (_ port _a _b) (tcp-addresses listener #t))
+  (define endpoint (format "http://127.0.0.1:~a/api/coding/paas/v4" port))
+  (define seen #f)
+  (define adapter
+    (make-openai-compatible-provider (hash 'api-key "dummy" 'base-url endpoint 'model "glm-5.3-flash")
+                                     #:strict-stream? #t
+                                     #:before-stream-send
+                                     (lambda (url bs id)
+                                       (set! seen (list url (bytes->jsexpr bs) (and id #t)))
+                                       (error 'test "persistence fault"))))
+  (define req (make-model-request '() '() (hasheq 'max-tokens 12)))
+  (dynamic-wind
+   void
+   (lambda ()
+     (check-exn exn:fail? (lambda () (provider-send adapter req)))
+     (parameterize ([current-conn-pool (make-conn-pool)])
+       (check-exn exn:fail? (lambda () (provider-stream adapter req))))
+     (check-false seen)
+     (check-exn exn:fail? (lambda () (provider-stream adapter req)))
+     (check-equal? seen
+                   (list (format "~a/chat/completions" endpoint)
+                         (openai-build-request-body (ensure-model-setting req "glm-5.3-flash")
+                                                    #:stream? #t)
+                         #t))
+     (check-false (sync/timeout 0 listener)))
+   (lambda () (tcp-close listener))))
+
 (define-test-suite
  error-formatting-tests
  (test-case "check-provider-status! extracts error.message from JSON response"
