@@ -268,9 +268,13 @@ find_qtool() {
 
 run_as_user() {
   local command="$1"
+  # env options must precede assignments: GNU env treats a post-assignment
+  # "-u" as the program name (observed live in the v1.03.02 namespace
+  # rehearsal: env: '-u': No such file or directory).
   setpriv --reuid="$QUALIFY_UID" --regid="$QUALIFY_GID" --clear-groups \
-    env HOME="$QUALIFY_ISO_HOME" PLTADDONDIR="$QUALIFY_ISO_ADDON" \
-    PATH="$RACKET_ROOT/bin:/usr/bin:/bin" -u PLTCOMPILEDROOTS \
+    env -u PLTCOMPILEDROOTS \
+    HOME="$QUALIFY_ISO_HOME" PLTADDONDIR="$QUALIFY_ISO_ADDON" \
+    PATH="$RACKET_ROOT/bin:/usr/bin:/bin" \
     "$BASH_BIN" -c "$command"
 }
 
