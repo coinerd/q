@@ -7,7 +7,7 @@ artifact directory byte-identically.
 Determinism contract: sorted keys, 1-space indent, trailing newline; no
 timestamps; recorded git identities are stable pinned inputs. The milestone's
 raw gate-evidence files are digested as committed inputs; the plan binding is
-the frozen sha256 of `.planning/PLAN-V1.03.01.md` (external original plan;
+the frozen sha256 of `.planning/PLAN-V1.03.02.md` (external original plan;
 owner revised the release scope to offline only, see the bound evidence),
 recorded as a constant — the same binding convention as earlier release
 generators. No live git state is read on regeneration.
@@ -54,7 +54,7 @@ def main():
         "plan": PLAN_SHA256,
         "milestone": 919,
         "wave": "W5",
-        "issue": 10272,
+        "issue": 10276,
         "recorded-head": RECORDED_HEAD,
         "checks": {
             "sha256sums-binding": "per-line digest comparison plus directory coverage",
