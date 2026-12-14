@@ -399,12 +399,31 @@
 (module+ main
   (define out-path #f)
   (define root (current-directory))
-  (command-line #:program "subsystem-manifest.rkt"
-                #:once-each [("--out") path "Manifest output path (.rktd)" (set! out-path path)]
-                [("--root") path "Repository root (default: current directory)" (set! root path)])
+  (define check-mode? #f)
+  (command-line
+   #:program "subsystem-manifest.rkt"
+   #:once-each [("--out") path "Manifest output path (.rktd)" (set! out-path path)]
+   [("--root") path "Repository root (default: current directory)" (set! root path)]
+   [("--check") "Read-only: compare canonical output to --out, never write" (set! check-mode? #t)])
   (unless out-path
     (raise-user-error 'subsystem-manifest "missing required --out PATH"))
   (define manifest (build-manifest root))
-  (call-with-output-file out-path
-                         (lambda (output) (display (manifest->string manifest) output))
-                         #:exists 'truncate/replace))
+  (define rendered (manifest->string manifest))
+  (if check-mode?
+      (let ([committed (if (file-exists? out-path)
+                           (call-with-input-file out-path port->string)
+                           "")])
+        (if (string=? rendered committed)
+            (begin
+              (printf "subsystem-manifest: check green (~a bytes)~n" (string-length rendered))
+              (exit 0))
+            (begin
+              (eprintf "subsystem-manifest: DRIFT — ~a differs from current tracked inputs~n"
+                       out-path)
+              (eprintf
+               "subsystem-manifest: regenerate with: racket scripts/subsystem-manifest.rkt --out ~a~n"
+               out-path)
+              (exit 1))))
+      (call-with-output-file out-path
+                             (lambda (output) (display rendered output))
+                             #:exists 'truncate/replace)))

@@ -50,7 +50,10 @@
       (check-equal? (loop-counters-edited-paths c) '("x.rkt"))
       (check-equal? (loop-counters-intent-retry-count c) 2)
       (check-equal? (loop-counters-consecutive-error-count c) 1)
-      (check-equal? (loop-counters-recent-tool-names c) '("read" "write"))
+      ;; v1.03.02 W4: entries may be (name argument-digest) pairs; compare names.
+      (check-equal? (map (lambda (e) (if (pair? e) (car e) e))
+                         (loop-counters-recent-tool-names c))
+                    '("read" "write"))
       (check-equal? (loop-counters-explore-count c) 4)
       (check-equal? (loop-counters-implement-count c) 7)
       (check-equal? (loop-counters-stall-retry-count c) 6)

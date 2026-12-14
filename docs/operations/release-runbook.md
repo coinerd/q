@@ -143,6 +143,65 @@ tier-ownership drift check, the artifact-provenance lint and
 historical v1.02.02 repair cycle (four version-derived-artifact repair commits)
 is the failure mode this operation exists to prevent.
 
+## Development derived-surface preparation (v1.03.02 W2)
+
+The same single entry point serves development waves, before any version bump
+or release action:
+
+```
+racket scripts/preflight-derived.rkt --check                 # read-only; default
+racket scripts/preflight-derived.rkt --check --base <sha>     # only surfaces affected by tracked changes
+racket scripts/preflight-derived.rkt --regenerate             # canonical generators only
+```
+
+`--check` runs six read-only canonical verifiers: README metrics, release
+derived artifacts, metadata classification, the subsystem manifest, the
+current tier-ownership matrix, and the parameter-inventory architecture test
+(via `raco test`, so a test failure is an exit-code failure). It never writes:
+hosted CI uses only this mode. `--base SHA` narrows the check to the surfaces
+whose tracked inputs changed; an unrecognised change set falls back to the
+full report, so a selection failure can never look like a zero-check pass.
+
+`--regenerate` runs only the canonical generators (the same five operations as
+sync-version's derived regeneration, plus `--out` for the subsystem manifest
+and `generate` for the tracked current tier matrix). It is idempotent and
+deterministic; it does not author evidence, apply source edits, or touch the
+network. The new `--check` path of `scripts/subsystem-manifest.rkt` compares
+rendered output byte-for-byte with the committed manifest and names the exact
+regeneration command on drift. This closes the recurring drift cycle where a
+README or manifest change forced a full re-gate and an exact-head re-review.
+
+## Process conventions (v1.03.02 W3)
+
+**Watch verdicts are advisory until reconciled.** A background watch that
+reaches its timeout is neither a pass nor a fail. Read `gh_watch_status` for
+the recorded progress, then query the live workflow run / check runs at
+terminal state with `gh_checks`; record the live conclusion and each job state.
+A rerun of the watcher is not a second verification. This is a recording
+convention only; no GitHub helper behaviour changes here.
+
+**Front-load local gates before exact-head review.** Run `racket
+scripts/lint-all.rkt` and the applicable `./qt` impact lanes locally before
+requesting review. A quota-limited, unavailable or timed-out review is **not**
+an approval; use an independent exact-head reviewer and protected CI. Nothing
+is cached or skipped: this only moves discoverable failures earlier.
+
+**Non-publication lanes are labelled, not deleted.** See
+`docs/operations/workflow-index.md` for the `historical:` and `measurement:`
+labels. A result from those lanes never substitutes for the four mandatory
+unsharded gate suites or protected CI.
+
+**Quick-maintenance ("il") release contract — proposal only.** A future
+reviewed maintenance profile could bind a single-change release to one named
+qualified baseline version and that baseline's genuine register digests. It
+would be accepted only when (1) the named baseline registers exist and
+hash-match, (2) a mechanical check confirms the change set introduces no new
+or altered wave artifacts, and (3) the profile carries recorded owner approval
+in its own reviewed PR. Any change touching wave content keeps the full
+W0/W5/W6 path byte-for-byte. This profile changes a release invariant: it is
+**not implemented, activated or assumed** by this wave, and no saved-minutes
+claim is made because local CI wall time is not measurable under #9998.
+
 ## 5. Close-out (one command, full audit trail)
 
 After the readiness gate passes and the tag exists, the entire close-out runs as:

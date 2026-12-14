@@ -21,7 +21,8 @@
                   loop-counters-recent-tool-names)
          (only-in "../../util/content/content-parts.rkt" tool-result-part?)
          (only-in "../../util/message/message.rkt" message-content)
-         (only-in "../../util/tool/tool-types.rkt" tool-call-name)
+         (only-in "../../util/tool/tool-types.rkt" tool-call-name tool-call-arguments)
+         (only-in "../../util/sha256.rkt" sha256-hex)
          (only-in "../../util/content/content-parts.rkt" tool-result-part-is-error?)
          (only-in "../../util/tool/tool-extract.rkt" extract-tool-calls-from-messages)
          (only-in "tool-turn-bridge.rkt" update-seen-paths take-at-most extract-tool-target-path)
@@ -32,6 +33,62 @@
 
 (provide (contract-out [compute-next-counters (-> any/c (listof any/c) any/c)]
                        [check-cancellation (-> any/c any/c any/c any/c any/c any/c any/c any/c)]))
+
+;; ============================================================
+;; v1.03.02 W4 — bounded, redacted argument digest
+;; ============================================================
+
+;; Only a SHA-256 hex digest of a canonical serialization is ever stored in
+;; recent-tool-names; raw argument values (including secrets) never are. The
+;; serialized bytes are truncated before hashing so oversized arguments cannot
+;; inflate the digest computation.
+(define ARG-DIGEST-BOUND 4096)
+
+(define (arg-key-repr k)
+  ;; ~s distinguishes e.g. the symbol 'a from the string "a".
+  (format "~s" k))
+
+(define (canonical-arg-bytes v)
+  (define out (open-output-bytes))
+  (define (write-canonical x)
+    (cond
+      [(hash? x)
+       (define keys (sort (hash-keys x) string<? #:key arg-key-repr))
+       (write (length keys) out)
+       (for ([k (in-list keys)])
+         (write (arg-key-repr k) out)
+         (write ': out)
+         (write-canonical (hash-ref x k)))]
+      [(vector? x)
+       (write 'vector out)
+       (for ([e (in-vector x)]) (write-canonical e))]
+      [(pair? x)
+       (let loop ([p x])
+         (cond
+           [(null? p) (write '() out)]
+           [(pair? p)
+            (write 'cons out)
+            (write-canonical (car p))
+            (loop (cdr p))]
+           [else (write 'dot out) (write-canonical p)]))]
+      [else (write x out)]))
+  (write-canonical v)
+  (get-output-bytes out))
+
+(define (argument-digest args)
+  (and args
+       (let ([bs (canonical-arg-bytes args)])
+         (sha256-hex (if (> (bytes-length bs) ARG-DIGEST-BOUND)
+                         (subbytes bs 0 ARG-DIGEST-BOUND)
+                         bs)))))
+
+;; A tool-call entry is (name argument-digest). Calls without a string name are
+;; skipped (as before); absent/false arguments yield #f so the detector falls
+;; back to name-only comparison for backward compatibility.
+(define (tool-entry tc)
+  (define name (tool-call-name tc))
+  (and (string? name)
+       (list name (argument-digest (tool-call-arguments tc)))))
 
 ;; ============================================================
 ;; compute-next-counters
@@ -81,7 +138,7 @@
                 (if (tool-result-part-is-error? tr) 1 0))))
   (define new-recent-tools
     (take-at-most (append (loop-counters-recent-tool-names counters)
-                          (filter string? (map tool-call-name current-tool-calls)))
+                          (filter values (map tool-entry current-tool-calls)))
                   20))
   (struct-copy loop-counters
                counters

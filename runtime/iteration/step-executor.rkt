@@ -610,15 +610,18 @@
      (define new-counters (step-result-new-counters step-res))
      (define-values (updated-ctx corrected-counters)
        (apply-error-correction raw-updated-ctx result-classes new-counters emit))
+     ;; v1.03.02 W4: pass entries through unchanged so the argument-aware
+     ;; (name argument-digest) key reaches the detector.
      (define loop-warning
-       (detect-exploration-loop (filter string?
-                                        (loop-counters-recent-tool-names corrected-counters))))
+       (detect-exploration-loop (loop-counters-recent-tool-names corrected-counters)))
      (when loop-warning
        (emit "iteration.exploration-loop"
              (hasheq 'pattern
                      loop-warning
+                     ;; v1.03.02 W4: redact to names only — never emit digests.
                      'recent-tools
-                     (loop-counters-recent-tool-names corrected-counters)
+                     (for/list ([e (in-list (loop-counters-recent-tool-names corrected-counters))])
+                       (if (pair? e) (car e) e))
                      'iteration
                      (loop-counters-iteration counters)))
        ;; Feed exploration loop into rollback pipeline
