@@ -655,12 +655,15 @@
   (check-true (string-contains? planning-implement-prompt "coordinator owns status transitions"))
   (check-true (string-contains? planning-implement-prompt "owned gate's terminal result")))
 
-(test-case "planning-implement-prompt allows planning-read but blocks planning-write"
-  (check-false (string-contains? planning-implement-prompt
-                                 "Do NOT use planning-read or planning-write")
-               "prompt should NOT say planning-read is prohibited")
-  (check-true (string-contains? planning-implement-prompt "Do NOT use planning-write")
-              "prompt should say planning-write is prohibited"))
+(test-case "planning-implement-prompt denies both planning tools in author phases"
+  ;; v1.03.03 W3 (#10283): rule 3 was corrected — planning-read is DENIED
+  ;; in author phases (the tool-call-pre hook refused it 8 times in
+  ;; recorded sessions while the old prompt line promised it).
+  (check-true (string-contains? planning-implement-prompt
+                                "Do NOT use planning-write or planning-read")
+              "prompt should deny both planning tools")
+  (check-false (string-contains? planning-implement-prompt "planning-read is allowed")
+               "prompt should NOT promise planning-read"))
 
 (test-case "planning-implement-prompt does NOT tell agent to use planning-read"
   (check-false (string-contains? planning-implement-prompt "Use planning-read")))
@@ -817,12 +820,15 @@
 ;; Wave 3 tests: Prompt constants, artifact registry, I1 fix
 ;; ============================================================
 
-(test-case "planning-implement-prompt allows planning-read during execution (I1 fix)"
-  (check-true (string-contains? planning-implement-prompt "planning-read is allowed")
-              "prompt should say planning-read is allowed during /go")
-  (check-false (string-contains? planning-implement-prompt
-                                 "Do NOT use planning-read or planning-write")
-               "prompt should NOT say planning-read is prohibited"))
+(test-case "planning-implement-prompt denies planning-read during execution (v1.03.03 W3 correction)"
+  ;; v1.03.03 W3 (#10283): the I1-era allowance was a prompt/policy
+  ;; contradiction — the author-phase hook denies planning-read. The
+  ;; prompt now denies both planning tools explicitly.
+  (check-false (string-contains? planning-implement-prompt "planning-read is allowed")
+               "prompt should NOT say planning-read is allowed")
+  (check-true (string-contains? planning-implement-prompt
+                                "Do NOT use planning-write or planning-read")
+              "prompt should say both planning tools are prohibited"))
 
 (test-case "valid-artifact-name? accepts BUG_REPORT"
   (check-true (valid-artifact-name? "BUG_REPORT")))
