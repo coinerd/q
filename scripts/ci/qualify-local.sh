@@ -184,8 +184,17 @@ check_preflight() {
   fi
 
   # (2) host identity is recorded and checked against the known 8.10 host.
+  # Inside the private mount namespace /usr/bin/racket is already shadowed by
+  # 9.3, so the OUTER pass records the host identity and passes it through.
   kv "host_racket" "$HOST_RACKET"
-  if [ ! -x "$HOST_RACKET" ]; then
+  if [ "${Q_QUALIFY_IN_NAMESPACE:-0}" = "1" ]; then
+    kv "host_racket_present" "recorded"
+    kv "host_racket_version" "${Q_QUALIFY_HOST_VERSION:-unknown}"
+    kv "host_racket_digest" "${Q_QUALIFY_HOST_DIGEST:-}"
+    if [ "${Q_QUALIFY_HOST_VERSION:-}" != "8.10" ] || [ -z "${Q_QUALIFY_HOST_DIGEST:-}" ]; then
+      fail "recorded host identity is missing or not 8.10; the outer qualify pass must record it before entering the namespace"
+    fi
+  elif [ ! -x "$HOST_RACKET" ]; then
     kv "host_racket_present" "false"
     fail "host racket '$HOST_RACKET' is missing or not executable; pass --host-racket pointing at the host 8.10 executable"
   else
@@ -336,11 +345,11 @@ do_namespace_qualify() {
     fail "locked dependency store '$source_store' is missing; stage the reviewed store and set Q_QUALIFY_LOCKED_STORE (no network install is performed)"
     finish
   fi
-  tar -C "$source_store" --exclude='compiled' --exclude='*.zo' -cf - . | tar -C "$QUIFY_ISO_ADDON" -xf -
+  tar -C "$source_store" --exclude='compiled' --exclude='*.zo' -cf - . | tar -C "$QUALIFY_ISO_ADDON" -xf -
   chown -R "$QUALIFY_UID:$QUALIFY_GID" "$iso"
   unset PLTCOMPILEDROOTS
   kv "pltcompiledroots" "unset"
-  kv "dependency_store_digest" "$(find "$QUIFY_ISO_ADDON" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
+  kv "dependency_store_digest" "$(find "$QUALIFY_ISO_ADDON" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
 
   local expected_digest="${Q_QUALIFY_EXPECTED_LOCK_DIGEST:-9cac5105e7ec92b25039d6adb5046121b528a076b6565759c07e77ef31840248}"
   local worktree_q="$(shell_quote "$WORKTREE")"
@@ -399,7 +408,7 @@ do_namespace_qualify() {
     case "$suite" in
       fast) gate_args="--lane fast" ;;
       arch) gate_args="--lane arch" ;;
-      workflows) gate_args="full --suite workflows" ;;
+      workflows) gate_args="--lane workflows" ;;
       tui) gate_args="--lane tui" ;;
     esac
     kv "gate_${suite}_args" "$gate_args --jobs $gate_jobs --timeout 300 --record-gate-evidence"
@@ -474,6 +483,13 @@ do_outer_qualify() {
   fi
   if [ "$STATUS" = "fail" ]; then finish; fi
 
+  # Record the host identity while /usr/bin/racket is still the host 8.10.
+  local host_version host_digest
+  host_version="$(version_from_output "$("$HOST_RACKET" -v 2>&1 || true)")"
+  host_digest="$(file_digest "$HOST_RACKET")"
+  kv "host_racket_version" "$host_version"
+  kv "host_racket_digest" "$host_digest"
+
   local state
   state="$(mktemp -d "${TMPDIR:-/tmp}/q-qualify.XXXXXX")"
   kv "state_dir" "$state"
@@ -481,9 +497,16 @@ do_outer_qualify() {
 
   # Re-enter this same script through a private mount namespace. The env
   # marker distinguishes the inner pass from the outer capability pass.
+  # sudo resets the environment, so every knob the inner path consumes is
+  # passed explicitly here.
   exec sudo -n unshare --mount --propagation private \
     env Q_QUALIFY_IN_NAMESPACE=1 Q_QUALIFY_STATE="$state" \
     Q_QUALIFY_CALLER_HOME="$HOME" \
+    Q_QUALIFY_HOST_VERSION="$host_version" Q_QUALIFY_HOST_DIGEST="$host_digest" \
+    Q_QUALIFY_LOCKED_STORE="${Q_QUALIFY_LOCKED_STORE:-}" \
+    Q_QUALIFY_EXPECTED_LOCK_DIGEST="${Q_QUALIFY_EXPECTED_LOCK_DIGEST:-}" \
+    Q_QUALIFY_GATE_JOBS="${Q_QUALIFY_GATE_JOBS:-}" \
+    Q_QUALIFY_VERSION="${Q_QUALIFY_VERSION:-}" \
     "$BASH_BIN" "$SCRIPT_PATH" qualify \
     --racket-root "$RACKET_ROOT" --host-racket "$HOST_RACKET" \
     --commit "$COMMIT" --worktree "$WORKTREE" \
