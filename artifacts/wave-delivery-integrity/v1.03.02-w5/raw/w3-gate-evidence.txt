@@ -1,0 +1,1 @@
+v1.03.02 W3 #10274: documentation-only conventions; labelled workflow index; advisory watch reconciliation performed for PR #10277 (19/19 checks, 0 failures) and post-merge run 49229430914 (one transient network-timeout security job rerun to success). No workflow changed.

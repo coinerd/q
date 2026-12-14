@@ -1,0 +1,63 @@
+{
+ "baseline": "e77662320d63f0d9044d328bc25ba16a93b101f9",
+ "checks": {
+  "gate-honesty": "G1-G34 preserved. No new live data. Success is workflow conclusion only; skipped checks are not passes.",
+  "review": "Independent review of the implementation head, not release approval. Merge tree compared to the reviewed head."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "a7c7a54b8ca9997555c4cd71378e82531ce76483",
+   "merged-tree-id": "2423ab3562cb3b4c57035650d0c28bc4d8243529",
+   "post-merge-ci": 49229430914,
+   "pr": 10277,
+   "pr-ci": "19/19 completed, 17 success, 2 skipped, 0 failed",
+   "reviewed": "5f23027d633592807114ceeaa244e335e6618c7d"
+  }
+ ],
+ "milestone": 919,
+ "plan": "16ca34a17602ae2bbb1c2fe922d3d2c7cbb6eabd814716a2a9f5baf5797e0972",
+ "recorded-head": "a7c7a54b8ca9997555c4cd71378e82531ce76483",
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.03.02",
+ "waves": [
+  {
+   "disposition": "Delivered: reproducible qualification wrapper with read-only preflight and namespace-gated qualify; fails closed without the namespace, no host fallback, no tag/release/network mutation. Full namespace rehearsal at the release commit is executed in the release gates and recorded there.",
+   "issue": 10272,
+   "prs": [
+    10277
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Delivered: single canonical derived-surface preparation entry point (--check, --check --base, --regenerate); hosted CI read-only; regeneration idempotent; no second generator and no hand-authored derived evidence.",
+   "issue": 10273,
+   "prs": [
+    10277
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Delivered: documentation-only process conventions and labelled workflow index; no workflow changed; quick-maintenance contract proposal only. No saved-time claim.",
+   "issue": 10274,
+   "prs": [
+    10277
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Delivered shadow-only: argument-aware repeated-operation detection reachable in an advisory path with redacted events; no suppression, retry, threshold, cooldown or authority change. Adoption deferred pending prospective evidence.",
+   "issue": 10275,
+   "prs": [
+    10277
+   ],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Decision record only: #9911 persistent Racket worker REJECT retained; native-tool gaps candidates only; quick-maintenance proposal only; no savings, model-effectiveness or financial claim; historical exposure figures unchanged.",
+   "issue": 10276,
+   "prs": [],
+   "wave": "W5"
+  }
+ ]
+}

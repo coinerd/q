@@ -1,5 +1,5 @@
 #lang racket
-;; tests/test-qualify-local.rkt — v1.03.02 W1 wrapper canaries.
+;; tests/test-qualify-local.rkt — W1 wrapper canaries (current milestone).
 ;; @suite ci
 ;; @speed fast
 ;; @boundary integration
@@ -38,10 +38,13 @@
       (if prefix
           (list* env-bin
                  (string-append "PATH=" prefix ":" (or (getenv "PATH") "/usr/bin:/bin"))
-                 shell-bin wrapper (map ~a args))
+                 shell-bin
+                 wrapper
+                 (map ~a args))
           (list* shell-bin wrapper (map ~a args))))
     (define code
-      (parameterize ([current-output-port out] [current-error-port err])
+      (parameterize ([current-output-port out]
+                     [current-error-port err])
         (apply system*/exit-code argv)))
     (values code (get-output-string out) (get-output-string err)))
 
@@ -63,18 +66,16 @@
     (for ([name '("racket" "raco")])
       (write-executable
        (build-path bin name)
-       (string-append "#!/usr/bin/env bash\n"
-                      "echo 'Welcome to Racket v" version " [cs].'\n")))
+       (string-append "#!/usr/bin/env bash\n" "echo 'Welcome to Racket v" version " [cs].'\n")))
     root)
 
   ;; Fake host racket (8.10 identity recorded by preflight).
   (define (make-fake-host tmp)
     (define bin (build-path tmp "host-bin"))
     (make-directory* bin)
-    (write-executable
-     (build-path bin "racket")
-     (string-append "#!/usr/bin/env bash\n"
-                    "echo 'Welcome to Racket v8.10 [cs].'\n")))
+    (write-executable (build-path bin "racket")
+                      (string-append "#!/usr/bin/env bash\n"
+                                     "echo 'Welcome to Racket v8.10 [cs].'\n")))
 
   ;; A real temp git repo plus a fresh detached worktree at its HEAD.
   (define (make-repo tmp)
@@ -83,8 +84,9 @@
     (check-true (git* repo "init" "-q"))
     (check-true (git* repo "config" "user.email" "test@example.invalid"))
     (check-true (git* repo "config" "user.name" "Fixture"))
-    (with-output-to-file (build-path repo "README") #:exists 'replace
-      (lambda () (displayln "qualification fixture")))
+    (with-output-to-file (build-path repo "README")
+                         #:exists 'replace
+                         (lambda () (displayln "qualification fixture")))
     (check-true (git* repo "add" "README"))
     (check-true (git* repo "commit" "-q" "-m" "fixture"))
     (define sha (string-trim (git-output repo "rev-parse" "HEAD")))
@@ -100,10 +102,14 @@
     (values tmp fake host wt sha))
 
   (define (base-args fake host wt sha)
-    (list "--commit" sha
-          "--worktree" (path->string wt)
-          "--racket-root" (path->string fake)
-          "--host-racket" (path->string host)))
+    (list "--commit"
+          sha
+          "--worktree"
+          (path->string wt)
+          "--racket-root"
+          (path->string fake)
+          "--host-racket"
+          (path->string host)))
 
   (define (assert-record-sorted out)
     (define lines (string-split out "\n"))
@@ -119,7 +125,8 @@
   (test-case "wrapper passes bash -n"
     (define out (open-output-string))
     (define code
-      (parameterize ([current-output-port out] [current-error-port out])
+      (parameterize ([current-output-port out]
+                     [current-error-port out])
         (system*/exit-code shell-bin "-n" (path->string wrapper))))
     (check-equal? code 0 (get-output-string out)))
 
@@ -128,8 +135,7 @@
   ;; -----------------------------------------------------------------------
   (test-case "9.3 preflight accepted with deterministic sorted record"
     (define-values (tmp fake host wt sha) (make-fixture "9.3"))
-    (define-values (code out err)
-      (apply run-script "preflight" (base-args fake host wt sha)))
+    (define-values (code out err) (apply run-script "preflight" (base-args fake host wt sha)))
     (check-equal? code 0 (string-append out err))
     (check-regexp-match #px"(?m:^chosen_racket_version=9\\.3$)" out)
     (check-regexp-match #px"(?m:^host_racket_version=8\\.10$)" out)
@@ -144,7 +150,8 @@
   (test-case "8.10 is refused for the release qualify path"
     (define-values (tmp fake host wt sha) (make-fixture "8.10"))
     (define-values (code out err)
-      (apply run-script "qualify"
+      (apply run-script
+             "qualify"
              (append (base-args fake host wt sha) (list "--racket-version" "8.10"))))
     (check-not-equal? code 0)
     (check-regexp-match #px"requires --racket-version 9\\.3" err)
@@ -179,10 +186,8 @@
 
   (test-case "dirty worktree is refused with actionable message"
     (define-values (tmp fake host wt sha) (make-fixture "9.3"))
-    (with-output-to-file (build-path wt "README") #:exists 'append
-      (lambda () (displayln "dirty")))
-    (define-values (code out err)
-      (apply run-script "preflight" (base-args fake host wt sha)))
+    (with-output-to-file (build-path wt "README") #:exists 'append (lambda () (displayln "dirty")))
+    (define-values (code out err) (apply run-script "preflight" (base-args fake host wt sha)))
     (check-not-equal? code 0)
     (check-regexp-match #px"worktree is dirty" err)
     (check-regexp-match #px"commit or stash" err)
@@ -191,8 +196,7 @@
   (test-case "attached HEAD is refused"
     (define-values (tmp fake host wt sha) (make-fixture "9.3"))
     (check-true (git* wt "checkout" "-q" "-b" "not-detached"))
-    (define-values (code out err)
-      (apply run-script "preflight" (base-args fake host wt sha)))
+    (define-values (code out err) (apply run-script "preflight" (base-args fake host wt sha)))
     (check-not-equal? code 0)
     (check-regexp-match #px"attached to a branch" err)
     (check-regexp-match #px"(?m:^worktree_detached=false$)" out))
@@ -203,8 +207,7 @@
   (test-case "shard parameterization fails closed"
     (define-values (tmp fake host wt sha) (make-fixture "9.3"))
     (define-values (code out err)
-      (apply run-script "preflight"
-             (append (base-args fake host wt sha) (list "--allow-shard"))))
+      (apply run-script "preflight" (append (base-args fake host wt sha) (list "--allow-shard"))))
     (check-not-equal? code 0)
     (check-regexp-match #px"shard parameterization refused" err)
     (check-regexp-match #px"UNSHARDED" err)
@@ -217,16 +220,14 @@
     (define-values (tmp fake host wt sha) (make-fixture "9.3"))
     (define empty (build-path tmp "empty-root"))
     (make-directory* empty)
-    (define-values (code out err)
-      (apply run-script "preflight" (base-args empty host wt sha)))
+    (define-values (code out err) (apply run-script "preflight" (base-args empty host wt sha)))
     (check-not-equal? code 0)
     (check-regexp-match #px"missing or not executable" err)
     (check-regexp-match #px"(?m:^chosen_racket_present=false$)" out))
 
   (test-case "incompatible racket version is refused"
     (define-values (tmp fake host wt sha) (make-fixture "8.10"))
-    (define-values (code out err)
-      (apply run-script "preflight" (base-args fake host wt sha)))
+    (define-values (code out err) (apply run-script "preflight" (base-args fake host wt sha)))
     (check-not-equal? code 0)
     (check-regexp-match #px"expected 9\\.3" err)
     (check-regexp-match #px"(?m:^chosen_racket_version=8\\.10$)" out))
@@ -244,8 +245,7 @@
     (define tags-before (git-output wt "tag"))
     (define files-before (map ~a (sort (directory-list wt) path<?)))
     (define-values (code out err)
-      (apply run-script #:path-prefix (path->string bin)
-             "qualify" (base-args fake host wt sha)))
+      (apply run-script #:path-prefix (path->string bin) "qualify" (base-args fake host wt sha)))
     (check-not-equal? code 0)
     (check-regexp-match #px"namespace prerequisites unavailable|sudo -n is unavailable" err)
     (check-regexp-match #px"refuses to fall back to host 8\\.10" err)

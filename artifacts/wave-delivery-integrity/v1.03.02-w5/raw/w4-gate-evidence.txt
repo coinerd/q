@@ -1,0 +1,1 @@
+v1.03.02 W4 #10275: shadow-only wiring verified by deterministic tests (28 W4 cases in the focused run): different arguments distinguished, equivalent repeats grouped, intervening successful edit/write resets grouping, failed-repeat grouping, legitimate retry exempt, emitted events redact recent-tools to names only. No threshold, cooldown, suppression or retry authority.
