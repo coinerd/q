@@ -20,6 +20,7 @@
          call-with-overflow-recovery
          detect-exploration-loop
          count-occurrences
+         exploration-loop-pair-kind
          current-loop-cooldown-left)
 
 ;; ── Typed imports from untyped modules ──────────────────────────
@@ -278,6 +279,25 @@
                    max-count
                    min-repeats)]
           [else #f])])]))
+
+(: exploration-loop-pair-kind (-> (Listof Any) (U Symbol #f)))
+(define (exploration-loop-pair-kind recent-tool-names)
+  ;; v1.03.03 W3 (#10283): shadow classification for the emitted
+  ;; exploration-loop event. 'equivalent-argument-repeat — the winning
+  ;; pair key was argument-aware (the same tool ran with the same
+  ;; argument digest, i.e. an equivalent operation against unchanged
+  ;; state); 'name-only-repeat — argument digests were unavailable, so
+  ;; only tool names repeated. Redacted: never exposes digests.
+  (define recent (take-at-most recent-tool-names (* 4 6)))
+  (if (< (length recent) 2)
+      #f
+      (let ([keys (for/list :
+                    (Listof String)
+                    ([i (in-range (sub1 (length recent)))])
+                    (make-pair-key (list-ref recent i) (list-ref recent (add1 i))))])
+        (if (ormap (lambda ([k : String]) (string-contains? k ":")) keys)
+            'equivalent-argument-repeat
+            'name-only-repeat))))
 
 ;; Helper: count occurrences in a list of items
 (: count-occurrences (-> (Listof Any) (Immutable-HashTable Any Nonnegative-Integer)))

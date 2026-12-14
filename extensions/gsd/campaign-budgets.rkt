@@ -211,15 +211,34 @@
        (cond
          [violation (values #f #f (campaign-budget-pause-message violation))]
          [(and pause (not fresh)) (values #f #f "campaign record disappeared")]
-         [pause
-          (clear-budget-pause! fresh)
-          (persist-campaign! base-dir fresh)
-          (log-info "campaign ~a budget pause cleared (ceiling raised); resuming" plan-id)
-          (values #t fresh #f)]
+         ;; v1.03.03 W2 (#10282): the admission gate NEVER clears a durable
+         ;; operator pause. budget-pause-violation? returns #f when the
+         ;; pause kind's ceiling is unset, so the previous unconditional
+         ;; clear silently erased the pause and dispatched the runner/review
+         ;; callback with no ceiling at all — the deterministic
+         ;; full-regression failures of test-gsd-supplemental-campaign-entry
+         ;; and test-gsd-lost-author-finish across dd31f03a5..fc2301dcd
+         ;; (surfaced by 81017271b stricter admission authentication). The
+         ;; pause stays durable on the record; every downstream refusal and
+         ;; dispatch boundary reads it from disk and refuses with its own
+         ;; typed reason, and only an explicit clearance resumes the
+         ;; campaign. Proceeding here dispatches nothing by itself.
+         [pause (values #t #f #f)]
          ;; Keep the legacy refresh shape: only a cleared pause hands a new
          ;; record to the caller. The authoritative record still decided this
          ;; admission; downstream keeps its original snapshot otherwise.
          [else (values #t #f #f)])])))
+
+;; v1.03.03 W2 (#10282): kept for callers that need the provable-clearance
+;; predicate: a durable pause may be auto-cleared only when its OWN kind's
+;; ceiling is currently CONFIGURED; budget-pause-violation? has already
+;; proved the recorded usage does not cross it. An unset ceiling cannot
+;; prove an operator pause stale, so nothing may clear it implicitly.
+(define (pause-clearance-proven? pause budget)
+  (case (campaign-budget-pause-kind pause)
+    [(max-cost) (and (real? (car budget)) (positive? (car budget)))]
+    [(max-tokens) (and (exact-positive-integer? (cdr budget)))]
+    [else #f]))
 
 ;; GSD-F1-N1 (#10100): authoritative budget recheck AFTER acquiring the
 ;; campaign lease (a pause may be persisted while a request waits).
