@@ -275,9 +275,15 @@
     ;; run_as_user environment construction is still exercised verbatim.
     (define fakebin (build-path tmp "fakebin"))
     (make-directory* fakebin)
-    (write-executable
-     (build-path fakebin "setpriv")
-     "#!/usr/bin/env bash\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in --reuid=*|--regid=*|--clear-groups) shift;; --reuid|--regid) shift 2;; *) break;; esac; done\nexec \"$@\"\n")
+    ;; Fake setpriv: skip privilege dropping (the test user cannot
+    ;; --clear-groups) and exec the remainder verbatim.
+    (define setpriv-script
+      (string-append "#!/usr/bin/env bash\n"
+                     "while [ \"$#\" -gt 0 ]; do "
+                     "case \"$1\" in --reuid=*|--regid=*|--clear-groups) shift;; "
+                     "--reuid|--regid) shift 2;; *) break;; esac; done\n"
+                     "exec \"$@\"\n"))
+    (write-executable (build-path fakebin "setpriv") setpriv-script)
     (define out (open-output-string))
     (define err (open-output-string))
     (define probe
