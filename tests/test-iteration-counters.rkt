@@ -129,7 +129,10 @@
       (define c (make-test-counters #:recent-tool-names '("old-tool")))
       (define msgs (list (make-tool-call-msg (list "new-tool" (hasheq)))))
       (define result (compute-next-counters c msgs))
-      (define recent (loop-counters-recent-tool-names result))
+      ;; v1.03.02 W4: entries may be (name argument-digest) pairs; compare names.
+      (define recent
+        (map (lambda (e) (if (pair? e) (car e) e))
+             (loop-counters-recent-tool-names result)))
       (check-not-false (member "new-tool" recent))
       (check-not-false (member "old-tool" recent)))
 

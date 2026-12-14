@@ -43,6 +43,41 @@
       ;; Single-tool pattern: ("read" "read") repeated 2 times with one extra
       (check-true (or (string? result) (not result)) "single-tool patterns handled gracefully"))
 
+    ;; v1.03.02 W4: exercise the argument-aware branch directly with the
+    ;; (name argument-digest) entry shape produced by compute-next-counters.
+
+    (test-case "argument-aware: identical (name digest) pairs past threshold are detected"
+      (current-loop-cooldown-left 0)
+      (define tools (for/list ([i (in-range 13)]) (list "read" "digest-fixed")))
+      (define result (detect-exploration-loop tools))
+      (check-true (string? result) "same name+digest repeat is detected"))
+
+    (test-case "argument-aware: same name with distinct digests is not detected"
+      (current-loop-cooldown-left 0)
+      (define tools
+        (for/list ([i (in-range 13)])
+          (list "read" (format "digest-~a" i))))
+      (check-false (detect-exploration-loop tools)
+                   "distinct digests break the equivalent-repeat key"))
+
+    (test-case "argument-aware: a pair with #f argument falls back to name-only key"
+      (current-loop-cooldown-left 0)
+      (define tools (for/list ([i (in-range 13)]) (list "read" #f)))
+      (check-true (string? (detect-exploration-loop tools))
+                  "absent arguments preserve name-only detection"))
+
+    (test-case "argument-aware: emitted recent-tools payload is redacted to names only"
+      (define entries (for/list ([i (in-range 13)]) (list "read" "digest-secret")))
+      ;; Mirrors the step-executor emit-side redaction.
+      (define payload
+        (hasheq 'pattern "exploration loop detected"
+                'recent-tools (for/list ([e (in-list entries)])
+                                (if (pair? e) (car e) e))
+                'iteration 5))
+      (check-equal? (hash-ref payload 'recent-tools)
+                    (for/list ([i (in-range 13)]) "read"))
+      (check-false (string-contains? (format "~s" payload) "digest-secret")))
+
     ;; v0.28.23 W1: verify exploration loop event emission path
 
     (test-case "exploration loop event emission path via event bus"
