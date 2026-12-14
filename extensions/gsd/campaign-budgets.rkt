@@ -46,7 +46,9 @@
 ;; distinctly as 'usage-missing, never fake zeros (campaign-state's
 ;; stamp-wave-usage!). Ceilings gsd.campaign.max-cost /
 ;; gsd.campaign.max-tokens cross → durable pause with a named reason;
-;; raising the ceiling + /go resume clears it and continues cleanly.
+;; raising the ceiling + /go resume clears it and continues cleanly (the
+;; kind's ceiling must be CONFIGURED for a clear to be provable — an unset
+;; ceiling leaves the pause durable; v1.03.03 W2 #10282).
 ;; ============================================================
 
 (define current-campaign-usage-observation
@@ -211,19 +213,32 @@
        (cond
          [violation (values #f #f (campaign-budget-pause-message violation))]
          [(and pause (not fresh)) (values #f #f "campaign record disappeared")]
-         ;; v1.03.03 W2 (#10282): the admission gate NEVER clears a durable
-         ;; operator pause. budget-pause-violation? returns #f when the
-         ;; pause kind's ceiling is unset, so the previous unconditional
-         ;; clear silently erased the pause and dispatched the runner/review
-         ;; callback with no ceiling at all — the deterministic
-         ;; full-regression failures of test-gsd-supplemental-campaign-entry
-         ;; and test-gsd-lost-author-finish across dd31f03a5..fc2301dcd
-         ;; (surfaced by 81017271b stricter admission authentication). The
-         ;; pause stays durable on the record; every downstream refusal and
-         ;; dispatch boundary reads it from disk and refuses with its own
-         ;; typed reason, and only an explicit clearance resumes the
-         ;; campaign. Proceeding here dispatches nothing by itself.
-         [pause (values #t #f #f)]
+         ;; v1.03.03 W2 (#10282): a durable operator pause may be cleared
+         ;; ONLY when clearance is provable under the CURRENT ceilings:
+         ;; the pause kind's ceiling must be CONFIGURED, and
+         ;; budget-pause-violation? has already proved the recorded usage
+         ;; does not cross it. budget-pause-violation? returns #f when the
+         ;; kind's ceiling is unset, so the previous unconditional clear
+         ;; silently erased an operator pause and dispatched the
+         ;; runner/review callback with no ceiling at all — the
+         ;; deterministic full-regression failures of
+         ;; test-gsd-supplemental-campaign-entry (budget cannot dispatch)
+         ;; and test-gsd-lost-author-finish (refuses budget authority
+         ;; drift) across dd31f03a5..fc2301dcd (surfaced by 81017271b
+         ;; stricter admission authentication). With an unset ceiling the
+         ;; pause STAYS durable on the record: downstream refusal paths and
+         ;; dispatch boundaries read it from disk and refuse with their own
+         ;; typed reasons, and resuming an unset-ceiling pause requires an
+         ;; explicit operator clearance (configure the ceiling, or clear
+         ;; the pause deliberately).
+         [pause
+          (if (pause-clearance-proven? pause budget)
+              (begin
+                (clear-budget-pause! fresh)
+                (persist-campaign! base-dir fresh)
+                (log-info "campaign ~a budget pause cleared (ceiling raised); resuming" plan-id)
+                (values #t fresh #f))
+              (values #t #f #f))]
          ;; Keep the legacy refresh shape: only a cleared pause hands a new
          ;; record to the caller. The authoritative record still decided this
          ;; admission; downstream keeps its original snapshot otherwise.
