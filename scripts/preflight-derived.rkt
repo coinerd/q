@@ -43,6 +43,9 @@
          build-report
          report-exit-code
          render-report
+         command-script-path
+         affected-check-names
+         select-commands
          run-one
          run-preflight)
 
@@ -63,22 +66,96 @@
 (define read-only-commands
   (list (list "metrics" "scripts/metrics.rkt" "--lint" "README.md")
         (list "release-derived" "scripts/release-prep.rkt" "--verify-derived")
-        (list "metadata-classification" "scripts/run-tests/classify.rkt" "--lint-metadata")))
+        (list "metadata-classification" "scripts/run-tests/classify.rkt" "--lint-metadata")
+        (list "subsystem-manifest"
+              "scripts/subsystem-manifest.rkt"
+              "--check"
+              "--out"
+              "docs/architecture/subsystem-manifest.rktd")
+        (list "tier-ownership" "scripts/tier-ownership-matrix.rkt" "check")
+        (list "parameter-inventory" "raco" "test" "tests/test-arch-parameters.rkt")))
 
 (define regenerate-commands
   (list (list "release-derived" "scripts/release-prep.rkt" "--regenerate-derived")
         (list "metrics" "scripts/metrics.rkt" "--sync-all")
-        (list "readme-status" "scripts/sync-readme-status.rkt" "--sync")))
+        (list "readme-status" "scripts/sync-readme-status.rkt" "--sync")
+        (list "subsystem-manifest"
+              "scripts/subsystem-manifest.rkt"
+              "--out"
+              "docs/architecture/subsystem-manifest.rktd")
+        (list "tier-ownership" "scripts/tier-ownership-matrix.rkt" "generate")))
 
 ;; Mutating flags are the canonical generator switches. A command carrying
-;; one of these is never emitted by commands-for-mode in check mode.
-(define mutating-flags '("--regenerate-derived" "--sync-all" "--sync"))
+;; one of these, or an exact regenerate command, is never emitted by
+;; commands-for-mode in check mode.
+(define mutating-flags '("--regenerate-derived" "--sync-all" "--sync" "generate"))
 
 (define (mutating-command? cmd)
   (and (pair? cmd)
-       (for/or ([arg (in-list (cdr cmd))])
-         (member arg mutating-flags))
+       (or (member cmd regenerate-commands)
+           (for/or ([arg (in-list (cdr cmd))])
+             (member arg mutating-flags)))
        #t))
+
+;; The raco form is (list NAME "raco" "test" SCRIPT-REL-PATH ARG ...); every
+;; other command is (list NAME SCRIPT-REL-PATH ARG ...).
+(define (command-script-path cmd)
+  (if (equal? (cadr cmd) "raco")
+      (cadddr cmd)
+      (cadr cmd)))
+
+;; affected-check-names : (listof path-string?) -> (listof string?)
+;; Maps changed tracked paths to the canonical surfaces they can invalidate.
+;; Pure and conservative: an unrecognised path maps to no surface; the caller
+;; falls back to the full report when no surface is selected.
+(define (affected-check-names paths)
+  (define known (map car read-only-commands))
+  ;; A path may affect more than one surface; all matching surfaces are kept.
+  (define rules
+    (list (cons (λ (p) (regexp-match? #rx"^tests/run-tests/classify\\.rkt$" p))
+                '("metadata-classification"))
+          (cons (λ (p) (or (equal? p "README.md") (regexp-match? #rx"^docs/reports/.*metrics" p)))
+                '("metrics"))
+          (cons (λ (p)
+                  (or (equal? p "docs/architecture/subsystem-manifest.rktd")
+                      (regexp-match? #rx"^scripts/subsystem-manifest\\.rkt$" p)))
+                '("subsystem-manifest"))
+          (cons (λ (p)
+                  (or (equal? p "tests/tier-ownership-matrix.json")
+                      (regexp-match? #rx"^scripts/tier-ownership-matrix\\.rkt$" p)
+                      (regexp-match? #rx"^tests/.*\\.rkt$" p)))
+                '("tier-ownership"))
+          (cons (λ (p)
+                  (or (equal? p "docs/architecture/parameter-inventory.rktd")
+                      (regexp-match? #rx"^tests/test-arch-parameters\\.rkt$" p)
+                      (regexp-match? #rx"^(agent|runtime)/" p)))
+                '("parameter-inventory"))
+          (cons (λ (p)
+                  (or (equal? p "scripts/release-prep.rkt")
+                      (equal? p "util/version.rkt")
+                      (equal? p "CHANGELOG.md")
+                      (regexp-match? #rx"^artifacts/wave-delivery-integrity/" p)
+                      (regexp-match? #rx"^docs/reports/.*-v[0-9]" p)))
+                '("release-derived"))))
+  (define (surface p)
+    (append* (for/list ([rule (in-list rules)]
+                        #:when ((car rule) p))
+               (cdr rule))))
+  (for/list ([name (in-list known)]
+             #:when (for/or ([p (in-list paths)])
+                      (member name (surface p))))
+    name))
+
+;; select-commands : (listof command?) (listof path-string?) -> (listof command?)
+;; A changed set that maps to no known surface runs the full read-only report;
+;; a zero-check pass is never produced.
+(define (select-commands cmds changed-paths)
+  (if (null? changed-paths)
+      cmds
+      (let ([names (affected-check-names changed-paths)])
+        (if (null? names)
+            cmds
+            (filter (λ (c) (member (car c) names)) cmds)))))
 
 ;; mode-from-args : (listof string?) -> (or/c 'check 'regenerate)
 ;; Fail closed: ONLY an explicit --regenerate permits writes.
@@ -129,12 +206,17 @@
 
 ;; run-one : command -> (list name exit stdout stderr)
 (define (run-one cmd #:root [root repo-root])
-  (define racket-bin
-    (or (find-executable-path "racket") (error 'preflight-derived "racket not found in PATH")))
-  (define argv (cons (path->string (build-path root (cadr cmd))) (cddr cmd)))
+  (define executable
+    (if (equal? (cadr cmd) "raco")
+        (or (find-executable-path "raco") (error 'preflight-derived "raco not found in PATH"))
+        (or (find-executable-path "racket") (error 'preflight-derived "racket not found in PATH"))))
+  (define argv
+    (if (equal? (cadr cmd) "raco")
+        (list* "test" (path->string (build-path root (cadddr cmd))) (cddddr cmd))
+        (cons (path->string (build-path root (cadr cmd))) (cddr cmd))))
   (define-values (sp out in err)
     (parameterize ([current-directory root])
-      (apply subprocess #f #f #f racket-bin argv)))
+      (apply subprocess #f #f #f executable argv)))
   (close-output-port in)
   (define stdout (port->string out))
   (define stderr (port->string err))
@@ -143,26 +225,61 @@
   (subprocess-wait sp)
   (list (car cmd) (subprocess-status sp) stdout stderr))
 
+;; changed-tracked-paths : string? path? -> (listof string?)
+;; Read-only git query; a failed or unavailable query falls back to the full
+;; report so a selection error can never masquerade as a zero-check pass.
+(define (changed-tracked-paths base root)
+  (define git (or (find-executable-path "git") #f))
+  (if (not git)
+      '()
+      (let-values ([(sp out in err)
+                    (parameterize ([current-directory root])
+                      (subprocess #f #f #f git "diff" "--name-only" (format "~a..HEAD" base)))])
+        (close-output-port in)
+        (define text (port->string out))
+        (define error-text (port->string err))
+        (close-input-port out)
+        (close-input-port err)
+        (subprocess-wait sp)
+        (cond
+          [(not (zero? (subprocess-status sp)))
+           (eprintf "preflight-derived: changed-path query failed for ~a: ~a~n"
+                    base
+                    (string-trim error-text))
+           '()]
+          [else (filter (λ (s) (not (string=? s ""))) (string-split text "\n"))]))))
+
 ;; run-preflight : (listof string?) -> (values report exit-code)
 ;; Missing canonical scripts are typed failures, never skips or fallbacks.
+;; --base SHA narrows the report to surfaces affected by tracked changes.
 (define (run-preflight args #:root [root repo-root])
   (define mode (mode-from-args args))
   (define cmds (commands-for-mode mode))
+  (define base
+    (let loop ([rest args])
+      (cond
+        [(null? rest) #f]
+        [(equal? (car rest) "--base") (and (pair? (cdr rest)) (cadr rest))]
+        [else (loop (cdr rest))])))
+  (define cmds*
+    (if (and base (eq? mode 'check))
+        (select-commands cmds (changed-tracked-paths base root))
+        cmds))
   (define missing
-    (for/list ([c (in-list cmds)]
-               #:when (not (file-exists? (build-path root (cadr c)))))
-      (cadr c)))
+    (for/list ([c (in-list cmds*)]
+               #:when (not (file-exists? (build-path root (command-script-path c)))))
+      (command-script-path c)))
   (cond
     [(pair? missing)
      (for ([m (in-list missing)])
        (eprintf "preflight-derived: missing canonical script: ~a~n" m))
      (define report
-       (build-report (for/list ([c (in-list cmds)])
+       (build-report (for/list ([c (in-list cmds*)])
                        (list (car c) 127 "" "missing canonical script"))))
      (values report 1)]
     [else
      (define report
-       (build-report (for/list ([c (in-list cmds)])
+       (build-report (for/list ([c (in-list cmds*)])
                        (run-one c #:root root))))
      (values report (report-exit-code report))]))
 

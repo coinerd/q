@@ -23,18 +23,49 @@
 (test-case "check mode emits only read-only canonical verifiers"
   (define cmds (commands-for-mode (mode-from-args '("--check"))))
   (check-equal? cmds read-only-commands)
-  (check-equal? (map car cmds) '("metrics" "release-derived" "metadata-classification"))
+  (check-equal? (map car cmds)
+                '("metrics" "release-derived"
+                            "metadata-classification"
+                            "subsystem-manifest"
+                            "tier-ownership"
+                            "parameter-inventory"))
   (for ([c (in-list cmds)])
     (check-false (mutating-command? c) (format "~s must not mutate" c)))
-  (check-equal? (cadddr (first cmds)) "README.md"))
+  (check-equal? (cadddr (first cmds)) "README.md")
+  (check-equal? (command-script-path (first cmds)) "scripts/metrics.rkt")
+  (check-equal?
+   (command-script-path (list "parameter-inventory" "raco" "test" "tests/test-arch-parameters.rkt"))
+   "tests/test-arch-parameters.rkt"))
 
 (test-case "regenerate mode emits only canonical generators"
   (define cmds (commands-for-mode 'regenerate))
   (check-equal? cmds regenerate-commands)
-  (check-equal? (map cadr cmds)
-                '("scripts/release-prep.rkt" "scripts/metrics.rkt" "scripts/sync-readme-status.rkt"))
+  (check-equal? (map command-script-path cmds)
+                '("scripts/release-prep.rkt" "scripts/metrics.rkt"
+                                             "scripts/sync-readme-status.rkt"
+                                             "scripts/subsystem-manifest.rkt"
+                                             "scripts/tier-ownership-matrix.rkt"))
   (for ([c (in-list cmds)])
     (check-true (mutating-command? c) (format "~s must be a generator" c))))
+
+(test-case "affected surfaces map changed tracked paths to canonical checks"
+  (check-equal? (affected-check-names '("README.md")) '("metrics"))
+  (check-equal? (affected-check-names '("tests/test-foo.rkt")) '("tier-ownership"))
+  (check-equal? (affected-check-names '("docs/architecture/parameter-inventory.rktd"))
+                '("parameter-inventory"))
+  (check-equal? (affected-check-names '("agent/iteration/counters.rkt")) '("parameter-inventory"))
+  (check-equal? (affected-check-names '("scripts/release-prep.rkt")) '("release-derived"))
+  (check-equal? (affected-check-names '(".planning/PLAN.md")) '())
+  (check-equal? (affected-check-names '("README.md" "docs/architecture/subsystem-manifest.rktd"))
+                '("metrics" "subsystem-manifest")))
+
+(test-case "selection never yields a zero-check pass"
+  (define all (commands-for-mode 'check))
+  (check-equal? (select-commands all '()) all)
+  (check-equal? (select-commands all '(".planning/PLAN.md")) all)
+  (check-equal? (map car (select-commands all '("README.md"))) '("metrics"))
+  (check-equal? (map car (select-commands all '("README.md" "agent/loop.rkt")))
+                '("metrics" "parameter-inventory")))
 
 (test-case "classify-status is deterministic"
   (check-eq? (classify-status 0) 'pass)
@@ -67,7 +98,11 @@
                   (define-values (report code) (run-preflight '("--check") #:root root))
                   (check-equal? code 1 "a missing canonical checker must fail the run")
                   (check-equal? (map (λ (r) (hash-ref r 'name)) report)
-                                '("metadata-classification" "metrics" "release-derived"))
+                                '("metadata-classification" "metrics"
+                                                            "parameter-inventory"
+                                                            "release-derived"
+                                                            "subsystem-manifest"
+                                                            "tier-ownership"))
                   (for ([r (in-list report)])
                     (check-eq? (hash-ref r 'status) 'fail)
                     (check-equal? (hash-ref r 'exit) 127)

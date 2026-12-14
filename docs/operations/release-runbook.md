@@ -143,6 +143,34 @@ tier-ownership drift check, the artifact-provenance lint and
 historical v1.02.02 repair cycle (four version-derived-artifact repair commits)
 is the failure mode this operation exists to prevent.
 
+## Development derived-surface preparation (v1.03.02 W2)
+
+The same single entry point serves development waves, before any version bump
+or release action:
+
+```
+racket scripts/preflight-derived.rkt --check                 # read-only; default
+racket scripts/preflight-derived.rkt --check --base <sha>     # only surfaces affected by tracked changes
+racket scripts/preflight-derived.rkt --regenerate             # canonical generators only
+```
+
+`--check` runs six read-only canonical verifiers: README metrics, release
+derived artifacts, metadata classification, the subsystem manifest, the
+current tier-ownership matrix, and the parameter-inventory architecture test
+(via `raco test`, so a test failure is an exit-code failure). It never writes:
+hosted CI uses only this mode. `--base SHA` narrows the check to the surfaces
+whose tracked inputs changed; an unrecognised change set falls back to the
+full report, so a selection failure can never look like a zero-check pass.
+
+`--regenerate` runs only the canonical generators (the same five operations as
+sync-version's derived regeneration, plus `--out` for the subsystem manifest
+and `generate` for the tracked current tier matrix). It is idempotent and
+deterministic; it does not author evidence, apply source edits, or touch the
+network. The new `--check` path of `scripts/subsystem-manifest.rkt` compares
+rendered output byte-for-byte with the committed manifest and names the exact
+regeneration command on drift. This closes the recurring drift cycle where a
+README or manifest change forced a full re-gate and an exact-head re-review.
+
 ## 5. Close-out (one command, full audit trail)
 
 After the readiness gate passes and the tag exists, the entire close-out runs as:
