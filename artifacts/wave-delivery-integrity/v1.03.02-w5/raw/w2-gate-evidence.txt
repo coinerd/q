@@ -1,0 +1,1 @@
+v1.03.02 W2 #10273: preflight-derived --check 6/6 (metadata-classification, metrics, parameter-inventory, release-derived, subsystem-manifest, tier-ownership) on the integrated tree; --regenerate twice byte-idempotent; nine deterministic preparation tests pass.

@@ -121,8 +121,13 @@
       (define msgs (list (make-tool-msg '("bash"))))
       (define result (compute-next-counters base-counters msgs))
       (define recent (loop-counters-recent-tool-names result))
-      ;; v1.03.02 W4: entries may be (name argument-digest) pairs; assert names.
-      (check-equal? (map (lambda (e) (if (pair? e) (car e) e)) recent) '("bash")))
+      ;; W4 (current milestone): entries may be (name argument-digest) pairs; assert names.
+      (check-equal? (map (lambda (e)
+                           (if (pair? e)
+                               (car e)
+                               e))
+                         recent)
+                    '("bash")))
 
     (test-case "iteration counter stays at base value"
       (define result (compute-next-counters base-counters '()))

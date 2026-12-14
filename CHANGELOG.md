@@ -1,3 +1,70 @@
+## v1.03.02 — 2026-12-14
+
+Released 2026-12-14.
+
+> **Practical Autonomous Development & Workflow Efficiency** (milestone #919).
+> Activated for local development and release preparation: a reproducible
+> qualification wrapper, a canonical derived-artifact preparation entry point,
+> documented process conventions, and argument-aware repeated-operation
+> detection wired in a **shadow-only** advisory path. **Not activated**: any
+> detection-driven suppression, retry or threshold behavior, the
+> quick-maintenance release contract (proposal only), and any live provider
+> work.
+
+### User-Visible Changes
+
+- `scripts/ci/qualify-local.sh` reproduces the local release-qualification
+  environment: read-only `preflight` verifies the chosen Racket identity,
+  records the host identity, checks the exact detached clean worktree and
+  refuses shard parameterization; namespace-gated `qualify` builds an
+  isolated Racket 9.3 environment in a private mount namespace, verifies the
+  locked dependency digest before and after setup, purges stale workspace
+  bytecode and runs the four unsharded canonical gate suites. It fails closed
+  when the namespace is unavailable and never falls back to the host runtime.
+- `scripts/preflight-derived.rkt` is the single preparation entry point for
+  version-derived artifacts: read-only `--check` (six canonical verifiers,
+  also used by hosted CI), input-driven surface selection via `--check
+  --base`, and `--regenerate` using only the canonical generators. Hosted CI
+  never rewrites derived artifacts.
+- Development-process conventions are documented: workflow watch verdicts are
+  advisory until reconciled with live REST state, local gates are front-loaded
+  before review, and a labelled workflow index distinguishes current lanes
+  from historical records. No workflow was deleted or changed.
+
+### Breaking / Behavior Changes
+
+- None. Existing feature defaults, tool behavior and release gates are
+  unchanged. The repeated-operation detector is reachable only in a shadow
+  advisory path: emitted events carry tool names and argument digests only,
+  raw arguments, paths and results are redacted, and nothing is suppressed,
+  retried or blocked by the detector.
+
+### Migration Notes
+
+No settings migration is required. Operators running local release gates can
+adopt `scripts/ci/qualify-local.sh` and `scripts/preflight-derived.rkt` at
+their convenience; the previous manual procedures remain valid.
+
+### Testing
+
+Deterministic tests cover the qualification wrapper's identity, isolation,
+refusal and provenance records, the derived-surface preparation checks and
+idempotent regeneration, and the argument-aware counter branch (different
+arguments, equivalent repeats, intervening workspace changes, failed repeats,
+legitimate retries and event redaction).
+
+### Operational / Release
+
+W4 adoption remains deferred: the shadow signal is a diagnostic, not a proven
+gain, and no prospective shadow data has been collected. Conditional
+candidates were deliberately not implemented: the persistent Racket worker
+(#9911) stays REJECTED on the retained CL3 evidence, native-tool gaps remain
+admission/guidance candidates, and the quick-maintenance ("il") release
+contract is documented as a proposal requiring explicit owner approval in its
+own reviewed PR. No measured productivity improvement or saved development
+time is claimed for this release; historical process evidence motivates the
+reliability targets only.
+
 ## v1.03.01 — 2026-12-13
 
 Released 2026-12-13.
