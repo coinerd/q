@@ -656,7 +656,7 @@
   (check-true (string-contains? planning-implement-prompt "owned gate's terminal result")))
 
 (test-case "planning-implement-prompt denies both planning tools in author phases"
-  ;; v1.03.03 W3 (#10283): rule 3 was corrected — planning-read is DENIED
+  ;; W3 (#10283, current milestone): rule 3 was corrected — planning-read is DENIED
   ;; in author phases (the tool-call-pre hook refused it 8 times in
   ;; recorded sessions while the old prompt line promised it).
   (check-true (string-contains? planning-implement-prompt
@@ -820,8 +820,8 @@
 ;; Wave 3 tests: Prompt constants, artifact registry, I1 fix
 ;; ============================================================
 
-(test-case "planning-implement-prompt denies planning-read during execution (v1.03.03 W3 correction)"
-  ;; v1.03.03 W3 (#10283): the I1-era allowance was a prompt/policy
+(test-case "planning-implement-prompt denies planning-read during execution (W3 correction)"
+  ;; W3 (#10283, current milestone): the I1-era allowance was a prompt/policy
   ;; contradiction — the author-phase hook denies planning-read. The
   ;; prompt now denies both planning tools explicitly.
   (check-false (string-contains? planning-implement-prompt "planning-read is allowed")

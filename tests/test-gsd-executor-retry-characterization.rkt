@@ -79,7 +79,7 @@
       (for ([rule
              '("1. Do NOT re-read the plan."
                "2. Do NOT write a new plan."
-               ;; v1.03.03 W3 (#10283): rule 3 denies planning-read too —
+               ;; W3 (#10283, current milestone): rule 3 denies planning-read too —
                ;; the author-phase hook refused it while the old prompt
                ;; line promised it (8 recorded denials in 20 sessions).
                "3. Do NOT use planning-write or planning-read during implementation."
