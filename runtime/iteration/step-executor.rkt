@@ -108,7 +108,8 @@
          (only-in "retry-policy.rkt"
                   estimate-mid-turn-tokens
                   maybe-compact-mid-turn
-                  detect-exploration-loop)
+                  detect-exploration-loop
+                  exploration-loop-pair-kind)
          (only-in "../context-assembly/rollback-actions.rkt"
                   record-rollback-warning!
                   reset-rollback-warning-count!
@@ -621,7 +622,11 @@
                      ;; v1.03.02 W4: redact to names only — never emit digests.
                      'recent-tools
                      (for/list ([e (in-list (loop-counters-recent-tool-names corrected-counters))])
-                       (if (pair? e) (car e) e))
+                       (if (pair? e)
+                           (car e)
+                           e))
+                     'pair-kind
+                     (exploration-loop-pair-kind (loop-counters-recent-tool-names corrected-counters))
                      'iteration
                      (loop-counters-iteration counters)))
        ;; Feed exploration loop into rollback pipeline
@@ -654,8 +659,8 @@
                     (string-append "STEERING: You have called the same tools repeatedly (~a) without "
                                    "producing text or progress. Stop exploring and re-reading files. "
                                    "Produce a concrete implementation step now (an edit, a test run, "
-                                   "a file write, or a clear statement of the blocker), or the loop "
-                                   "will be terminated."))
+                                   "a file write, or a clear statement of the blocker); the runtime "
+                                   "will force a context distillation to break the loop."))
                 loop-warning)))
              (current-seconds)
              (hasheq 'source 'steering)))))))

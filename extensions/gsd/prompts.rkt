@@ -227,9 +227,11 @@
 "
    "2. Do NOT write a new plan. Execute the existing one.
 "
-   "3. Do NOT use planning-write during implementation.
+   "3. Do NOT use planning-write or planning-read during implementation.
 "
-   "   planning-read is allowed to check STATE or VALIDATION.
+   "   Planning tools stay denied in author phases; STATE and VALIDATION
+"
+   "   questions are answered by the coordinator, which owns them.
 "
    "4. Read each target file BEFORE editing it. You need the current content
 "

@@ -400,9 +400,29 @@
                   (check-false (string-contains? section "run all git commands")))
                 (lambda () (cleanup-tmp dir))))
 
-(test-case "snapshot: planning-implement-prompt = pre-W4 template + exactly the scratch line"
-  (check-equal? (string-replace planning-implement-prompt scratch-guidance-line "")
-                pre-w4-planning-implement-prompt)
+;; v1.03.03 W3 (#10283): rule 3 was corrected — planning-read is DENIED in
+;; author phases (the tool-call-pre hook refused it 8 times in recorded
+;; sessions while the old prompt line promised it). The snapshot below
+;; normalizes the deliberate rule-3 delta before comparing with the frozen
+;; pre-W4 template, so any OTHER template drift still fails this test.
+(define w10303-rule3-new
+  (string-append "3. Do NOT use planning-write or planning-read during implementation.\n"
+                 "   Planning tools stay denied in author phases; STATE and VALIDATION\n"
+                 "   questions are answered by the coordinator, which owns them.\n"))
+(define w10303-rule3-old
+  (string-append "3. Do NOT use planning-write during implementation.\n"
+                 "   planning-read is allowed to check STATE or VALIDATION.\n"))
+
+(test-case "snapshot: planning-implement-prompt = pre-W4 template + rule-3 correction + exactly the scratch line"
+  (check-equal?
+   (string-replace (string-replace planning-implement-prompt w10303-rule3-new w10303-rule3-old)
+                   scratch-guidance-line
+                   "")
+   pre-w4-planning-implement-prompt)
+  (check-true (string-contains? planning-implement-prompt w10303-rule3-new)
+              "rule 3 must deny planning-read explicitly")
+  (check-false (string-contains? planning-implement-prompt "planning-read is allowed")
+               "the prompt must not promise a tool the author-phase policy denies")
   (check-equal? (length (regexp-match* (regexp-quote scratch-guidance-line)
                                        planning-implement-prompt))
                 1

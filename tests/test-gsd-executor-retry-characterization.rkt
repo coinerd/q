@@ -79,7 +79,10 @@
       (for ([rule
              '("1. Do NOT re-read the plan."
                "2. Do NOT write a new plan."
-               "3. Do NOT use planning-write during implementation."
+               ;; v1.03.03 W3 (#10283): rule 3 denies planning-read too —
+               ;; the author-phase hook refused it while the old prompt
+               ;; line promised it (8 recorded denials in 20 sessions).
+               "3. Do NOT use planning-write or planning-read during implementation."
                "4. Read each target file BEFORE editing it."
                "5. After reading, apply the edits specified in the wave doc actions."
                "6. Run focused tests while implementing, but do NOT launch the wave's long Verify command through bash."

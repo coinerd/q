@@ -46,7 +46,9 @@
 ;; distinctly as 'usage-missing, never fake zeros (campaign-state's
 ;; stamp-wave-usage!). Ceilings gsd.campaign.max-cost /
 ;; gsd.campaign.max-tokens cross → durable pause with a named reason;
-;; raising the ceiling + /go resume clears it and continues cleanly.
+;; raising the ceiling + /go resume clears it and continues cleanly (the
+;; kind's ceiling must be CONFIGURED for a clear to be provable — an unset
+;; ceiling leaves the pause durable; v1.03.03 W2 #10282).
 ;; ============================================================
 
 (define current-campaign-usage-observation
@@ -211,15 +213,47 @@
        (cond
          [violation (values #f #f (campaign-budget-pause-message violation))]
          [(and pause (not fresh)) (values #f #f "campaign record disappeared")]
+         ;; v1.03.03 W2 (#10282): a durable operator pause may be cleared
+         ;; ONLY when clearance is provable under the CURRENT ceilings:
+         ;; the pause kind's ceiling must be CONFIGURED, and
+         ;; budget-pause-violation? has already proved the recorded usage
+         ;; does not cross it. budget-pause-violation? returns #f when the
+         ;; kind's ceiling is unset, so the previous unconditional clear
+         ;; silently erased an operator pause and dispatched the
+         ;; runner/review callback with no ceiling at all — the
+         ;; deterministic full-regression failures of
+         ;; test-gsd-supplemental-campaign-entry (budget cannot dispatch)
+         ;; and test-gsd-lost-author-finish (refuses budget authority
+         ;; drift) across dd31f03a5..fc2301dcd (surfaced by 81017271b
+         ;; stricter admission authentication). With an unset ceiling the
+         ;; pause STAYS durable on the record: downstream refusal paths and
+         ;; dispatch boundaries read it from disk and refuse with their own
+         ;; typed reasons, and resuming an unset-ceiling pause requires an
+         ;; explicit operator clearance (configure the ceiling, or clear
+         ;; the pause deliberately).
          [pause
-          (clear-budget-pause! fresh)
-          (persist-campaign! base-dir fresh)
-          (log-info "campaign ~a budget pause cleared (ceiling raised); resuming" plan-id)
-          (values #t fresh #f)]
+          (if (pause-clearance-proven? pause budget)
+              (begin
+                (clear-budget-pause! fresh)
+                (persist-campaign! base-dir fresh)
+                (log-info "campaign ~a budget pause cleared (ceiling raised); resuming" plan-id)
+                (values #t fresh #f))
+              (values #t #f #f))]
          ;; Keep the legacy refresh shape: only a cleared pause hands a new
          ;; record to the caller. The authoritative record still decided this
          ;; admission; downstream keeps its original snapshot otherwise.
          [else (values #t #f #f)])])))
+
+;; v1.03.03 W2 (#10282): kept for callers that need the provable-clearance
+;; predicate: a durable pause may be auto-cleared only when its OWN kind's
+;; ceiling is currently CONFIGURED; budget-pause-violation? has already
+;; proved the recorded usage does not cross it. An unset ceiling cannot
+;; prove an operator pause stale, so nothing may clear it implicitly.
+(define (pause-clearance-proven? pause budget)
+  (case (campaign-budget-pause-kind pause)
+    [(max-cost) (and (real? (car budget)) (positive? (car budget)))]
+    [(max-tokens) (and (exact-positive-integer? (cdr budget)))]
+    [else #f]))
 
 ;; GSD-F1-N1 (#10100): authoritative budget recheck AFTER acquiring the
 ;; campaign lease (a pause may be persisted while a request waits).
