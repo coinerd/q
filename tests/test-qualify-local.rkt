@@ -339,4 +339,146 @@
     (define args (string-trim (get-output-string out)))
     (check-equal? code 0 (format "probe failed: ~a" (get-output-string err)))
     (check-equal? args "full --suite workflows")
-    (check-false (string-contains? args "--lane workflows"))))
+    (check-false (string-contains? args "--lane workflows")))
+
+  ;; -----------------------------------------------------------------------
+  ;; (i) run_as_user pins a UTF-8 gate locale (v1.03.04 W1, #10288).
+  ;;
+  ;; In the C locale Racket's path->string replaces non-ASCII path bytes
+  ;; with '?', which failed tests/test-find.rkt R97 under the wrapper's
+  ;; env -i gate context while the identical code passed in CI and in the
+  ;; established namespace procedure (caller locale en_US.UTF-8). Adding
+  ;; LANG=C.UTF-8 alone turned the test green live, so the gate context
+  ;; must pin a deterministic UTF-8 locale.
+  ;; -----------------------------------------------------------------------
+  (test-case "run_as_user pins LANG/LC_ALL to C.UTF-8"
+    (define tmp (make-temporary-directory "q-qualify-locale-~a"))
+    (define fakebin (build-path tmp "fakebin"))
+    (make-directory* fakebin)
+    (define setpriv-script
+      (string-append "#!/usr/bin/env bash\n"
+                     "while [ \"$#\" -gt 0 ]; do "
+                     "case \"$1\" in --reuid=*|--regid=*|--clear-groups) shift;; "
+                     "--reuid|--regid) shift 2;; *) break;; esac; done\n"
+                     "exec \"$@\"\n"))
+    (write-executable (build-path fakebin "setpriv") setpriv-script)
+    (define out (open-output-string))
+    (define err (open-output-string))
+    (define probe
+      (string-append "QUALIFY_SOURCE_ONLY=1 "
+                     "bash -c 'export PATH="
+                     (path->string fakebin)
+                     ":$PATH QUALIFY_UID=$(id -u) QUALIFY_GID=$(id -g) "
+                     "QUALIFY_ISO_HOME="
+                     (path->string tmp)
+                     "/home QUALIFY_ISO_ADDON="
+                     (path->string tmp)
+                     "/addon; "
+                     "source "
+                     (path->string wrapper)
+                     " && run_as_user env'"))
+    (define code
+      (parameterize ([current-output-port out]
+                     [current-error-port err])
+        (system*/exit-code shell-bin "-c" probe)))
+    (define gate-env (get-output-string out))
+    (check-equal? code 0 (format "probe failed: ~a" (get-output-string err)))
+    (check-true (string-contains? gate-env "LANG=C.UTF-8\n")
+                (format "gate LANG not pinned to C.UTF-8: ~a" gate-env))
+    (check-true (string-contains? gate-env "LC_ALL=C.UTF-8\n")
+                (format "gate LC_ALL not pinned to C.UTF-8: ~a" gate-env))
+    (delete-directory/files tmp #:must-exist? #f))
+
+  ;; -----------------------------------------------------------------------
+  ;; (j) Gate user resolution refuses root (v1.03.04 W1, #10288).
+  ;;
+  ;; A sudo-wrapped launcher makes SUDO_UID=0; the previous release's
+  ;; rehearsal then ran every gate as root (git dubious-ownership,
+  ;; cross-user /tmp fail-logs). resolve_gate_user prefers the outer
+  ;; pass's recorded Q_QUALIFY_CALLER_UID/GID and must fail closed on
+  ;; uid 0.
+  ;; -----------------------------------------------------------------------
+  (test-case "resolve_gate_user refuses root and prefers caller ids"
+    (define err (open-output-string))
+    (define (probe inner)
+      (define out (open-output-string))
+      (define code
+        (parameterize ([current-output-port out]
+                       [current-error-port err])
+          (system*/exit-code shell-bin "-c" inner)))
+      (values code (string-trim (get-output-string out))))
+    (define wrapper-q (path->string wrapper))
+    (define-values (rc-root root-line)
+      (probe (string-append "QUALIFY_SOURCE_ONLY=1 bash -c 'source "
+                            wrapper-q
+                            " && Q_QUALIFY_CALLER_UID=0 Q_QUALIFY_CALLER_GID=0"
+                            " SUDO_UID= SUDO_GID= && if resolve_gate_user; then echo rc=0;"
+                            " else echo rc=1; fi'")))
+    (check-equal? rc-root 0 (format "probe failed: ~a" (get-output-string err)))
+    (check-equal? root-line "rc=1" "root execution must be refused")
+    (define-values (rc-caller caller-line)
+      (probe (string-append "QUALIFY_SOURCE_ONLY=1 bash -c 'source "
+                            wrapper-q
+                            " && Q_QUALIFY_CALLER_UID=4242 Q_QUALIFY_CALLER_GID=4242"
+                            " SUDO_UID=0 SUDO_GID=0 && if resolve_gate_user; then"
+                            " echo rc=0 uid=$QUALIFY_UID gid=$QUALIFY_GID;"
+                            " else echo rc=1; fi'")))
+    (check-equal? rc-caller 0 (format "probe failed: ~a" (get-output-string err)))
+    (check-equal? caller-line "rc=0 uid=4242 gid=4242" "caller ids must win over SUDO_UID=0"))
+
+  ;; -----------------------------------------------------------------------
+  ;; (k) Dependency-store staging asserts the add-on layout (v1.03.04 W1,
+  ;; #10288).
+  ;;
+  ;; The wrapper's contents-copy placed the store at the PLTADDONDIR root
+  ;; where Racket 9.3 cannot see it, and the install silently degraded to
+  ;; the network (retained rehearsal evidence). stage_dependency_store
+  ;; accepts either source layout, stages under ADDON/VERSION/, and fails
+  ;; closed when the staged VERSION/pkgs is missing.
+  ;; -----------------------------------------------------------------------
+  (test-case "stage_dependency_store stages under the version segment and fails closed"
+    (define tmp (make-temporary-directory "q-qualify-store-~a"))
+    (define (touch p)
+      (call-with-output-file p void #:exists 'truncate))
+    (define (mkdirs p)
+      (make-directory* p)
+      p)
+    (mkdirs (build-path tmp "root-store" "9.3" "pkgs"))
+    (touch (build-path tmp "root-store" "9.3" "pkgs" "marker-a.rktd"))
+    (define root-store (build-path tmp "root-store"))
+    (mkdirs (build-path tmp "flat-store" "pkgs"))
+    (touch (build-path tmp "flat-store" "pkgs" "marker-b.rktd"))
+    (define flat-store (build-path tmp "flat-store"))
+    (define empty-store (mkdirs (build-path tmp "empty-store" "share")))
+    (define addon (build-path tmp "addon"))
+    (define err (open-output-string))
+    (define (stage source)
+      (define out (open-output-string))
+      (define probe
+        (string-append "QUALIFY_SOURCE_ONLY=1 bash -c 'source "
+                       (path->string wrapper)
+                       " && set +e; stage_dependency_store "
+                       (path->string source)
+                       " "
+                       (path->string addon)
+                       " 9.3; echo rc=$?'"))
+      (define code
+        (parameterize ([current-output-port out]
+                       [current-error-port err])
+          (system*/exit-code shell-bin "-c" probe)))
+      (values code (string-trim (get-output-string out))))
+    (define-values (rc-a line-a) (stage root-store))
+    (check-equal? rc-a 0 (format "root-layout staging failed: ~a" (get-output-string err)))
+    (check-equal? line-a "rc=0")
+    (check-true (file-exists? (build-path addon "9.3" "pkgs" "marker-a.rktd")))
+    (define-values (rc-b line-b) (stage flat-store))
+    (check-equal? rc-b 0 (format "flat-layout staging failed: ~a" (get-output-string err)))
+    (check-equal? line-b "rc=0")
+    (check-true (file-exists? (build-path addon "9.3" "pkgs" "marker-b.rktd")))
+    (define-values (rc-c line-c) (stage empty-store))
+    (check-equal? rc-c 0 (format "probe failed: ~a" (get-output-string err)))
+    (check-equal? line-c "rc=3" "missing staged pkgs must fail closed")
+    (define-values (rc-d line-d) (stage (build-path tmp "does-not-exist")))
+    (check-equal? rc-d 0 (format "probe failed: ~a" (get-output-string err)))
+    (check-equal? line-d "rc=2" "missing source must fail closed")
+    (delete-directory/files tmp #:must-exist? #f)))

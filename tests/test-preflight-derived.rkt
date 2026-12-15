@@ -28,7 +28,8 @@
                             "metadata-classification"
                             "subsystem-manifest"
                             "tier-ownership"
-                            "parameter-inventory"))
+                            "parameter-inventory"
+                            "prompt-pins"))
   (for ([c (in-list cmds)])
     (check-false (mutating-command? c) (format "~s must not mutate" c)))
   (check-equal? (cadddr (first cmds)) "README.md")
@@ -58,6 +59,22 @@
   (check-equal? (affected-check-names '(".planning/PLAN.md")) '())
   (check-equal? (affected-check-names '("README.md" "docs/architecture/subsystem-manifest.rktd"))
                 '("metrics" "subsystem-manifest")))
+
+(test-case "prompt-pin owners select the prompt-pins check (v1.03.04 W3, #10290)"
+  (check-equal? (affected-check-names '("extensions/gsd/prompts.rkt")) '("prompt-pins"))
+  ;; The three owner files also match the tests/*.rkt tier-ownership rule;
+  ;; both surfaces are kept (a path may affect more than one surface).
+  (check-equal? (affected-check-names '("tests/test-gsd-executor-retry-characterization.rkt"))
+                '("tier-ownership" "prompt-pins"))
+  (check-equal? (affected-check-names '("tests/test-gsd-executor-ergonomics-prompt.rkt"))
+                '("tier-ownership" "prompt-pins"))
+  (check-equal? (affected-check-names '("tests/test-gsd-planning.rkt"))
+                '("tier-ownership" "prompt-pins"))
+  (define pins (filter (λ (c) (equal? (car c) "prompt-pins")) read-only-commands))
+  (check-equal? (length pins) 1 "exactly one prompt-pins command")
+  (check-equal? (command-script-path (car pins)) "tests/test-gsd-executor-retry-characterization.rkt")
+  (check-equal? (map car (select-commands (commands-for-mode 'check) '("extensions/gsd/prompts.rkt")))
+                '("prompt-pins")))
 
 (test-case "selection never yields a zero-check pass"
   (define all (commands-for-mode 'check))
@@ -100,6 +117,7 @@
                   (check-equal? (map (λ (r) (hash-ref r 'name)) report)
                                 '("metadata-classification" "metrics"
                                                             "parameter-inventory"
+                                                            "prompt-pins"
                                                             "release-derived"
                                                             "subsystem-manifest"
                                                             "tier-ownership"))
