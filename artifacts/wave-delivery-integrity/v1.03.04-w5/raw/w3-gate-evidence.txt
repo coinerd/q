@@ -1,0 +1,36 @@
+v1.03.04 W3 gate evidence (prompt-pin preflight) — recorded 2026-12-15
+Head: f19079f157572fffcd6a23e9166089be8bc9c514 (PR #10293)
+
+Verified masking defect (live, before the fix):
+- raco test tests/test-gsd-executor-retry-characterization.rkt executed ZERO
+  tests and exited 0 (file declared only `module+ main`; raco test runs
+  `module+ test` submodules). The release lane runner executes
+  `racket <file>` for files without a detectable rackunit test submodule
+  (scripts/run-tests/runner.rkt:205-230, file-has-rackunit-tests? branch),
+  so the lane ran the 13 tests — the exact divergence that let the stale
+  rule-3 pin survive the local focused gate in #10286 and fail only in
+  protected CI ("The local raco-test exit code masked this pin (the file's
+  own text-ui runner does not propagate failures to the process exit
+  code), which is why CI caught it." — 34141b865 commit message).
+
+Fix verification (post-change, exact head):
+- raco test tests/test-gsd-executor-retry-characterization.rkt -> 14 tests
+  passed (13 suite tests + module+ test wrapper check; exit code now
+  reflects suite failures)
+- Independent dynamic review of the exact head confirmed 14 passed.
+- scripts/preflight-derived.rkt: prompt-pins check (three owners) present;
+  affected-path selection for extensions/gsd/prompts.rkt and the owners
+  verified by tests/test-preflight-derived.rkt (10 tests passed).
+- racket scripts/preflight-derived.rkt --check -> 7 check(s), 0 failed
+  (metrics, release-derived, metadata-classification, subsystem-manifest,
+  tier-ownership, parameter-inventory, prompt-pins)
+- racket scripts/lint-all.rkt -> 24 passed, 2 warnings (architecture,
+  release-readiness; non-blocking)
+- racket scripts/check-version-expectations.rkt -> PASSED, 1783 files, 0
+  hard-coded literals
+- Canonical regeneration for the changed tracked set: metrics.rkt
+  --sync-all, subsystem-manifest.rkt --out, tier-ownership-matrix.rkt
+  generate (README +30 source / +223 test / +29 assertion lines, matching
+  the diff; no hand edits)
+- ./qt quick --changed adf2b0b75..HEAD -> quick passed: 24 files, 243 tests
+  (impact reproduction, not a PR pass)

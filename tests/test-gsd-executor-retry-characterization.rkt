@@ -366,7 +366,7 @@
   (exit (run-tests (executor-retry-characterization-suite))))
 
 (module+ test
-  ;; v1.03.04 W3 (#10290): this file previously declared only `module+ main`,
+  ;; W3 (#10290): this file previously declared only `module+ main`,
   ;; so the lane runner (which executes `racket <file>` for files without a
   ;; detectable rackunit test submodule) ran all 13 tests while a local
   ;; `raco test` on the same file ran ZERO tests and exited 0. That

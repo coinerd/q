@@ -1,0 +1,25 @@
+v1.03.04 W4 gate evidence (agent execution economy) — recorded 2026-12-15
+Head: f19079f157572fffcd6a23e9166089be8bc9c514 (no source change in this wave)
+
+Measurement-only record: .planning/v10304-research/W4-ECONOMY-MEASUREMENT.md
+
+Data available at measurement time:
+- Local session store ~/.q/sessions: 1,001 sessions; 0 started after
+  2026-12-15T08:00Z (v1.03.03 published 2026-12-15); all local
+  exploration-loop events (21) predate the pair-kind classification
+  (grep pair-kind across sessions: 0 files).
+- Remote evidence host: unreachable at measurement time.
+- No first-party post-release sessions exist (no live agent run occurred in
+  this milestone).
+
+Decisions: insufficient-data ABSTAIN on all four candidates (E1 pair-kind
+distribution, E2 steering effectiveness, E3 post-rule-3 planning-read
+denials, E4 native-family mis-selection). Fixed re-measurement method
+recorded; adoption requires demonstrated friction + concrete mechanism +
+narrow fix. Zero production changes.
+
+Baseline evidence preserved from v1.03.03 W0 (#10280): 252 exploration-loop
+events / 19 sessions; steering 77 firings; 117 loop events after steering;
+8 planning-read denials / 20 sessions (pre-rule-3-fix). Boundaries
+preserved: shadow-only detection, #9911 REJECT, #10270 restrictions, no
+threshold change without separate prospective adoption review.

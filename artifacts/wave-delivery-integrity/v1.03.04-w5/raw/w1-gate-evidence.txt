@@ -1,0 +1,29 @@
+v1.03.04 W1 gate evidence (qualification wrapper) — recorded 2026-12-15
+Head: f19079f157572fffcd6a23e9166089be8bc9c514 (PR #10293, merged 59803ea1c9e0808c07ce15735f3c2be37c5948f1, tree 0ddc0192cebb1053585bc50e09fc63337cdcca17 = reviewed head, verified byte-identical)
+Racket: 9.3 [cs] at /tmp/rkt93 (host 8.10 untouched)
+
+Diagnosis (before any behavior change; live reproduction outside the namespace):
+- tests/test-find.rkt under env -i (HOME/PLTADDONDIR/PATH only):
+  FAIL tests/test-find.rkt:335:23 check-true '(#f)  — 21/22 pass, 1/26 test failures
+- Same test with only LANG=C.UTF-8 added to env -i: 26 tests passed (0 failures)
+- Mechanism probe (/tmp/q10304-diag/probe2.rkt): in the C locale Racket's
+  path->string renders "ünïcodé-データ" as "?n?cod?-???"; with LANG=C.UTF-8 the
+  roundtrip is exact. tools/builtins/find.rkt renders result paths via
+  path->string (:52,:108,:135-136,:145) — the assertion is correct; the gate
+  context was the anomaly.
+- test-qt-output-limits / test-qt-review do NOT reproduce in: env -i (user),
+  env -i inside private-mount namespace (serial), env -i as root,
+  root+namespace+env -i (serial, exact rehearsal inner context: only
+  test-find:335 fails), 4x parallel self-contention, ./qt full --file under
+  env -i. Remaining differentiator is sustained full-lane context; the W5
+  wrapper end-to-end run at the RC demonstrates the corrected context on the
+  full lane.
+
+Fix verification (post-change, exact head):
+- raco test tests/test-qualify-local.rkt        -> 16 tests passed (was 13 canaries; +3: locale pin, root refusal, store-layout fail-closed across root/flat/empty/missing stores)
+- bash -n scripts/ci/qualify-local.sh           -> syntax OK
+- Store-layout negative control: stage_dependency_store returns rc=3 for a store without a staged pkgs segment, rc=2 for a missing source, rc=0 for both accepted layouts (add-on root containing 9.3/ and the version directory itself)
+- Root-execution negative control: resolve_gate_user returns nonzero for Q_QUALIFY_CALLER_UID=0 even when SUDO_UID is unset, and prefers caller ids over SUDO_UID=0
+- Wrapper rehearsal retained evidence that motivated the fixes:
+  .planning/v10304-research/evidence/{store-layout.txt,rehearsal-fast-failures.json,rehearsal-results-fast.json,SHA256SUMS}
+  (isolated/pltaddon top-level pkgs/share/links.rktd = invisible copy; pltaddon/9.3 = network-created; 10 catalog resolutions in wrapper-rehearsal.log:1-37)

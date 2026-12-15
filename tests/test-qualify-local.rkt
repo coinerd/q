@@ -342,7 +342,7 @@
     (check-false (string-contains? args "--lane workflows")))
 
   ;; -----------------------------------------------------------------------
-  ;; (i) run_as_user pins a UTF-8 gate locale (v1.03.04 W1, #10288).
+  ;; (i) run_as_user pins a UTF-8 gate locale (current milestone W1, #10288).
   ;;
   ;; In the C locale Racket's path->string replaces non-ASCII path bytes
   ;; with '?', which failed tests/test-find.rkt R97 under the wrapper's
@@ -390,7 +390,7 @@
     (delete-directory/files tmp #:must-exist? #f))
 
   ;; -----------------------------------------------------------------------
-  ;; (j) Gate user resolution refuses root (v1.03.04 W1, #10288).
+  ;; (j) Gate user resolution refuses root (current milestone W1, #10288).
   ;;
   ;; A sudo-wrapped launcher makes SUDO_UID=0; the previous release's
   ;; rehearsal then ran every gate as root (git dubious-ownership,
@@ -427,8 +427,8 @@
     (check-equal? caller-line "rc=0 uid=4242 gid=4242" "caller ids must win over SUDO_UID=0"))
 
   ;; -----------------------------------------------------------------------
-  ;; (k) Dependency-store staging asserts the add-on layout (v1.03.04 W1,
-  ;; #10288).
+  ;; (k) Dependency-store staging asserts the add-on layout (current
+  ;; milestone W1, #10288).
   ;;
   ;; The wrapper's contents-copy placed the store at the PLTADDONDIR root
   ;; where Racket 9.3 cannot see it, and the install silently degraded to
