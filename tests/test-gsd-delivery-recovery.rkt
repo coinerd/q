@@ -126,12 +126,28 @@
 (define (tree-bytes dir)
   (define files
     (sort (for/list ([p (in-directory dir)]
-                     #:when (file-exists? p))
+                     #:when (and (file-exists? p) (not (git-transient-lock? p))))
             p)
           string<?
           #:key path->string))
   (for/list ([p (in-list files)])
     (cons (find-relative-path dir p) (file->bytes p))))
+
+;; Git's background auto-maintenance creates and removes transient lock
+;; files (observed: candidate/.git/objects/maintenance.lock) concurrently
+;; with any walk of the fixture root: between the in-directory listing and
+;; file->bytes the lock can vanish. That is the exact 1/17 failure captured
+;; in full-regression run 49353286770 shard 2 (2026-12-14,
+;; ENVIRONMENT_MISSING via "open-input-file: no such file or directory" on
+;; maintenance.lock, 16/17 passed) and the same contention class behind the
+;; rotating one-file-per-shard reds recorded across v1.03.01–v1.03.02.
+;; Those lock files are git's own bookkeeping, not root effects of the
+;; recovery script, so BOTH snapshots exclude .git-internal *.lock paths.
+;; Every journal, record, handoff and working-tree byte is still compared
+;; byte-for-byte; no assertion is weakened and no retry is added.
+(define (git-transient-lock? p)
+  (define s (path->string p))
+  (and (regexp-match? #rx"/\\.git/" s) (regexp-match? #rx"\\.lock$" (last (string-split s "/")))))
 
 (define (with-git-rewrite bare thunk)
   (define env (environment-variables-copy (current-environment-variables)))
@@ -197,6 +213,39 @@
   (values code (get-output-string out) (get-output-string err)))
 
 (module+ test
+  (test-case "tree-bytes excludes git-internal transient locks and keeps every real byte"
+    ;; Deterministic control for the maintenance.lock race captured in
+    ;; full-regression run 49353286770 shard 2: the .git-internal lock is
+    ;; excluded from BOTH snapshots while every non-git lock (including the
+    ;; sanctioned campaign lease under .planning/) and every journal byte
+    ;; remains in the comparison.
+    (define root (make-temporary-file "delivery-recovery-snap-~a" 'directory))
+    (dynamic-wind
+     void
+     (λ ()
+       (define journal (build-path root ".planning" "campaigns" (string-append plan ".lock")))
+       (make-parent-directory* journal)
+       (display-to-file "lease-bytes" journal #:exists 'truncate)
+       (define git-lock (build-path root "candidate" ".git" "objects" "maintenance.lock"))
+       (make-parent-directory* git-lock)
+       (display-to-file "transient" git-lock #:exists 'truncate)
+       (define gc-lock (build-path root "candidate" ".git" "gc.lock"))
+       (display-to-file "transient" gc-lock #:exists 'truncate)
+       (define non-git-lock (build-path root "other.lock"))
+       (display-to-file "real-root-effect" non-git-lock #:exists 'truncate)
+       (define snap (tree-bytes root))
+       (define keys (map (compose path->string car) snap))
+       (check-not-false (member "other.lock" keys) "non-git lock must stay in the snapshot")
+       (check-not-false (member (path->string (find-relative-path root journal)) keys)
+                        "the sanctioned campaign lease must stay in the snapshot")
+       (check-false (memf (λ (k) (string-contains? k ".git/")) keys)
+                    "git-internal transient locks must be excluded")
+       (check-equal? (for/first ([kv (in-list snap)]
+                                 #:when (equal? (path->string (car kv)) "other.lock"))
+                       (cdr kv))
+                     #"real-root-effect"))
+     (λ () (delete-directory/files root #:must-exist? #f))))
+
   (test-case "dry-run verifies with the real clone resolver and leaves all root bytes unchanged"
     (with-fixture (lambda (root bare repo base old-head head)
                     (define before (tree-bytes root))

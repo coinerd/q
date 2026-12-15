@@ -13,6 +13,15 @@
 ;;   - scripts/metrics.rkt --lint README.md
 ;;   - scripts/release-prep.rkt --verify-derived
 ;;   - scripts/run-tests/classify.rkt --lint-metadata
+;;   - scripts/subsystem-manifest.rkt --check
+;;   - scripts/tier-ownership-matrix.rkt check
+;;   - raco test tests/test-arch-parameters.rkt
+;;   - raco test tests/test-gsd-executor-retry-characterization.rkt
+;;           tests/test-gsd-executor-ergonomics-prompt.rkt
+;;           tests/test-gsd-planning.rkt   (prompt-pins, v1.03.04 W3 #10290:
+;;            catches verbatim prompt-text pin drift locally, after the
+;;            main-only text-ui execution masked a stale pin from the local
+;;            gate and protected CI caught it in #10286)
 ;; Quick-admission drift has no standalone CLI: it is already a mandatory
 ;; sub-check of release-prep --verify-derived (record + both SHA-256 pins),
 ;; so it is covered transitively; no second scheme is introduced here.
@@ -73,7 +82,22 @@
               "--out"
               "docs/architecture/subsystem-manifest.rktd")
         (list "tier-ownership" "scripts/tier-ownership-matrix.rkt" "check")
-        (list "parameter-inventory" "raco" "test" "tests/test-arch-parameters.rkt")))
+        (list "parameter-inventory" "raco" "test" "tests/test-arch-parameters.rkt")
+        ;; v1.03.04 W3 (#10290): verbatim source-text pins in the three
+        ;; prompt-owning suites drifted from the reviewed prompt change in
+        ;; #10286 and were caught only by protected CI, because the local
+        ;; raco-test exit code did not reflect one of the suites (text-ui
+        ;; main-only execution). Running the owners here — with the
+        ;; module+ test repair in the characterization suite — makes a
+        ;; stale pin fail the local preflight before review/CI. A missing
+        ;; file or a failing owner is a typed failure (raco test exit),
+        ;; never a skip.
+        (list "prompt-pins"
+              "raco"
+              "test"
+              "tests/test-gsd-executor-retry-characterization.rkt"
+              "tests/test-gsd-executor-ergonomics-prompt.rkt"
+              "tests/test-gsd-planning.rkt")))
 
 (define regenerate-commands
   (list (list "release-derived" "scripts/release-prep.rkt" "--regenerate-derived")
@@ -136,7 +160,13 @@
                       (equal? p "CHANGELOG.md")
                       (regexp-match? #rx"^artifacts/wave-delivery-integrity/" p)
                       (regexp-match? #rx"^docs/reports/.*-v[0-9]" p)))
-                '("release-derived"))))
+                '("release-derived"))
+          (cons (λ (p)
+                  (or (equal? p "extensions/gsd/prompts.rkt")
+                      (equal? p "tests/test-gsd-executor-retry-characterization.rkt")
+                      (equal? p "tests/test-gsd-executor-ergonomics-prompt.rkt")
+                      (equal? p "tests/test-gsd-planning.rkt")))
+                '("prompt-pins"))))
   (define (surface p)
     (append* (for/list ([rule (in-list rules)]
                         #:when ((car rule) p))

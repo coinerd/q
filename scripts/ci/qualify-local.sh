@@ -26,11 +26,32 @@
 # External, documented knobs (full path only):
 #   Q_QUALIFY_LOCKED_STORE      directory holding the reviewed locked user
 #                               package store to copy (without compiled
-#                               caches) into the isolated PLTADDONDIR.
+#                               caches) into the isolated PLTADDONDIR. Both
+#                               layouts are accepted: an add-on ROOT that
+#                               contains the "$RACKET_VERSION/" segment, or
+#                               the version directory itself. The staged
+#                               result is always asserted to contain
+#                               "$PLTADDONDIR/$RACKET_VERSION/pkgs" before
+#                               any install; the assertion fails closed so
+#                               the install can never silently degrade to
+#                               the network (v1.03.03 rehearsal defect).
 #   Q_QUALIFY_EXPECTED_LOCK_DIGEST  expected schema-2 9.3 lock digest.
 #   Q_QUALIFY_GATE_JOBS         parallel jobs for the four gate suites (4).
 #   Q_QUALIFY_VERSION           release version for release_preflight; derived
 #                               from util/version.rkt when unset.
+#
+# v1.03.04 W1 gate-context determinism:
+#   - The gate context pins LANG/LC_ALL=C.UTF-8. In the C locale Racket's
+#     path->string replaces non-ASCII path bytes with '?', which fails the
+#     Unicode path round-trip assertions (tests/test-find.rkt R97) even
+#     though the identical code passes under every CI and caller locale
+#     (diagnosed 2026-12-15, issue #10288).
+#   - The gate execution user is the invoking user, resolved from
+#     Q_QUALIFY_CALLER_UID/GID recorded by the outer pass before `exec
+#     sudo`. SUDO_UID is unusable here: a sudo-wrapped launcher sets
+#     SUDO_UID=0 and the v1.03.03 rehearsal then ran every gate as root
+#     (git dubious-ownership, cross-user /tmp fail-logs). Root execution
+#     is refused outright.
 
 set -euo pipefail
 
@@ -292,11 +313,67 @@ run_as_user() {
   # Q_QUALIFY_STATE leaked into every gate process and the two namespace
   # canaries running inside a namespace lane re-entered namespace logic
   # (mount: must be superuser) — v1.03.03 W0, issue #10281.
+  #
+  # LANG/LC_ALL are pinned to a UTF-8 locale: in the C locale Racket's
+  # path->string replaces non-ASCII path bytes with '?', so Unicode path
+  # round-trip assertions fail under an otherwise correct gate context
+  # (tests/test-find.rkt R97; diagnosed live 2026-12-15, issue #10288 —
+  # adding LANG=C.UTF-8 alone turns the lane green at that test).
   setpriv --reuid="$QUALIFY_UID" --regid="$QUALIFY_GID" --clear-groups \
     env -i \
     HOME="$QUALIFY_ISO_HOME" PLTADDONDIR="$QUALIFY_ISO_ADDON" \
+    LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH="$RACKET_ROOT/bin:/usr/bin:/bin" \
     "$BASH_BIN" -c "$command"
+}
+
+# The gate execution user is the invoking user, never root. The outer pass
+# records id -u/id -g before `exec sudo` (sudo resets the environment, and
+# SUDO_UID is 0 when the launcher itself is sudo-wrapped — the v1.03.03
+# rehearsal defect). Returns nonzero when the resolved user is root; the
+# caller must fail closed.
+resolve_gate_user() {
+  QUALIFY_UID="${Q_QUALIFY_CALLER_UID:-${SUDO_UID:-}}"
+  QUALIFY_GID="${Q_QUALIFY_CALLER_GID:-${SUDO_GID:-}}"
+  if [ -z "$QUALIFY_UID" ] || [ -z "$QUALIFY_GID" ]; then
+    QUALIFY_UID="$(id -u nobody)"
+    QUALIFY_GID="$(id -g nobody)"
+  fi
+  [ "$QUALIFY_UID" != "0" ]
+}
+
+# stage_dependency_store SOURCE_STORE ADDON_DIR VERSION
+#
+# Copy the reviewed locked dependency store (without compiled caches) into
+# the isolated add-on directory so Racket VERSION resolves it at
+# ADDON_DIR/VERSION/. Two source layouts are accepted:
+#   a) SOURCE_STORE is an add-on root containing VERSION/ — that segment is
+#      copied;
+#   b) SOURCE_STORE is the version directory itself — its contents are
+#      copied into ADDON_DIR/VERSION/.
+# Exit codes: 0 staged; 2 source missing; 3 layout assertion or copy
+# failure. The assertion runs BEFORE any copy: the staged segment must be
+# a version directory containing pkgs, otherwise the install would
+# silently degrade to the network (v1.03.03 rehearsal defect). A failed
+# stage must make the caller fail closed — never fall back to network.
+stage_dependency_store() {
+  local source_store="$1" addon_dir="$2" version="$3"
+  if [ ! -d "$source_store" ]; then
+    return 2
+  fi
+  local segment="$source_store"
+  if [ -d "$source_store/$version" ]; then
+    segment="$source_store/$version"
+  fi
+  if [ ! -d "$segment/pkgs" ]; then
+    return 3
+  fi
+  mkdir -p "$addon_dir/$version"
+  if ! tar -C "$segment" --exclude='compiled' --exclude='*.zo' -cf - . \
+       | tar -C "$addon_dir/$version" -xf -; then
+    return 3
+  fi
+  return 0
 }
 
 # Parse the lock verifier's machine-readable line: lock-ok runtime=... lock-digest=<hex>
@@ -351,26 +428,32 @@ do_namespace_qualify() {
   fi
   if [ "$STATUS" = "fail" ]; then finish; fi
 
-  QUALIFY_UID="${SUDO_UID:-}"
-  QUALIFY_GID="${SUDO_GID:-}"
-  if [ -z "$QUALIFY_UID" ] || [ -z "$QUALIFY_GID" ]; then
-    QUALIFY_UID="$(id -u nobody)"
-    QUALIFY_GID="$(id -g nobody)"
+  if ! resolve_gate_user; then
+    fail "resolved gate execution user is root (uid 0); the outer pass must record Q_QUALIFY_CALLER_UID/Q_QUALIFY_CALLER_GID from the invoking user — gates must never run as root (v1.03.03 rehearsal defect: sudo-wrapped launcher set SUDO_UID=0)"
+    finish
   fi
+  kv "gate_uid" "$QUALIFY_UID"
+  kv "gate_gid" "$QUALIFY_GID"
   local iso="$state/isolated"
   mkdir -p "$iso/home" "$iso/pltaddon"
   QUALIFY_ISO_HOME="$iso/home"
   QUALIFY_ISO_ADDON="$iso/pltaddon"
 
   # Isolated dependencies: copy the reviewed locked user store WITHOUT
-  # compiled caches. The source store is never modified.
+  # compiled caches. The source store is never modified. The staged layout
+  # is asserted before any install so the install can never silently
+  # degrade to the network (v1.03.03 rehearsal defect).
   local source_store="${Q_QUALIFY_LOCKED_STORE:-${Q_QUALIFY_CALLER_HOME:-/home/user}/.cache/q-racket-addon/$RACKET_VERSION}"
   kv "locked_store_source" "$source_store"
-  if [ ! -d "$source_store" ]; then
-    fail "locked dependency store '$source_store' is missing; stage the reviewed store and set Q_QUALIFY_LOCKED_STORE (no network install is performed)"
-    finish
-  fi
-  tar -C "$source_store" --exclude='compiled' --exclude='*.zo' -cf - . | tar -C "$QUALIFY_ISO_ADDON" -xf -
+  local store_rc=0
+  stage_dependency_store "$source_store" "$QUALIFY_ISO_ADDON" "$RACKET_VERSION" || store_rc=$?
+  case "$store_rc" in
+    0) kv "dependency_store_layout" "$RACKET_VERSION/pkgs" ;;
+    2) fail "locked dependency store '$source_store' is missing; stage the reviewed store and set Q_QUALIFY_LOCKED_STORE (no network install is performed)"
+       finish ;;
+    *) fail "store layout assertion failed: '$QUALIFY_ISO_ADDON/$RACKET_VERSION/pkgs' is missing after the copy; refusing a network-degraded install (v1.03.03 rehearsal defect)"
+       finish ;;
+  esac
   chown -R "$QUALIFY_UID:$QUALIFY_GID" "$iso"
   unset PLTCOMPILEDROOTS
   kv "pltcompiledroots" "unset"
@@ -518,10 +601,13 @@ do_outer_qualify() {
   # Re-enter this same script through a private mount namespace. The env
   # marker distinguishes the inner pass from the outer capability pass.
   # sudo resets the environment, so every knob the inner path consumes is
-  # passed explicitly here.
+  # passed explicitly here. The invoking uid/gid are recorded NOW (before
+  # exec sudo) because a sudo-wrapped launcher makes SUDO_UID=0 unusable
+  # and the inner pass must never run gates as root.
   exec sudo -n unshare --mount --propagation private \
     env Q_QUALIFY_IN_NAMESPACE=1 Q_QUALIFY_STATE="$state" \
     Q_QUALIFY_CALLER_HOME="$HOME" \
+    Q_QUALIFY_CALLER_UID="$(id -u)" Q_QUALIFY_CALLER_GID="$(id -g)" \
     Q_QUALIFY_HOST_VERSION="$host_version" Q_QUALIFY_HOST_DIGEST="$host_digest" \
     Q_QUALIFY_LOCKED_STORE="${Q_QUALIFY_LOCKED_STORE:-}" \
     Q_QUALIFY_EXPECTED_LOCK_DIGEST="${Q_QUALIFY_EXPECTED_LOCK_DIGEST:-}" \

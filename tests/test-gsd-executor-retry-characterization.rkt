@@ -364,3 +364,17 @@
 
 (module+ main
   (exit (run-tests (executor-retry-characterization-suite))))
+
+(module+ test
+  ;; v1.03.04 W3 (#10290): this file previously declared only `module+ main`,
+  ;; so the lane runner (which executes `racket <file>` for files without a
+  ;; detectable rackunit test submodule) ran all 13 tests while a local
+  ;; `raco test` on the same file ran ZERO tests and exited 0. That
+  ;; divergence is exactly how the stale rule-3 prompt pin survived the
+  ;; local focused gate in #10286 and was caught only by protected CI.
+  ;; Declaring `module+ test` makes both mechanisms execute the same suite;
+  ;; a nonzero failure count is surfaced as a rackunit failure so the
+  ;; raco-test exit code tells the truth.
+  (check-equal? (run-tests (executor-retry-characterization-suite))
+                0
+                "retry-characterization suite must pass"))
