@@ -258,7 +258,7 @@
   ;; -----------------------------------------------------------------------
   ;; (g) run_as_user passes a CLEAN environment to the gate context.
   ;;
-  ;; v1.03.03 W0 reproduction: setpriv does not clear the caller's
+  ;; W0 reproduction (current milestone): setpriv does not clear the caller's
   ;; environment, so the inner namespace pass's Q_QUALIFY_IN_NAMESPACE /
   ;; Q_QUALIFY_STATE leaked into every gate process. The two namespace
   ;; canaries running inside a namespace lane then re-entered namespace

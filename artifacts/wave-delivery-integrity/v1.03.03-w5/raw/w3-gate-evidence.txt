@@ -1,0 +1,1 @@
+v1.03.03 W3 #10283: prompt rule 3 corrected with pins updated (ergonomics 9/9, retry-characterization 13/0, planning 13/13); pair-kind shadow classification redacted (symbol only); steering message accuracy; merged with W2.

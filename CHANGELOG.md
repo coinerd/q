@@ -1,3 +1,66 @@
+## v1.03.03 — 2026-12-15
+
+Released 2026-12-15.
+
+> **Reliable Execution & Productive Agent Workflows** (milestone #920).
+> Activated for development reliability: a completed local qualification
+> wrapper, a corrected durable budget-pause admission gate, and prompt/steering
+> accuracy corrections grounded in recorded session evidence. **Not activated**:
+> any new model-facing advisory mechanism, any suppression or retry driven by
+> repeated-operation detection, and any live evaluation campaign.
+
+### User-Visible Changes
+
+- The local qualification wrapper (`scripts/ci/qualify-local.sh`) now runs its
+  gate context in a clean environment: the inner namespace pass's namespace
+  markers no longer leak into gate processes, so both namespace canaries pass
+  inside namespace lanes. The workflows gate uses the unsharded suite spelling
+  (`full --suite workflows`), so all four mandatory release suites produce
+  complete recorded gate evidence; the evidence contract is unchanged —
+  evidence comes only from complete single-shard runs.
+- The durable campaign budget-pause admission gate no longer silently clears
+  an operator pause when ceilings are unset. Clearance is provable only when
+  the pause kind's ceiling is configured and recorded usage does not cross
+  it; with an unset ceiling the pause stays durable and the campaign's own
+  refusal paths answer with their typed reasons. A raised ceiling still
+  resumes the campaign exactly as documented.
+- The executor prompt no longer promises a tool that the author-phase policy
+  denies (`planning-read`); rule 3 now states that both planning tools stay
+  denied in author phases and that the coordinator owns STATE and VALIDATION.
+
+### Breaking / Behavior Changes
+
+- A paused campaign with unset ceilings no longer resumes automatically. This
+  closes a fail-open where the admission gate erased the pause and dispatched
+  model turns with no ceiling at all. Campaigns paused by a crossed ceiling,
+  and campaigns resumed after a genuine ceiling raise, behave exactly as
+  documented.
+
+### Migration Notes
+
+No settings migration is required. Operators resuming a paused campaign with
+unset ceilings should configure the campaign ceilings (gsd.campaign.max-cost /
+gsd.campaign.max-tokens) or clear the pause deliberately.
+
+### Testing
+
+The two full-regression refusal-contract owners that deterministically failed
+across five commit heads pass again with their original assertions intact.
+The qualification wrapper canaries cover the namespace-variable leak and the
+workflows evidence spelling. The exploration-loop shadow event carries a
+redacted argument-aware classification; the steering message now describes
+its actual escalation (a forced context distillation).
+
+### Operational / Release
+
+The full-regression workflow's recurring failures were resolved at their root:
+the two deterministic failures were the budget-admission fail-open; the one
+non-deterministic failure (delivery-recovery environment missing) passes
+standalone and in the unsharded local lanes and stays recorded as an
+unresolved environmental disposition. No measured productivity improvement or
+saved development time is claimed. The persistent Racket worker (#9911) stays
+REJECTED; the quick-maintenance release contract stays a proposal.
+
 ## v1.03.02 — 2026-12-14
 
 Released 2026-12-14.

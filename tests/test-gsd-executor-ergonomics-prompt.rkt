@@ -400,7 +400,7 @@
                   (check-false (string-contains? section "run all git commands")))
                 (lambda () (cleanup-tmp dir))))
 
-;; v1.03.03 W3 (#10283): rule 3 was corrected — planning-read is DENIED in
+;; W3 (#10283, current milestone): rule 3 was corrected — planning-read is DENIED in
 ;; author phases (the tool-call-pre hook refused it 8 times in recorded
 ;; sessions while the old prompt line promised it). The snapshot below
 ;; normalizes the deliberate rule-3 delta before comparing with the frozen

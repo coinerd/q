@@ -1,0 +1,1 @@
+v1.03.03 W4 #10284: integrated qualification at the release candidate — wrapper end-to-end namespace execution (with W1 fixes), four unsharded recorded gate suites, strict readiness, release_preflight; canonical derived regeneration idempotent; release gates recorded separately after observation.
