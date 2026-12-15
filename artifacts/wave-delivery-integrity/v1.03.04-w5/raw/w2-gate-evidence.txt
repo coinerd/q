@@ -1,0 +1,38 @@
+v1.03.04 W2 gate evidence (delivery-recovery) — recorded 2026-12-15
+Head: f19079f157572fffcd6a23e9166089be8bc9c514 (PR #10293)
+
+Captured CI failure (diagnosis source, retained verbatim from the run artifact):
+- full-regression run 49353286770 (scheduled, fc2301dcd5), test shard 2/6
+  (job 151880123110), 2026-12-14T18:26:53Z:
+  "✗ tests/test-gsd-delivery-recovery.rkt [ENVIRONMENT_MISSING]
+   (exit=1, 16 passed, 1 failed, 1m 18.988s)"
+- Per-file evidence (results-shard-2 artifact, id 16794867226):
+  "apply-mode verify failure leaves no restored journal and no root effects
+   error
+   open-input-file: cannot open input file
+     path: /var/tmp/delivery-recovery-root-17972725951797272595531/candidate/.git/objects/maintenance.lock
+     system error: no such file or directory; errno=2
+   1/17 test failures"
+- Mechanism: the fixture snapshot walk (tree-bytes: in-directory listing ->
+  file->bytes per entry) listed git auto-maintenance's transient
+  .git/objects/maintenance.lock; git deleted it between listing and read.
+  Purely timing-dependent: passes standalone, in unsharded lanes and in
+  protected CI; 1/6 full-regression occurrences (v1.03.03 W2) plus the
+  2026-11-16 shard-2 occurrence (VALIDATION.md:439).
+
+Fix verification (post-change, exact head):
+- raco test tests/test-gsd-delivery-recovery.rkt            -> 18 tests passed (17 original + 1 deterministic control)
+- raco test tests/test-gsd-delivery-recovery-contract.rkt   -> exit 0, all test-cases pass
+- Deterministic control asserts: .git-internal *.lock excluded from both
+  snapshots; non-git lock files and the sanctioned .planning campaign lease
+  remain byte-compared (real-root-effect bytes asserted).
+- Assertions unchanged: all 16 original test-cases byte-identical in logic;
+  scripts/run-tests/reporting.rkt classifier unchanged;
+  scripts/gsd-recover-delivery.rkt unchanged; no retry added anywhere.
+
+Context: the other two members of the rotating one-file-per-shard
+full-regression reds (supplemental-campaign-entry, lost-author-finish) were
+the budget-admission fail-open, fixed and verified in v1.03.03 (#10286,
+"five commit heads ... both previously failing owners are green (6/6,
+27/27); no assertion was weakened and no retry was added"). With W2, every
+member of the class has a diagnosed cause and a reviewed fix.

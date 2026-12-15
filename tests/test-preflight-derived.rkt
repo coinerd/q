@@ -60,7 +60,7 @@
   (check-equal? (affected-check-names '("README.md" "docs/architecture/subsystem-manifest.rktd"))
                 '("metrics" "subsystem-manifest")))
 
-(test-case "prompt-pin owners select the prompt-pins check (v1.03.04 W3, #10290)"
+(test-case "prompt-pin owners select the prompt-pins check (W3, #10290)"
   (check-equal? (affected-check-names '("extensions/gsd/prompts.rkt")) '("prompt-pins"))
   ;; The three owner files also match the tests/*.rkt tier-ownership rule;
   ;; both surfaces are kept (a path may affect more than one surface).

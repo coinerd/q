@@ -1,3 +1,44 @@
+## v1.03.04 — 2026-12-15
+
+Released 2026-12-15.
+
+> **Reliable Qualification & Development Cycle Efficiency** (milestone #921).
+> Qualification and reliability: the local qualification wrapper completes
+> end-to-end (dependency-store layout assertion, invoking-user execution,
+> deterministic UTF-8 gate locale), the last undiagnosed full-regression
+> flake (delivery-recovery's git-maintenance lock race) is fixed from
+> captured CI evidence, and stale prompt-text pins now fail the local
+> preflight before review/CI. **Not activated**: any suppression, retry,
+> advisory or threshold change from repeated-operation detection, any
+> default promotion, and any live evaluation campaign.
+
+### User-Visible Changes
+
+- `scripts/ci/qualify-local.sh` now completes end-to-end: the locked
+  dependency store is staged under the version segment of the isolated
+  `PLTADDONDIR` with a fail-closed layout assertion (no silent network
+  degradation), gates run as the invoking user recorded before `sudo`
+  (root execution is refused), and the gate context pins
+  `LANG`/`LC_ALL=C.UTF-8` so path rendering matches CI. One wrapper
+  invocation qualifies all four mandatory suites with recorded evidence.
+- `tests/test-gsd-delivery-recovery.rkt` no longer races git's background
+  maintenance: the fixture snapshot excludes `.git`-internal transient
+  `*.lock` files from both compared trees. Every journal, record and
+  handoff byte is still compared; no assertion was weakened and no retry
+  was added. This removes the last undiagnosed member of the rotating
+  one-file-per-shard `full-regression` reds.
+- `racket scripts/preflight-derived.rkt --check` now also runs the three
+  prompt-owning test suites (`prompt-pins` check) and selects them when
+  `extensions/gsd/prompts.rkt` or the owners change, so a stale verbatim
+  prompt pin fails the local preflight instead of protected CI. The
+  characterization suite now declares `module+ test`, so local
+  `raco test` executes the same 13 tests the release lane runs.
+
+### Internal Changes
+
+- Derived surfaces (README metrics, subsystem manifest, tier-ownership
+  matrix) regenerated canonically for the changed tracked set.
+
 ## v1.03.03 — 2026-12-15
 
 Released 2026-12-15.

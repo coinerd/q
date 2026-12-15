@@ -1,0 +1,66 @@
+{
+ "baseline": "adf2b0b759346162c9e6153587bb29966f64f38f",
+ "checks": {
+  "gate-honesty": "G1-G34 preserved. No new live data. Success is workflow conclusion only; skipped checks are not passes.",
+  "review": "Independent reviews of implementation heads, not release approval. Merge trees compared to reviewed heads."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "59803ea1c9e0808c07ce15735f3c2be37c5948f1",
+   "merged-tree-id": "0ddc0192cebb1053585bc50e09fc63337cdcca17",
+   "pr": 10293,
+   "pr-ci": "19/19 clean",
+   "reviewed": "f19079f157572fffcd6a23e9166089be8bc9c514"
+  }
+ ],
+ "milestone": 921,
+ "plan": "67001f652b5f548163ad4f8c90192f1a72c48d18e97e6ba7ce95206751f8578c",
+ "recorded-head": "59803ea1c9e0808c07ce15735f3c2be37c5948f1",
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.03.04",
+ "waves": [
+  {
+   "disposition": "Research and milestone preparation complete at the baseline: three wrapper defects verified (store layout from retained state-dir evidence + catalog-resolution log; SUDO_UID=0 execution user from root-owned fail-logs vs unprivileged recorded run; env-context trio failure signatures retained from results-fast.json), delivery-recovery mechanism hypothesis recorded, development-cycle candidates ranked, economy telemetry baselines recorded. No implementation in the research mission.",
+   "issue": 10288,
+   "prs": [],
+   "wave": "W0"
+  },
+  {
+   "disposition": "Delivered: stage_dependency_store stages the locked store under $PLTADDONDIR/$RACKET_VERSION with a pre-copy layout assertion (fail closed, no network fallback); resolve_gate_user prefers the outer pass's recorded caller uid/gid and refuses root; run_as_user pins LANG/LC_ALL=C.UTF-8 after live reproduction showed the C locale makes Racket path->string lossy on non-ASCII paths (tests/test-find.rkt R97 green with the locale pin alone). Canaries 13 to 16.",
+   "issue": 10288,
+   "prs": [
+    10293
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Delivered: delivery-recovery ENVIRONMENT_MISSING diagnosed from the captured CI record (full-regression run 49353286770 shard 2: tree-bytes listed git's transient candidate/.git/objects/maintenance.lock and the read raced auto-maintenance deletion). Both snapshots exclude .git-internal *.lock paths; deterministic control added; no assertion weakened, no retry added, classifier unchanged.",
+   "issue": 10289,
+   "prs": [
+    10293
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Delivered: retry-characterization suite declares module+ test (local raco test previously executed zero tests while the lane ran 13 — the exact #10286 masking path); preflight-derived prompt-pins check runs the three prompt-owning owners with affected-path selection; canonical derived regeneration bound to the implementation.",
+   "issue": 10290,
+   "prs": [
+    10293
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Delivered as measurement-only record (no source change): zero post-release sessions existed at measurement time (v1.03.03 published the same day; remote evidence host unreachable), so all four economy candidates (pair-kind distribution, steering effectiveness, post-rule-3 denials, native-family mis-selection) carry insufficient-data abstentions with a fixed re-measurement method. No suppression, threshold or guidance change.",
+   "issue": 10291,
+   "prs": [],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Integrated qualification at the release candidate through the completed wrapper (no manual namespace workaround); RC via exact-head review and protected CI. Phase 6 publication NOT RUN; separate owner authorization required.",
+   "issue": 10292,
+   "prs": [],
+   "wave": "W5"
+  }
+ ]
+}
