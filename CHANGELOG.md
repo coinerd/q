@@ -34,10 +34,51 @@ Released 2026-12-15.
   characterization suite now declares `module+ test`, so local
   `raco test` executes the same 13 tests the release lane runs.
 
-### Internal Changes
+### Breaking / Behavior Changes
 
-- Derived surfaces (README metrics, subsystem manifest, tier-ownership
-  matrix) regenerated canonically for the changed tracked set.
+- A locked dependency store without the staged version layout now fails the
+  qualification wrapper closed instead of silently degrading to a network
+  install. Operators staging a store with the previous wrapper version must
+  re-point `Q_QUALIFY_LOCKED_STORE` at either an add-on root (containing
+  `9.3/`) or the version directory itself — both are accepted; the staged
+  result is asserted before any install.
+- The qualification wrapper refuses root gate execution outright. Launch the
+  wrapper as the invoking user; the invoking uid/gid are recorded before
+  `sudo` and forwarded through the namespace boundary.
+
+### Migration Notes
+
+No settings migration is required. The wrapper's external knobs are
+unchanged; `Q_QUALIFY_LOCKED_STORE` accepts both documented store layouts
+and the layout is asserted at staging. CI-defined environments are
+unaffected: the gate context now pins `LANG`/`LC_ALL=C.UTF-8` explicitly
+instead of inheriting an undefined locale.
+
+### Testing
+
+Focused owners: qualification wrapper canaries 16/16 (three new: UTF-8
+locale pin, root-execution refusal, store-layout fail-closed across
+root/flat/empty/missing stores); delivery-recovery 18/18 with a new
+deterministic control for the snapshot exclusion; preflight-derived 10/10
+with prompt-pin selection coverage; retry-characterization now declares
+`module+ test`, so local `raco test` executes the same 13 tests the
+release lane runs. `./qt quick --changed` 24 files / 243 tests green;
+protected CI 19/19 on the implementation PR.
+
+### Operational / Release
+
+The full-regression workflow's rotating one-file-per-shard reds are fully
+diagnosed and fixed at their roots: the two deterministic members were the
+budget-admission fail-open (v1.03.03); the remaining delivery-recovery
+ENVIRONMENT_MISSING was the fixture snapshot racing git background
+maintenance's transient lock file (fixed here from the captured CI record;
+no assertion weakened, no retry added). Stale prompt-text pins now fail
+the local preflight instead of protected CI. The W4 economy measurement
+recorded insufficient-data abstentions on all four candidates. No measured
+productivity improvement or saved development time is claimed. The
+persistent Racket worker (#9911) stays REJECTED; the quick-maintenance
+release contract stays a proposal. Phase 6 publication NOT RUN — separate
+owner authorization required.
 
 ## v1.03.03 — 2026-12-15
 
