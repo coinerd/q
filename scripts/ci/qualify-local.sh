@@ -251,6 +251,22 @@ do_preflight() {
   finish
 }
 
+# Gate invocation per suite. workflows MUST use the suite spelling: the
+# `workflows` lane is defined two-shard (qt-lanes in full-plan.rkt), and
+# --record-gate-evidence is refused for sharded runs — a shard is partial and
+# must never emit full-suite PASS evidence. `full --suite workflows` runs the
+# same suite unsharded, the v1.03.01 canonical evidence spelling. The fast,
+# arch and tui lanes are single-shard by definition (issue #10281).
+gate_args_for_suite() {
+  case "$1" in
+    fast) printf '%s' "--lane fast" ;;
+    arch) printf '%s' "--lane arch" ;;
+    workflows) printf '%s' "full --suite workflows" ;;
+    tui) printf '%s' "--lane tui" ;;
+    *) return 1 ;;
+  esac
+}
+
 # ---------------------------------------------------------------------------
 # Full qualification (only reachable with a working non-interactive namespace).
 # ---------------------------------------------------------------------------
@@ -268,11 +284,16 @@ find_qtool() {
 
 run_as_user() {
   local command="$1"
-  # env options must precede assignments: GNU env treats a post-assignment
-  # "-u" as the program name (observed live in the v1.03.02 namespace
-  # rehearsal: env: '-u': No such file or directory).
+  # GNU env requires options before assignments (post-assignment "-u" is
+  # read as the program name: env: '-u': No such file or directory —
+  # observed live in the v1.03.02 namespace rehearsal). -i STARTS FROM AN
+  # EMPTY ENVIRONMENT: setpriv does not clear the caller's environment, so
+  # without -i the inner namespace pass's Q_QUALIFY_IN_NAMESPACE /
+  # Q_QUALIFY_STATE leaked into every gate process and the two namespace
+  # canaries running inside a namespace lane re-entered namespace logic
+  # (mount: must be superuser) — v1.03.03 W0, issue #10281.
   setpriv --reuid="$QUALIFY_UID" --regid="$QUALIFY_GID" --clear-groups \
-    env -u PLTCOMPILEDROOTS \
+    env -i \
     HOME="$QUALIFY_ISO_HOME" PLTADDONDIR="$QUALIFY_ISO_ADDON" \
     PATH="$RACKET_ROOT/bin:/usr/bin:/bin" \
     "$BASH_BIN" -c "$command"
@@ -409,12 +430,7 @@ do_namespace_qualify() {
   local gate_jobs="${Q_QUALIFY_GATE_JOBS:-4}"
   local suite gate_args
   for suite in fast arch workflows tui; do
-    case "$suite" in
-      fast) gate_args="--lane fast" ;;
-      arch) gate_args="--lane arch" ;;
-      workflows) gate_args="--lane workflows" ;;
-      tui) gate_args="--lane tui" ;;
-    esac
+    gate_args="$(gate_args_for_suite "$suite")"
     kv "gate_${suite}_args" "$gate_args --jobs $gate_jobs --timeout 300 --record-gate-evidence"
     run_as_user "cd $worktree_q && ./qt $gate_args --jobs $gate_jobs --timeout 300 --record-gate-evidence --json-out $(shell_quote "$state/results-$suite.json")"
     kv "gate_${suite}" "pass"
@@ -535,4 +551,9 @@ main() {
   esac
 }
 
-main "$@"
+# Testability affordance (v1.03.03 W1): sourcing the script defines the
+# functions (run_as_user, gate_args_for_suite) without executing main, so
+# tests can exercise the gate-context helpers directly.
+if [ -z "${QUALIFY_SOURCE_ONLY:-}" ]; then
+  main "$@"
+fi

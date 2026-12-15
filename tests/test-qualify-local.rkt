@@ -253,4 +253,90 @@
     ;; No mutation of the worktree, tags or files.
     (check-equal? (git-output wt "status" "--porcelain") status-before)
     (check-equal? (git-output wt "tag") tags-before)
-    (check-equal? (map ~a (sort (directory-list wt) path<?)) files-before)))
+    (check-equal? (map ~a (sort (directory-list wt) path<?)) files-before))
+
+  ;; -----------------------------------------------------------------------
+  ;; (g) run_as_user passes a CLEAN environment to the gate context.
+  ;;
+  ;; v1.03.03 W0 reproduction: setpriv does not clear the caller's
+  ;; environment, so the inner namespace pass's Q_QUALIFY_IN_NAMESPACE /
+  ;; Q_QUALIFY_STATE leaked into every gate process. The two namespace
+  ;; canaries running inside a namespace lane then re-entered namespace
+  ;; logic and failed with "mount: must be superuser". The gate context
+  ;; must start from an empty environment.
+  ;; -----------------------------------------------------------------------
+  (test-case "run_as_user environment carries no namespace variables"
+    (define tmp (make-temporary-directory "q-qualify-leak-~a"))
+    (define iso-home (make-temporary-directory "q-qualify-home-~a"))
+    (define iso-addon (make-temporary-directory "q-qualify-addon-~a"))
+    ;; The gate context runs unprivileged in production; this host's test
+    ;; user cannot --clear-groups, so the probe injects a fake setpriv that
+    ;; skips privilege dropping and execs the remainder. The real
+    ;; run_as_user environment construction is still exercised verbatim.
+    (define fakebin (build-path tmp "fakebin"))
+    (make-directory* fakebin)
+    ;; Fake setpriv: skip privilege dropping (the test user cannot
+    ;; --clear-groups) and exec the remainder verbatim.
+    (define setpriv-script
+      (string-append "#!/usr/bin/env bash\n"
+                     "while [ \"$#\" -gt 0 ]; do "
+                     "case \"$1\" in --reuid=*|--regid=*|--clear-groups) shift;; "
+                     "--reuid|--regid) shift 2;; *) break;; esac; done\n"
+                     "exec \"$@\"\n"))
+    (write-executable (build-path fakebin "setpriv") setpriv-script)
+    (define out (open-output-string))
+    (define err (open-output-string))
+    (define probe
+      (string-append "Q_QUALIFY_IN_NAMESPACE=1 "
+                     "Q_QUALIFY_STATE="
+                     (path->string tmp)
+                     " "
+                     "QUALIFY_SOURCE_ONLY=1 "
+                     "bash -c '"
+                     "export PATH="
+                     (path->string fakebin)
+                     ":$PATH QUALIFY_UID=$(id -u) QUALIFY_GID=$(id -g) "
+                     "QUALIFY_ISO_HOME="
+                     (path->string iso-home)
+                     " "
+                     "QUALIFY_ISO_ADDON="
+                     (path->string iso-addon)
+                     "; "
+                     "source "
+                     (path->string wrapper)
+                     " && run_as_user \"env | grep '^Q_QUALIFY_' | wc -l\"'"))
+    (define code
+      (parameterize ([current-output-port out]
+                     [current-error-port err])
+        (system*/exit-code shell-bin "-c" probe)))
+    (define leaked (string-trim (get-output-string out)))
+    (check-equal? code 0 (format "probe failed: ~a" (get-output-string err)))
+    (check-equal? leaked "0" (format "gate context inherited namespace variables: ~a" leaked))
+    (delete-directory/files tmp #:must-exist? #f)
+    (delete-directory/files iso-home #:must-exist? #f)
+    (delete-directory/files iso-addon #:must-exist? #f))
+
+  ;; -----------------------------------------------------------------------
+  ;; (h) The workflows gate uses the unsharded suite spelling.
+  ;;
+  ;; The `workflows` lane is defined two-shard; --record-gate-evidence is
+  ;; refused for sharded runs (a shard is partial and must never emit
+  ;; full-suite PASS evidence). `full --suite workflows` runs the same
+  ;; suite unsharded — the v1.03.01 canonical evidence spelling.
+  ;; -----------------------------------------------------------------------
+  (test-case "workflows gate args are the unsharded suite spelling"
+    (define out (open-output-string))
+    (define err (open-output-string))
+    (define probe
+      (string-append "QUALIFY_SOURCE_ONLY=1 "
+                     "bash -c 'source "
+                     (path->string wrapper)
+                     " && gate_args_for_suite workflows'"))
+    (define code
+      (parameterize ([current-output-port out]
+                     [current-error-port err])
+        (system*/exit-code shell-bin "-c" probe)))
+    (define args (string-trim (get-output-string out)))
+    (check-equal? code 0 (format "probe failed: ~a" (get-output-string err)))
+    (check-equal? args "full --suite workflows")
+    (check-false (string-contains? args "--lane workflows"))))
