@@ -1,0 +1,30 @@
+v1.03.05 W3 gate evidence (verified dead-code removal & consolidation) — recorded 2026-12-16
+Head: 84d9690bf (PR #10302, merged e3040bab7c80c0dcb3b8149632ad6bfe7d5b281a; protected CI 18/18 clean)
+Racket: 9.3 [cs] at /tmp/rkt93 (host 8.10 untouched)
+
+Removals (caller-scan verified at head; independent review re-verified):
+- runtime/iteration/decision.rkt (zero require callers; arch-boundaries test
+  flipped to a reintroduction guard, 15/15 green)
+- runtime/adaptive-retry.rkt (folded into provider-retry; independent review
+  byte-compared the folded code against the removed module; retry owners green)
+- compaction/{branch-summarizer,incremental-summarizer,ctx-compact}.rkt
+  (0 production callers; tests removed with modules)
+- runtime/context-assembly/provenance.rkt (test-only; test removed with module)
+- legacy build-assembled-context keyword API (deprecated v0.99.52, zero
+  production callers; 5 test files ported to build-assembled-context/v2;
+  /v2 and /raw retained as invariant carriers)
+
+Recorded abstentions (corrected research caller-scans):
+- runtime/session-index/bookmarks.rkt RETAINED: required by
+  session-index/mutations.rkt and schema-integrated (persisted bookmarks
+  fields) — removal would be a persistence-format change. The compile gate
+  caught this after the research "0 refs" scan.
+- runtime/task-memory/gsd-adapter.rkt RETAINED (owner condition: dormant
+  C1/GSD capture layer).
+- runtime/task-memory/working-set-continuity.rkt RETAINED (ready
+  implementation of the deferred working-set-persistence candidate).
+- runtime/memory/project-migration.rkt RETAINED (owner decision).
+
+C7 wiring record corrected in runtime/iteration/retry-policy.rkt header:
+mid-turn subset IS production-wired (step-executor.rkt:108-111,593-638);
+only call-with-overflow-recovery / check-mid-turn-budget! are test-only.

@@ -1,3 +1,56 @@
+## v1.03.05 — 2026-12-16
+
+Released 2026-12-16.
+
+> **Evidence-Gated Effectiveness: Replay Evaluation, Context Continuity &
+> Consolidation** (milestone #922). Offline replay-fixture infrastructure for
+> historical decision sequences, the C3 compaction seam completed across the
+> durable `/compact` path, verified dead code removed, and the opt-in
+> activation seams made reachable from real session configs. **Not activated**:
+> any `v1.activation.*` default (all remain `#f`), any suppression/retry/
+> advisory or threshold change from repeated-operation detection, any live
+> evaluation campaign, and any publication (separate authorization).
+
+### User-Visible Changes
+
+- Replay evidence infrastructure (`benchmarks/eval/replay-fixture.rkt`,
+  `replay-run.rkt`, `scripts/extract-replay-fixtures.rkt`): bounded, redacted,
+  deterministic replay-fixture envelopes of historical decision sequences,
+  scored through the existing mission/evaluation harnesses with stubbed tool
+  effects. Held-out sessions stay excluded by default; raw session data never
+  leaves the extractor (fail-closed clean scan); the `replay-fixture` evidence
+  class stays disjoint from `deterministic-fixture` aggregates. No historical
+  command is ever executed.
+- The opt-in activation seams (C1–C6) are now reachable from real sessions:
+  `v103-session-flag` resolves explicit session-config keys and the settings
+  path through the dict generic, so `session-config` structs (gen:dict) work
+  exactly like hash fixtures. Hash inputs behave byte-identically to before;
+  all defaults remain `#f`.
+- Durable `/compact` honors the compaction-entity-preservation seam: the
+  existing C3 flag now threads through `compact-and-persist!` so durable
+  summaries preserve dropped owned-path/definition entities when opted in.
+  Flag off (the default): call form and byte behavior unchanged.
+
+### Internal / Maintenance
+
+- Verified dead code removed with recorded abstentions: the
+  `runtime/iteration/decision.rkt` compat shim (reintroduction guarded by
+  test-arch-boundaries), `runtime/adaptive-retry.rkt` (folded into
+  `runtime/provider-retry.rkt`, byte-identical), the dormant
+  `compaction/{branch-summarizer,incremental-summarizer,ctx-compact}.rkt`
+  LLM-summary paths, test-only `runtime/context-assembly/provenance.rkt`, and
+  the R-9-deprecated legacy `build-assembled-context` keyword API (callers
+  use `build-assembled-context/v2`). Retained by recorded abstention:
+  `session-index/bookmarks.rkt` (persisted schema), `task-memory/gsd-adapter.rkt`,
+  `task-memory/working-set-continuity.rkt`, `memory/project-migration.rkt`.
+- The C7 wiring record is corrected in `runtime/iteration/retry-policy.rkt`:
+  the mid-turn subset (mid-turn token estimation, mid-turn compaction,
+  exploration-loop detection) IS production-wired; only the overflow-recovery
+  and budget-check entry points remain test-only.
+- Derived surfaces regenerated canonically (parameter inventory without the
+  removed modules' parameters, dependency-policy decision entry pointing at
+  `util/iteration/decision.rkt`, subsystem manifest, metrics, tier ownership).
+
 ## v1.03.04 — 2026-12-15
 
 Released 2026-12-15.

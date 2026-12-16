@@ -254,7 +254,7 @@
       (check-true (>= (length iteration-files) 5)
                   (format "runtime/iteration/ should have 5+ files, found ~a"
                           (length iteration-files)))
-      ;; v1.03.05 W3: the compat shim runtime/iteration/decision.rkt was
+      ;; W3 (milestone #922): the compat shim runtime/iteration/decision.rkt was
       ;; removed (self-declared TODO; types live in util/iteration/decision.rkt,
       ;; functions in agent/iteration/decision.rkt). Guard against reintroduction.
       (define decision-file

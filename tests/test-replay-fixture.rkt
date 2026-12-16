@@ -2,7 +2,7 @@
 
 ;; @speed fast  ;; @suite default
 ;; @boundary integration
-;; v1.03.05 W1 (#10296): replay-fixture extractor + scoring harness tests.
+;; milestone #922 W1 (#10296): replay-fixture extractor + scoring harness tests.
 ;;
 ;; Negative-control, schema, determinism, held-out rule pin, native-family
 ;; counts, and continuity retention through the production durable compaction
