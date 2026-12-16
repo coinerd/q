@@ -28,7 +28,8 @@
          racket/list
          racket/path
          racket/string
-         (only-in "../../util/message/protocol-types.rkt" make-message make-text-part)
+         (only-in "../../util/message/message.rkt" make-message message-kind)
+         (only-in "../../util/content/content-parts.rkt" make-text-part)
          (only-in "../../util/message/message.rkt" message-content)
          (only-in "../../util/content/content-parts.rkt" text-part-text text-part?)
          (only-in "../../runtime/agent-session.rkt" make-agent-session)
