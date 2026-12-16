@@ -26,7 +26,10 @@
 ;; Redaction note: the pattern battery mirrors scripts/analyze-sessions.rkt's
 ;; redact/clip-redact (home/tmp paths, credential assignments, 32+ hex, PEM,
 ;; whitespace collapse) so extractor output is consistent with the W0
-;; aggregates already published.
+;; aggregates already published. The battery is single-shot per pattern; the
+;; fail-closed `assert-envelope-clean!` post-pass is the LOAD-BEARING
+;; guarantee — multi-occurrence raw strings that survive a single pass abort
+;; extraction rather than ever reaching disk (review note, PR #10302).
 
 (require json
          racket/file
@@ -209,7 +212,8 @@
       (hasheq)))
 
 (struct replay-decision (turn-index tool-calls outcome) #:transparent)
-;; tool-calls : (listof (hash 'name symbol? 'args-template hash?))
+;; tool-calls : (listof (hash 'name string? 'args-template hash?))
+;;              (name is a redacted STRING, JSON-safe — review fix, PR #10302)
 ;; outcome    : 'ok | 'error | 'unknown (classification of the observed
 ;;              next tool-result for this turn — observational, bounded enum)
 
@@ -222,10 +226,11 @@
     (for/list ([e (in-list entries)]
                #:when (equal? (entry->kind e) 'tool-result))
       e))
-  ;; outcomes by toolCallId
+  ;; outcomes by REDACTED toolCallId — same redaction the call side applies,
+  ;; so lookups match even for hex-shaped ids (review fix, PR #10302).
   (define outcomes
     (for/hash ([r (in-list result-entries)])
-      (values (hash-ref (hash-ref r 'meta (hasheq)) 'toolCallId #f)
+      (values (redact-string (format "~a" (hash-ref (hash-ref r 'meta (hasheq)) 'toolCallId #f)))
               (if (eq? #t (hash-ref (hash-ref r 'meta (hasheq)) 'isError #f)) 'error 'ok))))
   (for/list ([e (in-list message-entries)]
              [idx (in-naturals)]

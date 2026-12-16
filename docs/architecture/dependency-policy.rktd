@@ -228,7 +228,7 @@
    (convention . "Context compaction: compactor, prompts, hooks, LLM bridge")
    (files
     .
-    "compactor, compactor-llm-bridge, compaction-hooks, context-summary, incremental-summarizer, branch-summarizer")
+    "compactor, compactor-llm-bridge, compaction-hooks, context-summary")
    (status . "logical-only"))
   (runtime/credential-logical
    (convention . "Credential backends: auth-store, credential-backend, oauth, credentials/ sub-dir")

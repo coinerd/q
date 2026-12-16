@@ -256,6 +256,11 @@
   (define envelopes
     (for/list ([f (in-list files)])
       (define j (read-json (open-input-file f)))
+      ;; Class gate (review fix, PR #10302): only replay-fixture envelopes are
+      ;; scored — a foreign *.envelope.json must not be stamped into this class.
+      (unless (equal? (hash-ref (hash-ref j 'meta (hasheq)) 'evidence-class #f)
+                      (symbol->string evidence-class-replay))
+        (error 'run-replay-scores "refusing to score non-replay-fixture envelope: ~a" f))
       (assert-envelope-clean! j)
       j))
   (define record
