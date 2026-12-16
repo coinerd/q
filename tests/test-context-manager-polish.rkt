@@ -109,7 +109,8 @@
                         (make-context-assembly-config #:recent-tokens 30
                                                       #:max-catalog-entries 50
                                                       #:max-catalog-tokens 100))
-                      (define _cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
+                      (define _cr
+                        (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
                       (context-result-catalog _cr))))
       ;; Total catalog tokens should be under cap
       (define catalog-tokens
@@ -124,7 +125,8 @@
                   (lambda (idx)
                     ;; Tiny budget: only 10 tokens — way less than pinned messages
                     (define cfg (make-context-assembly-config #:recent-tokens 10))
-                    (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
+                    (define cr
+                      (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
                     ;; System prompt must be present
                     (define sys-msgs
                       (filter (lambda (m) (eq? (message-kind m) 'system-instruction))
@@ -184,19 +186,19 @@
                       (current-seconds)
                       (hasheq)))
       (define msgs (append (list sys u1) tool-msgs (list u2 a2)))
-      (with-index msgs
-                  (lambda (idx)
-                    (define cfg (make-context-assembly-config #:recent-tokens 30))
-                    (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
-                    ;; Consecutive tool results should be collapsed to fewer catalog entries
-                    (define tool-entries
-                      (filter (lambda (e) (equal? (catalog-entry-role e) "tool"))
-                              (context-result-catalog cr)))
-                    (check-true (< (length tool-entries) (length tool-msgs))
-                                (format "Expected collapsed tool entries, got ~a for ~a tools"
-                                        (length tool-entries)
-                                        (length tool-msgs)))
-                    (void))))
+      (with-index
+       msgs
+       (lambda (idx)
+         (define cfg (make-context-assembly-config #:recent-tokens 30))
+         (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
+         ;; Consecutive tool results should be collapsed to fewer catalog entries
+         (define tool-entries
+           (filter (lambda (e) (equal? (catalog-entry-role e) "tool")) (context-result-catalog cr)))
+         (check-true (< (length tool-entries) (length tool-msgs))
+                     (format "Expected collapsed tool entries, got ~a for ~a tools"
+                             (length tool-entries)
+                             (length tool-msgs)))
+         (void))))
 
     ;; ── Empty session edge case ──────────────────────────────
     (test-case "empty session returns empty"

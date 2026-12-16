@@ -78,7 +78,10 @@
                          (make-timestamped-message "c2" "c1" 'user 'message 1002)))
                  (append-entries! sp entries)
                  (define idx (build-index! sp ip))
-                 (define result (build-assembled-context/v2 idx (make-context-assembly-config) (make-context-assembly-call-options)))
+                 (define result
+                   (build-assembled-context/v2 idx
+                                               (make-context-assembly-config)
+                                               (make-context-assembly-call-options)))
                  (check-true (context-result? result))
                  (check >= (length (context-result-messages result)) 3)
                  (check >= (context-result-total-tokens result) 0)
@@ -94,7 +97,10 @@
                          (make-timestamped-message "a1" "u1" 'assistant 'message 1002)))
                  (append-entries! sp entries)
                  (define idx (build-index! sp ip))
-                 (define result (build-assembled-context/v2 idx (make-context-assembly-config) (make-context-assembly-call-options)))
+                 (define result
+                   (build-assembled-context/v2 idx
+                                               (make-context-assembly-config)
+                                               (make-context-assembly-call-options)))
                  (check >= (context-result-pinned-count result) 1)))
 
 (test-case "context-result: excluded messages with small budget"
@@ -119,7 +125,10 @@
         (hasheq))))
    (append-entries! sp entries)
    (define idx (build-index! sp ip))
-   (define result (build-assembled-context/v2 idx (make-context-assembly-config #:recent-tokens 50) (make-context-assembly-call-options)))
+   (define result
+     (build-assembled-context/v2 idx
+                                 (make-context-assembly-config #:recent-tokens 50)
+                                 (make-context-assembly-call-options)))
    (check >= (context-result-excluded-count result) 1)))
 
 ;; ============================================================
@@ -185,7 +194,9 @@
                  (append-entries! sp entries)
                  (define idx (build-index! sp ip))
                  (define result
-                   (build-assembled-context/v2 idx (make-context-assembly-config #:recent-tokens 100) (make-context-assembly-call-options)))
+                   (build-assembled-context/v2 idx
+                                               (make-context-assembly-config #:recent-tokens 100)
+                                               (make-context-assembly-call-options)))
                  (define summary-msgs
                    (filter (lambda (m) (eq? (message-kind m) 'context-assembly-summary))
                            (context-result-messages result)))
