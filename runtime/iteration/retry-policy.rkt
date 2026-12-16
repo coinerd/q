@@ -5,6 +5,13 @@
 ;; Pure policy functions for retry and recovery.
 ;; v0.30.2 W1: Migrated to Typed Racket (TR beachhead).
 ;;
+;; v1.03.05 W3 wiring-record correction (supersedes the v1.03.00 W4 wording
+;; "no production caller"): the mid-turn subset IS production-wired —
+;; estimate-mid-turn-tokens / maybe-compact-mid-turn / detect-exploration-loop
+;; are called from runtime/iteration/step-executor.rkt on every tool turn.
+;; Only call-with-overflow-recovery and check-mid-turn-budget! remain
+;; test-only entry points.
+;;
 ;; TR BOUNDARY:
 ;; This is a #lang typed/racket module. Untyped consumers receive
 ;; auto-generated contracts from TR boundary system.

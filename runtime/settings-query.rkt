@@ -8,6 +8,7 @@
 
 (require "settings-core.rkt"
          racket/contract
+         racket/dict
          racket/hash
          racket/file
          racket/string
@@ -785,10 +786,16 @@
   ;; An explicit session-config value wins (preserves all existing benchmark
   ;; and test fixtures). Otherwise resolve the documented settings path from
   ;; the q-settings value already carried in every session config.
+  ;; v1.03.05 W2 (#10297): session configs reach these seams both as hashes
+  ;; (fixtures, SDK dicts) and as the session-config struct (gen:dict) —
+  ;; resolve explicit keys and the settings path through the dict generic so
+  ;; the opt-in seams are reachable from real sessions, not only from hash
+  ;; fixtures. Hash inputs behave exactly as before (hash? is a subset of
+  ;; dict?); absent keys still resolve to #f.
   (cond
-    [(and (hash? cfg) (hash-has-key? cfg key))
-     (define explicit (hash-ref cfg key #f))
+    [(and cfg (dict? cfg) (dict-has-key? cfg key))
+     (define explicit (dict-ref cfg key #f))
      (and (boolean? explicit) explicit)]
     [else
-     (define settings (and (hash? cfg) (hash-ref cfg 'settings #f)))
+     (define settings (and cfg (dict? cfg) (dict-ref cfg 'settings #f)))
      (and settings (v103-activation-setting settings key))]))

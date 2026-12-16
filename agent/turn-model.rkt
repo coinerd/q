@@ -3,7 +3,7 @@
 ;; agent/turn-model.rkt — Turn-level model structs (R1-P1)
 ;;
 ;; Extracted as pure data layer for turn orchestration.
-;; Mirror of runtime/iteration/decision.rkt pattern.
+;; Mirror of the util/iteration/decision.rkt struct pattern.
 ;; All immutable, all transparent, no boxes, no parameters.
 ;; STABILITY: stable
 

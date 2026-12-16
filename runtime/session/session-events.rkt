@@ -41,6 +41,7 @@
          "session-store.rkt"
          "session-persistence.rkt"
          "../compaction/compactor.rkt"
+         (only-in "../compaction/compaction-knowledge.rkt" entity-preservation-enabled?)
          "../session-index/schema.rkt"
          "../session-index/mutations.rkt"
          "../session-index/query.rkt"
@@ -298,7 +299,20 @@
                                                              0))
                             'nothing-to-compact]
                            [else
-                            (define compact-result (compact-proc history log-path))
+                            ;; v1.03.05 W2 (#10297): thread the C3
+                            ;; entity-preservation seam through the durable
+                            ;; /compact path so both compaction surfaces honor
+                            ;; the same session flag. With the flag off (the
+                            ;; production default) the call form is unchanged —
+                            ;; byte-identical behavior, and injected compact
+                            ;; procs without the keyword stay compatible.
+                            (define preserve-entities?
+                              (entity-preservation-enabled? (session-provider-facet-config
+                                                             (session->provider-facet sess))))
+                            (define compact-result
+                              (if preserve-entities?
+                                  (compact-proc history log-path #:preserve-entities? #t)
+                                  (compact-proc history log-path)))
                             (define removed (compaction-result-removed-count compact-result))
                             (define kept (length (compaction-result-kept-messages compact-result)))
                             (cond

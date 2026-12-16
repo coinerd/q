@@ -101,7 +101,7 @@
       (with-session msgs
                     (lambda (idx)
                       (define cfg (make-context-assembly-config #:recent-tokens 10000))
-                      (define cr (build-assembled-context idx cfg))
+                      (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
                       (check-false (for/or ([m (in-list (context-result-messages cr))])
                                      (eq? (message-kind m) 'context-assembly-summary)))
                       (check-equal? (length (context-result-messages cr)) 4) ; sys + u1 + u2 + a2
@@ -118,7 +118,7 @@
          (define mock-summary-proc
            (lambda (excluded provider model-name cache)
              (context-summary "sys" "u2" "Sum" (length excluded))))
-         (define cr (build-assembled-context idx cfg #:generate-summary-proc mock-summary-proc))
+         (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options #:generate-summary-proc mock-summary-proc)))
          (check-true (>= (length (context-result-messages cr)) 3)
                      (format "Expected >= 3 messages, got ~a" (length (context-result-messages cr))))
          (define summary-msgs
@@ -135,8 +135,8 @@
                     (lambda (idx)
                       (define cfg (make-context-assembly-config #:recent-tokens 50))
                       (define cache (make-summary-cache))
-                      (define cr1 (build-assembled-context idx cfg #:cache cache))
-                      (define cr2 (build-assembled-context idx cfg #:cache cache))
+                      (define cr1 (build-assembled-context/v2 idx cfg (make-context-assembly-call-options #:cache cache)))
+                      (define cr2 (build-assembled-context/v2 idx cfg (make-context-assembly-call-options #:cache cache)))
                       (define summary1
                         (filter (lambda (m) (eq? (message-kind m) 'context-assembly-summary))
                                 (context-result-messages cr1)))
@@ -153,7 +153,7 @@
       (with-session msgs
                     (lambda (idx)
                       (define cfg (make-context-assembly-config #:recent-tokens 50))
-                      (define cr (build-assembled-context idx cfg))
+                      (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
                       (define summary-msgs
                         (filter (lambda (m) (eq? (message-kind m) 'context-assembly-summary))
                                 (context-result-messages cr)))

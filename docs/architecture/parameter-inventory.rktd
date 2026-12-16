@@ -253,8 +253,6 @@
  ("runtime/auth/oauth.rkt" (current-oauth-http-sendrecv . SERVICE_HANDLE))
  ("runtime/auto-retry.rkt" (current-random-source . SERVICE_HANDLE)
                            (current-auto-retry-sleep-scale . CONFIGURATION))
- ("runtime/compaction/ctx-compact.rkt" (current-compact-rate-window . CONFIGURATION)
-                                       (current-compact-rate-limit . CONFIGURATION))
  ("runtime/context-assembly/auto-distillation.rkt" (current-llm-distill-fn . SERVICE_HANDLE)
                                                    (current-auto-distillation-enabled? .
                                                                                        CONFIGURATION))

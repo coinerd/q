@@ -254,11 +254,13 @@
       (check-true (>= (length iteration-files) 5)
                   (format "runtime/iteration/ should have 5+ files, found ~a"
                           (length iteration-files)))
-      ;; runtime/iteration/decision.rkt must be in the recursive list
+      ;; v1.03.05 W3: the compat shim runtime/iteration/decision.rkt was
+      ;; removed (self-declared TODO; types live in util/iteration/decision.rkt,
+      ;; functions in agent/iteration/decision.rkt). Guard against reintroduction.
       (define decision-file
-        (findf (λ (f) (string-suffix? (path->string f) "decision.rkt")) recursive-files))
-      (check-not-false decision-file
-                       "runtime/iteration/decision.rkt must be found by recursive scan"))
+        (findf (λ (f) (string-suffix? (path->string f) "runtime/iteration/decision.rkt"))
+               recursive-files))
+      (check-false decision-file "compat shim runtime/iteration/decision.rkt must stay removed"))
 
     (test-case "v0.99.85: Agent iteration must not import runtime turn-orchestrator"
       ;; After dependency injection refactoring, agent/iteration/ modules
