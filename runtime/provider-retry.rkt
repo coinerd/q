@@ -10,7 +10,7 @@
          (only-in "../llm/token-budget.rkt" estimate-context-tokens)
          (only-in "../util/event/event-bus.rkt" event-bus?)
          (only-in "../util/content/content-parts.rkt" make-text-part)
-         (only-in "../util/message/message.rkt" make-message)
+         (only-in "../util/message/message.rkt" make-message message-role)
          (only-in "../util/exn.rkt"
                   exn:fail:stream-error
                   exn:fail:stream-error?
@@ -18,7 +18,6 @@
                   exn:fail:stream-error-partial-messages
                   exn:fail:stream-error-original-exn)
          (only-in "../util/ids.rkt" generate-id now-seconds)
-         (only-in "adaptive-retry.rkt" adaptive-network-error-type? adapt-provider-request)
          (only-in "auto-retry.rkt" with-auto-retry retry-cancelled? default-stall-max-consecutive)
          (only-in "../util/cancellation.rkt" cancellation-token?)
          "provider-health.rkt")
@@ -33,6 +32,52 @@
 (define current-provider-retry-max-retries (make-parameter 5))
 (define current-provider-retry-stall-max-consecutive (make-parameter default-stall-max-consecutive))
 (define current-provider-retry-ceiling-secs (make-parameter #f))
+
+;; ============================================================
+;; PN-6 adaptive request reduction (v1.03.05 W3: folded in from the former
+;; single-caller runtime/adaptive-retry.rkt; behavior byte-identical).
+;; ============================================================
+
+(define (adaptive-network-error-type? error-type)
+  (and (memq error-type '(timeout network)) #t))
+
+(define (user-assistant-pair-at-front? messages)
+  (and (pair? messages)
+       (pair? (cdr messages))
+       (eq? (message-role (car messages)) 'user)
+       (eq? (message-role (cadr messages)) 'assistant)))
+
+(define (contains-user-assistant-pair? messages)
+  (cond
+    [(or (null? messages) (null? (cdr messages))) #f]
+    [(user-assistant-pair-at-front? messages) #t]
+    [else (contains-user-assistant-pair? (cdr messages))]))
+
+;; Drop the oldest user/assistant pair only when another complete pair remains.
+;; System messages and the current trailing user request are never removed.
+(define (drop-oldest-removable-pair messages)
+  (let loop ([prefix '()]
+             [remaining messages])
+    (cond
+      [(or (null? remaining) (null? (cdr remaining))) #f]
+      [(and (user-assistant-pair-at-front? remaining)
+            (contains-user-assistant-pair? (cddr remaining)))
+       (append (reverse prefix) (cddr remaining))]
+      [else (loop (cons (car remaining) prefix) (cdr remaining))])))
+
+(define (reduce-max-tokens settings)
+  (define max-tokens (hash-ref settings 'max-tokens #f))
+  (if (exact-positive-integer? max-tokens)
+      (hash-set settings 'max-tokens (max 1 (floor (* max-tokens 3/4))))
+      settings))
+
+;; Returns reduced context/settings and whether adaptation occurred.
+;; At the minimum context floor, both inputs are returned unchanged.
+(define (adapt-provider-request ctx settings)
+  (define trimmed (drop-oldest-removable-pair ctx))
+  (if trimmed
+      (values trimmed (reduce-max-tokens settings) #t)
+      (values ctx settings #f)))
 
 (provide (contract-out [call-with-provider-retry
                         (->* (procedure? list? hash? event-bus? string? string? real?)

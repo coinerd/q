@@ -2,15 +2,16 @@
 
 ;; runtime/context-assembly/selection.rkt — message partitioning, fitting, context building
 ;;
-;; R-9 (v0.99.52): The legacy `build-assembled-context` keyword API is deprecated.
-;;   New callers should use `build-assembled-context/v2` with `context-assembly-call-options`.
+;; R-9 (v0.99.52): The former `build-assembled-context` keyword API was removed
+;;   in v1.03.05 W3 (deprecated since v0.99.52; zero production callers).
+;;   Callers use `build-assembled-context/v2` with `context-assembly-call-options`.
 ;;
 ;; Selection logic: what messages to include/exclude, pinning, pair-preserving fit.
 ;;
 ;; TR MIGRATION DEFERRED (v0.30.9 investigation):
 ;;   Blocker: local mutable hash `token-memo` used as memoization cache.
-;;   Resolution path: extract memo into a function parameter, making build-assembled-context
-;;   pure. Then wrap with a thin impure shell that creates the memo. This would allow
+;;   Resolution path: extract memo into a function parameter, making the raw/v2
+;;   entry points pure. Then wrap with a thin impure shell that creates the memo. This would allow
 ;;   the core logic to be typed. Estimated effort: ~2 waves. Deferred to backlog.
 
 (require racket/contract
@@ -42,8 +43,7 @@
                   summary-cache?
                   context-summary-from-id
                   context-summary-to-id)
-         (only-in "../../llm/provider.rkt" provider?)
-         (only-in "../../util/error/errors.rkt" warn-deprecated!))
+         (only-in "../../llm/provider.rkt" provider?))
 
 ;; R10: Call-options struct bundling keyword args for build-assembled-context
 (struct context-assembly-call-options
@@ -104,18 +104,6 @@
                          #:generate-catalog-proc (or/c procedure? #f)
                          #:estimate-text-proc (or/c procedure? #f))
                 context-assembly-call-options?)]
-          [build-assembled-context
-           ;; R-9 v0.99.52: legacy keyword API — deprecated; prefer build-assembled-context/v2
-           (->* [any/c context-assembly-config?]
-                [#:cache (or/c summary-cache? #f)
-                 #:provider (or/c provider? #f)
-                 #:model-name (or/c string? #f)
-                 #:trace-callback (or/c procedure? #f)
-                 #:working-set (or/c working-set? #f)
-                 #:generate-summary-proc (or/c procedure? #f)
-                 #:generate-catalog-proc (or/c procedure? #f)
-                 #:estimate-text-proc (or/c procedure? #f)]
-                context-result?)]
           [build-assembled-context/raw
            (->* [(listof message?) context-assembly-config? (or/c working-set? #f)]
                 [#:estimate-text-proc (or/c procedure? #f)
@@ -150,31 +138,11 @@
         (define-values (kept-msgs excluded) (partition-kept-excluded kept removable))
         (values (append pinned kept-msgs) excluded))))
 
-(define (build-assembled-context idx
-                                 config
-                                 #:cache [cache #f]
-                                 #:provider [provider #f]
-                                 #:model-name [model-name #f]
-                                 #:trace-callback [trace #f]
-                                 #:working-set [ws #f]
-                                 #:generate-summary-proc [generate-summary-proc #f]
-                                 #:generate-catalog-proc [generate-catalog-proc #f]
-                                 #:estimate-text-proc [estimate-text-proc #f])
-  ;; R-9 v0.99.52: warn that the legacy keyword API is deprecated.
-  (warn-deprecated! 'build-assembled-context "v1.0.0" "Use build-assembled-context/v2 instead.")
-  (build-assembled-context/v2 idx
-                              config
-                              (make-context-assembly-call-options
-                               #:cache cache
-                               #:provider provider
-                               #:model-name model-name
-                               #:trace-callback trace
-                               #:working-set ws
-                               #:generate-summary-proc generate-summary-proc
-                               #:generate-catalog-proc generate-catalog-proc
-                               #:estimate-text-proc estimate-text-proc)))
-
 ;; R10: Simplified v2 API taking call-options struct
+;; R-9 v0.99.52 legacy note: the former `build-assembled-context` keyword
+;; wrapper (deprecated since v0.99.52, zero production callers) was removed in
+;; v1.03.05 W3. Callers use `build-assembled-context/v2` with
+;; `context-assembly-call-options` directly.
 (define (build-assembled-context/v2 idx config opts)
   (define trace (context-assembly-call-options-trace-callback opts))
   (define (emit-trace phase data)

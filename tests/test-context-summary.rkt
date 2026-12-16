@@ -162,7 +162,7 @@
       (append-entries! sp msgs)
       (define idx (build-index! sp ip))
       (define cfg (make-context-assembly-config #:recent-tokens 10000))
-      (define cr (build-assembled-context idx cfg))
+      (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
       ;; Small session fits entirely — no summary needed
       (check-equal? (length (context-result-messages cr)) 3)
       (check-equal? (length (context-result-catalog cr)) 0)

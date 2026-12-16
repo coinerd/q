@@ -61,7 +61,7 @@
       (define (trace-cb phase data)
         (set! trace-events (cons (cons phase data) trace-events)))
       (define cr
-        (build-assembled-context idx (make-context-assembly-config) #:trace-callback trace-cb))
+        (build-assembled-context/v2 idx (make-context-assembly-config) (make-context-assembly-call-options #:trace-callback trace-cb)))
       (define phases (map car (reverse trace-events)))
       (check-not-false (member 'start phases) "should have 'start event")
       (check-not-false (member 'phase1-pinned phases) "should have 'phase1-pinned event")
@@ -79,7 +79,7 @@
       (define trace-events '())
       (define (trace-cb phase data)
         (set! trace-events (cons (cons phase data) trace-events)))
-      (build-assembled-context idx (make-context-assembly-config) #:trace-callback trace-cb)
+      (build-assembled-context/v2 idx (make-context-assembly-config) (make-context-assembly-call-options #:trace-callback trace-cb))
       (define events-ht
         (for/hash ([e (in-list trace-events)])
           (values (car e) (cdr e))))
@@ -102,7 +102,7 @@
       (define trace-events '())
       (define (trace-cb phase data)
         (set! trace-events (cons (cons phase data) trace-events)))
-      (build-assembled-context idx (make-context-assembly-config) #:trace-callback trace-cb)
+      (build-assembled-context/v2 idx (make-context-assembly-config) (make-context-assembly-call-options #:trace-callback trace-cb))
       (define phases (map car (reverse trace-events)))
       (check-equal? phases '(start empty))
       (delete-directory/files dir))
@@ -126,7 +126,7 @@
           (define kind (if (= i 0) 'system-instruction 'message))
           (make-msg id parent role kind (format "Content ~a" i))))
       (define-values (idx dir) (build-session-with msgs))
-      (define cr (build-assembled-context idx (make-context-assembly-config #:recent-tokens 100000)))
+      (define cr (build-assembled-context/v2 idx (make-context-assembly-config #:recent-tokens 100000) (make-context-assembly-call-options)))
       (define result-ids (map message-id (context-result-messages cr)))
       ;; Result IDs should be a subsequence of original IDs preserving order
       (define original-ids (map message-id msgs))
@@ -153,7 +153,7 @@
               (make-msg "a2" "u2" 'assistant 'message (make-string 200 #\x))))
       (define-values (idx dir) (build-session-with msgs))
       ;; Very small budget to force eviction
-      (define cr (build-assembled-context idx (make-context-assembly-config #:recent-tokens 100)))
+      (define cr (build-assembled-context/v2 idx (make-context-assembly-config #:recent-tokens 100) (make-context-assembly-call-options)))
       (define result-ids (map message-id (context-result-messages cr)))
       (check-not-false (member "sys" result-ids) "system instruction must be in result")
       (delete-directory/files dir))
@@ -165,7 +165,7 @@
               (make-msg "a1" "u1" 'assistant 'message (make-string 500 #\x))
               (make-msg "u2" "a1" 'user 'message (make-string 500 #\x))))
       (define-values (idx dir) (build-session-with msgs))
-      (define cr (build-assembled-context idx (make-context-assembly-config #:recent-tokens 50)))
+      (define cr (build-assembled-context/v2 idx (make-context-assembly-config #:recent-tokens 50) (make-context-assembly-call-options)))
       (define result-ids (map message-id (context-result-messages cr)))
       (check-not-false (member "u1" result-ids) "first user message must always be in result")
       (delete-directory/files dir))
@@ -190,7 +190,7 @@
           (make-msg id parent role kind (make-string 50 #\x))))
       (define-values (idx dir) (build-session-with msgs))
       (define budget 500)
-      (define cr (build-assembled-context idx (make-context-assembly-config #:recent-tokens budget)))
+      (define cr (build-assembled-context/v2 idx (make-context-assembly-config #:recent-tokens budget) (make-context-assembly-call-options)))
       ;; If more than 1 message, total should not wildly exceed budget
       ;; (may slightly exceed due to pinning guarantees)
       (when (> (length (context-result-messages cr)) 1)
@@ -217,7 +217,7 @@
           (define kind (if (= i 0) 'system-instruction 'message))
           (make-msg id parent role kind (format "Text ~a" i))))
       (define-values (idx dir) (build-session-with msgs))
-      (define cr (build-assembled-context idx (make-context-assembly-config #:recent-tokens 200)))
+      (define cr (build-assembled-context/v2 idx (make-context-assembly-config #:recent-tokens 200) (make-context-assembly-call-options)))
       (define total
         (+ (context-result-pinned-count cr)
            (context-result-recent-count cr)

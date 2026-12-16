@@ -3,8 +3,9 @@
 
 ;; runtime/context/context-assembly.rkt — Unified context assembly pipeline
 ;;
-;; R-9 (v0.99.52): `build-assembled-context` is deprecated; use `build-assembled-context/v2`.
-;;   This facade remains for backward compatibility.
+;; R-9 (v0.99.52) + v1.03.05 W3: the legacy keyword-API `build-assembled-context`
+;;   re-export was removed; use `build-assembled-context/v2`.
+;;   This facade remains for the live tiered/summary surface.
 ;;
 ;; Thin facade: re-exports from context-assembly/budgeting, selection, serialization.
 ;; Also re-exports from context-summary.rkt (sibling module).
@@ -87,18 +88,9 @@
           [context-result-catalog (-> context-result? list?)]
           [context-result-summary (-> context-result? (or/c context-summary? #f))]
           ;; Context builders
-          ;; R-9 v0.99.52: legacy API — deprecated; prefer build-assembled-context/v2
-          [build-assembled-context
-           (->* (session-index? context-assembly-config?)
-                (#:cache (or/c summary-cache? #f)
-                         #:provider (or/c provider? #f)
-                         #:model-name (or/c string? #f)
-                         #:trace-callback (or/c procedure? #f)
-                         #:working-set (or/c working-set? #f)
-                         #:generate-summary-proc (or/c procedure? #f)
-                         #:generate-catalog-proc (or/c procedure? #f)
-                         #:estimate-text-proc (or/c procedure? #f))
-                context-result?)]
+          ;; R-9 v0.99.52 + v1.03.05 W3: the legacy keyword-API
+          ;; `build-assembled-context` re-export was removed (deprecated since
+          ;; v0.99.52, zero production callers). Use build-assembled-context/v2.
           [build-assembled-context/raw
            (->* ((listof message?) context-assembly-config? (or/c working-set? #f) #:memo hash?)
                 (#:cache (or/c summary-cache? #f)

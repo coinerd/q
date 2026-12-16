@@ -91,7 +91,10 @@
        (append-entries! sp entries)
        (define idx (build-index! sp ip))
        (define config (make-context-assembly-config #:recent-tokens 100))
-       (define result (build-assembled-context idx config #:working-set ws))
+       (define result
+         (build-assembled-context/v2 idx
+                                     config
+                                     (make-context-assembly-call-options #:working-set ws)))
        (define result-ids (map message-id (context-result-messages result)))
        (check-not-false (member "tool-1" result-ids))))
 

@@ -62,7 +62,7 @@
     (test-case "memoized assembly produces deterministic output"
       (define-values (idx dir) (build-linear-session 50 #:content (make-string 80 #\x)))
       (define cfg (make-context-assembly-config #:recent-tokens 2000))
-      (define cr (build-assembled-context idx cfg))
+      (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
       (check-true (context-result? cr))
       (check-true (>= (length (context-result-messages cr)) 1))
       (check-true (>= (context-result-total-tokens cr) 0))
@@ -74,7 +74,7 @@
       (define cfg (make-context-assembly-config #:recent-tokens 5000))
       (define start (current-inexact-milliseconds))
       (for ([_ (in-range 5)])
-        (build-assembled-context idx cfg))
+        (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
       (define elapsed (- (current-inexact-milliseconds) start))
       ;; 5 iterations of 200-message assembly should be < 2s
       (check-true (< elapsed 2000)
@@ -85,8 +85,8 @@
     (test-case "repeated assemblies produce identical results"
       (define-values (idx dir) (build-linear-session 100 #:content (make-string 100 #\x)))
       (define cfg (make-context-assembly-config #:recent-tokens 3000))
-      (define cr1 (build-assembled-context idx cfg))
-      (define cr2 (build-assembled-context idx cfg))
+      (define cr1 (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
+      (define cr2 (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
       (check-equal? (length (context-result-messages cr1)) (length (context-result-messages cr2)))
       (check-equal? (context-result-total-tokens cr1) (context-result-total-tokens cr2))
       (check-equal? (context-result-pinned-count cr1) (context-result-pinned-count cr2))
@@ -101,7 +101,7 @@
         (make-context-assembly-config #:recent-tokens 50
                                       #:max-catalog-entries 10
                                       #:max-catalog-tokens 5000))
-      (define cr (build-assembled-context idx cfg))
+      (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
       (check-true (<= (length (context-result-catalog cr)) 10)
                   (format "Expected <= 10 catalog entries, got ~a"
                           (length (context-result-catalog cr))))

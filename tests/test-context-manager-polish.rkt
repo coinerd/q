@@ -109,7 +109,7 @@
                         (make-context-assembly-config #:recent-tokens 30
                                                       #:max-catalog-entries 50
                                                       #:max-catalog-tokens 100))
-                      (define _cr (build-assembled-context idx cfg))
+                      (define _cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
                       (context-result-catalog _cr))))
       ;; Total catalog tokens should be under cap
       (define catalog-tokens
@@ -124,7 +124,7 @@
                   (lambda (idx)
                     ;; Tiny budget: only 10 tokens — way less than pinned messages
                     (define cfg (make-context-assembly-config #:recent-tokens 10))
-                    (define cr (build-assembled-context idx cfg))
+                    (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
                     ;; System prompt must be present
                     (define sys-msgs
                       (filter (lambda (m) (eq? (message-kind m) 'system-instruction))
@@ -187,7 +187,7 @@
       (with-index msgs
                   (lambda (idx)
                     (define cfg (make-context-assembly-config #:recent-tokens 30))
-                    (define cr (build-assembled-context idx cfg))
+                    (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
                     ;; Consecutive tool results should be collapsed to fewer catalog entries
                     (define tool-entries
                       (filter (lambda (e) (equal? (catalog-entry-role e) "tool"))
@@ -207,7 +207,7 @@
       (call-with-output-file sp (lambda (p) (void)) #:exists 'replace)
       (define idx (build-index! sp ip))
       (define cfg (make-context-assembly-config))
-      (define cr (build-assembled-context idx cfg))
+      (define cr (build-assembled-context/v2 idx cfg (make-context-assembly-call-options)))
       (check-equal? (context-result-messages cr) '())
       (check-equal? (context-result-catalog cr) '())
       (delete-directory/files dir #:must-exist? #f))
