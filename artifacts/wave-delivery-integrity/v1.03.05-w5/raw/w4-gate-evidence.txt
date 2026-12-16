@@ -1,0 +1,15 @@
+v1.03.05 W4 gate evidence (evidence-gated decision records) — recorded 2026-12-16
+Records-only workstream: zero production changes.
+
+Record: .planning/v10305-research/W4-DECISIONS.md (workspace, repo-external)
+Verdicts: INSUFFICIENT-DATA x4 (E1 pair-kind, E2 steering, E3 post-rule-3
+denials, E4 native guidance — stale 18-call baseline rejected as decision
+input); DEFER x2 (detection behavioral use; working-set persistence default);
+REJECT x2 (blanket retry/suppression of repeats; plus the stale baseline).
+Consumed: W1 replay-fixture outputs (600 bash decisions family-classified:
+66 native-covered / 534 bash-only, 491 cd-leading compounds unclassifiable —
+measurement limitation recorded) + full-corpus historical-measured aggregates
+(67 dups/15 sessions, 0 consecutive duplicates, 7 strict error-to-error
+repeats, refusal taxonomy reproducing v1.03.01 exactly).
+Classes kept disjoint: replay-fixture vs historical-measured vs
+deterministic-fixture; absence of evidence is a negative result, not a pass.

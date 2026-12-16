@@ -2,7 +2,7 @@
 
 ;; @speed fast  ;; @suite runtime
 ;; @boundary integration
-;; v1.03.05 W2 (#10297): C3 entity-preservation must honor the session flag on
+;; W2 (milestone #922, #10297): C3 entity-preservation must honor the session flag on
 ;; the DURABLE /compact path (compact-session-durably! -> compact-and-persist!),
 ;; not only on the in-turn advisory path.
 ;;

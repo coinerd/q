@@ -1,0 +1,65 @@
+{
+ "baseline": "093813c3dd4843c5cb11a44187e818dbcf8a634c",
+ "checks": {
+  "gate-honesty": "G1-G34 preserved. No new live data. Success is workflow conclusion only; skipped checks are not passes.",
+  "review": "Independent reviews of implementation heads, not release approval. Merge trees compared to reviewed heads."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "e3040bab7c80c0dcb3b8149632ad6bfe7d5b281a",
+   "pr": 10302,
+   "pr-ci": "18/18 clean at 84d9690bf (first run caught a protocol-types facade offender in the new replay-run module; fixed and re-run clean)",
+   "reviewed": "84d9690bf"
+  }
+ ],
+ "milestone": 922,
+ "plan": "01626a9c5bcb9491babfc5010995044fe3c935c8faf3a25da7cf388c6a241068",
+ "recorded-head": "RC-FREEZE-HEAD",
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.03.05",
+ "waves": [
+  {
+   "disposition": "Delivered: replay-fixture evidence infrastructure (benchmarks/eval/replay-fixture.rkt, replay-run.rkt, scripts/extract-replay-fixtures.rkt, tests/test-replay-fixture.rkt 7/7). Measured on the real store: 12 envelopes, held-out excluded (7 counted), 959 decision-less stubs skipped, byte-identical determinism across runs, native-family/economy/continuity scoring through existing harnesses with stubbed effects. Evidence retained in workspace planning records (repo-external).",
+   "issue": 10296,
+   "prs": [
+    10302
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Delivered: durable /compact threads the C3 entity-preservation flag (off-path byte-identical, injected 2-arg compact procs compatible; red-first tests/test-compaction-durable-entities.rkt 4/4, RED confirmed pre-fix) and v103-session-flag dict-aware resolution (opt-in seams reachable from real session-config structs; hash behavior unchanged). Continuity measured through production compaction (retention 1.0, deterministic-fixture).",
+   "issue": 10297,
+   "prs": [
+    10302
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Delivered: decision-shim removal (reintroduction guarded), adaptive-retry fold into provider-retry (byte-identical), dormant compaction trio removal (with tests), test-only provenance removal, legacy build-assembled-context keyword API removal (5 test files ported to /v2; /v2+/raw retained). Recorded abstentions with corrected caller-scan evidence: session-index/bookmarks.rkt (schema-integrated persisted fields), task-memory/gsd-adapter.rkt, task-memory/working-set-continuity.rkt, memory/project-migration.rkt \u2014 all RETAINED per owner conditions. C7 wiring record corrected in retry-policy.rkt.",
+   "issue": 10298,
+   "prs": [
+    10302
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Delivered as records only (workspace planning, repo-external): 8 verdicts (INSUFFICIENT-DATA x4: E1 pair-kind, E2 steering, E3 post-rule-3 denials, E4 native guidance with the stale 18-call baseline rejected; DEFER x2: detection behavioral use, working-set persistence; REJECT x2: blanket retry/suppression, plus the stale baseline). Zero production changes in this workstream.",
+   "issue": 10299,
+   "prs": [],
+   "wave": "W4"
+  },
+  {
+   "disposition": "In progress at RC freeze: derived surfaces regenerated canonically (preflight-derived --check 7/7), lint-all 24 passed / 0 failed, qt quick impact selection green, protected CI clean at the reviewed head. RC = this branch; publication NOT in scope (requires separate owner authorization).",
+   "issue": 10300,
+   "prs": [],
+   "wave": "W5"
+  },
+  {
+   "disposition": "Delivered in the workspace release tooling (the q repository has no release-PATCH code path): update_release_body_safely + assert_draft_identity_unchanged (fail-closed on tag_name/target_commitish/draft/name drift) in scripts/gh_helpers.py; offline fixture tests scripts/test_draft_guard.py 7/7 including the v1.03.04 incident shape; release-skill doc one-liner. No release-policy change, no workflow modification, no live draft mutations.",
+   "issue": 10301,
+   "prs": [],
+   "wave": "MAINT"
+  }
+ ]
+}

@@ -1,3 +1,107 @@
+## v1.03.05 — 2026-12-16
+
+Released 2026-12-16.
+
+> **Evidence-Gated Effectiveness: Replay Evaluation, Context Continuity &
+> Consolidation** (milestone #922). Offline replay-fixture infrastructure for
+> historical decision sequences, the C3 compaction seam completed across the
+> durable `/compact` path, verified dead code removed, and the opt-in
+> activation seams made reachable from real session configs. **Not activated**:
+> any `v1.activation.*` default (all remain `#f`), any suppression/retry/
+> advisory or threshold change from repeated-operation detection, any live
+> evaluation campaign, and any publication (separate authorization).
+
+### User-Visible Changes
+
+- Replay evidence infrastructure (`benchmarks/eval/replay-fixture.rkt`,
+  `replay-run.rkt`, `scripts/extract-replay-fixtures.rkt`): bounded, redacted,
+  deterministic replay-fixture envelopes of historical decision sequences,
+  scored through the existing mission/evaluation harnesses with stubbed tool
+  effects. Held-out sessions stay excluded by default; raw session data never
+  leaves the extractor (fail-closed clean scan); the `replay-fixture` evidence
+  class stays disjoint from `deterministic-fixture` aggregates. No historical
+  command is ever executed.
+- The opt-in activation seams (C1–C6) are now reachable from real sessions:
+  `v103-session-flag` resolves explicit session-config keys and the settings
+  path through the dict generic, so `session-config` structs (gen:dict) work
+  exactly like hash fixtures. Hash inputs behave byte-identically to before;
+  all defaults remain `#f`.
+- Durable `/compact` honors the compaction-entity-preservation seam: the
+  existing C3 flag now threads through `compact-and-persist!` so durable
+  summaries preserve dropped owned-path/definition entities when opted in.
+  Flag off (the default): call form and byte behavior unchanged.
+
+### Internal / Maintenance
+
+- Verified dead code removed with recorded abstentions: the
+  `runtime/iteration/decision.rkt` compat shim (reintroduction guarded by
+  test-arch-boundaries), `runtime/adaptive-retry.rkt` (folded into
+  `runtime/provider-retry.rkt`, byte-identical), the dormant
+  `compaction/{branch-summarizer,incremental-summarizer,ctx-compact}.rkt`
+  LLM-summary paths, test-only `runtime/context-assembly/provenance.rkt`, and
+  the R-9-deprecated legacy `build-assembled-context` keyword API (callers
+  use `build-assembled-context/v2`). Retained by recorded abstention:
+  `session-index/bookmarks.rkt` (persisted schema), `task-memory/gsd-adapter.rkt`,
+  `task-memory/working-set-continuity.rkt`, `memory/project-migration.rkt`.
+- The C7 wiring record is corrected in `runtime/iteration/retry-policy.rkt`:
+  the mid-turn subset (mid-turn token estimation, mid-turn compaction,
+  exploration-loop detection) IS production-wired; only the overflow-recovery
+  and budget-check entry points remain test-only.
+- Derived surfaces regenerated canonically (parameter inventory without the
+  removed modules' parameters, dependency-policy decision entry pointing at
+  `util/iteration/decision.rkt`, subsystem manifest, metrics, tier ownership).
+
+### Breaking / Behavior Changes
+
+- A draft-release body edit through the release tooling now GET-verifies the
+  release identity (tag_name, target_commitish, draft, name) after the PATCH
+  and fails closed on any drift — the v1.03.04 draft-PATCH tag-binding reset
+  can no longer recur silently (workspace release tooling; the repository
+  itself has no release-PATCH code path).
+- Non-test source files must not require the `util/message/protocol-types.rkt`
+  facade; the source-migration test polices this and the new replay scorer
+  uses the canonical `util/message/message.rkt` +
+  `util/content/content-parts.rkt` modules.
+
+### Migration Notes
+
+No settings migration is required. Every `v1.activation.*` default remains
+`#f`; the seams now also resolve from `session-config` structs (gen:dict),
+which is strictly additive — hash-based fixtures and explicit keys behave
+exactly as before. The replay-fixture evidence class is new and disjoint:
+replay-derived results are never merged into `deterministic-fixture`
+aggregates.
+
+### Testing
+
+Red-first: `tests/test-compaction-durable-entities.rkt` 4/4 (confirmed RED
+pre-fix). New: `tests/test-replay-fixture.rkt` 7/7 (fail-closed redaction
+negative control, schema, held-out rule pin, byte-identical determinism,
+family counts, production-compaction retention). Focused owners green:
+arch-boundaries 15, session-index 45, compactor 38, adaptive/auto-retry,
+iteration wiring/retry-policy, 8 ported selection suites, golden flows,
+mid-turn compaction, SDK, compaction families, activation-surface.
+`./qt quick --changed 093813c3dd..HEAD` 24 files / 243 tests green;
+protected CI 18/18 on the implementation PR after the CI-caught facade fix.
+`scripts/preflight-derived.rkt --check` 7/7; `lint-all` 24 passed / 0 failed;
+`release-prep --verify-derived` OK; version-expectations 0 hard-coded
+version literals in tests; wave-integrity injection rehearsal PERMANENT,
+13/13 refused.
+
+### Operational / Release
+
+The evidence bottleneck for agent-effectiveness decisions remains session
+availability: zero post-release sessions exist locally (store maximum
+2026-12-04; remote evidence host unreachable), so all four standing economy
+candidates re-recorded INSUFFICIENT-DATA verdicts with the corrected
+measurement methods (stale baselines rejected as decision inputs). The W1
+replay infrastructure now allows immediate re-decision when sessions exist.
+The v103-session-flag dict resolution fix makes the opt-in seams reachable
+from real sessions for the first time — still all off by default. Draft
+PATCHes through the release tooling fail closed on identity drift (#10301,
+offline fixtures 7/7). Publication requires separate explicit owner
+authorization.
+
 ## v1.03.04 — 2026-12-15
 
 Released 2026-12-15.

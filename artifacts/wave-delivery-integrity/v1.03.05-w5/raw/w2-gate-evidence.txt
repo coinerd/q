@@ -1,0 +1,22 @@
+v1.03.05 W2 gate evidence (C3 seam completion) — recorded 2026-12-16
+Head: 84d9690bf (PR #10302, merged e3040bab7c80c0dcb3b8149632ad6bfe7d5b281a; protected CI 18/18 clean)
+Racket: 9.3 [cs] at /tmp/rkt93 (host 8.10 untouched)
+
+RED-first evidence (before the fix):
+- tests/test-compaction-durable-entities.rkt: the flag-threading case failed
+  (received #f, expected #t) while the feature-off identity case passed —
+  proving the durable /compact path did not forward #:preserve-entities?.
+
+GREEN verification (post-fix, exact head):
+- raco test tests/test-compaction-durable-entities.rkt -> 4/4 (off-identity
+  with injected 2-arg procs; threading proof; lossy summarizer + persisted
+  entity appendix; flag-off appendix absence).
+- raco test tests/test-v10300-activation-surface.rkt -> green; no
+  v1.activation.* default touched (diff-checked).
+- v103-session-flag dict-aware resolution verified: session-config struct
+  (gen:dict) now resolves explicit keys; hash fixtures unchanged
+  (hash? is a subset of dict?; explicit-key-first order preserved).
+- Focused owners green: compaction-knowledge, compaction-contracts,
+  compaction-edge-cases, session-compaction-lifecycle,
+  compact-correlation-isolation, compaction-guard, compaction-command,
+  task-ledger-store, memory-activation, memory-settings, compactor.
