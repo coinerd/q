@@ -285,7 +285,7 @@
      "Turn orchestration — wires context assembly, LLM streaming, tool execution, memory injection"))))
  ;; R-18: Pure modules — must not gain I/O imports
  ;; Format: ((module-path . allowed-current-impurities) ...)
- (pure-modules (decision . ("runtime/iteration/decision.rkt" . ()))
+ (pure-modules (decision . ("util/iteration/decision.rkt" . ()))
                (evidence-repair-format . ("extensions/gsd/evidence-repair-format.rkt" . ()))
                (event-payloads . ("util/event/event-payloads.rkt" . ()))
                (event-codec . ("util/event/event-codec.rkt" . ()))
