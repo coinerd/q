@@ -69,6 +69,56 @@ Released 2026-12-17.
   never a pass). Held-out replay was **deferred** (still read-only and
   post-freeze) and remains unavailable; no live provider campaign was run.
 
+### Breaking / Behavior Changes
+
+- No breaking production behavior change. The only model-visible delta is the
+  single recognition-only guidance line in `planning-implement-prompt`; it does
+  not force tool selection, rewrite commands, or suppress productive compound
+  edit/test/verify sequences.
+- The new `#:include-revisions?`, `#:revision-aware?` and `#:workspace-root`
+  kwargs on the working-set snapshot/restore path are optional and default to
+  `#f`; existing callers are unaffected. No activation default changed: every
+  `v1.activation.*` flag remains `#f`.
+- Five v1.03.06 test files no longer hard-code the current release version
+  (version-expectation lint). The W4 prompt pin is version-agnostic while still pinning the
+  full prompt line; the production prompt string in
+  `extensions/gsd/prompts.rkt` is unchanged.
+
+### Migration Notes
+
+No settings, schema or session migration is required. Revision-aware
+invalidation is opt-in and has no production caller; enabling it later still
+requires the standing controlled-real-model evidence bar before any change to
+production working-set retention. Held-out replay remains deferred (read-only
+and post-freeze) and unavailable; `replay-fixture` and `deterministic-fixture`
+evidence classes stay disjoint.
+
+### Testing
+
+Red-first tests were written before each implementation: W1 compound-command
+classifier 15/15, W2 revision-aware invalidation 8/8 and economy harness 2/2,
+W3 activation probe 6/6. Prompt-pin owners are green (retry characterization,
+ergonomics prompt 9/9, planning, prompts). Working-set regression owners
+(continuity 14, working set 13, budget 11, factory 19, checkpoint replay 10,
+iteration working set 9) are green. Local qualification at the implementation
+head: `preflight-derived.rkt --check` 7/7, `lint-all.rkt` 23 passed / 0 failed
+with three non-blocking warnings, `check-version-expectations.rkt` PASSED, and
+`./qt quick --changed HEAD` green. Reviewed head `ec7c85d8a` passed protected
+CI 18/18; post-merge main run 50031449802 succeeded.
+
+### Operational / Release
+
+Evidence classes remain disjoint: `historical-measured`,
+`deterministic-fixture`, `observational`, `replay-fixture`, and
+`controlled-real-model` (missing, never a pass). No realized productivity or
+token savings are claimed from replay or synthetic fixtures. No live provider
+campaign, capability promotion, new production feature, default promotion or
+release-policy change was performed. G1–G34, the #9911 REJECT disposition and
+#10270 restrictions are preserved. Publication requires the separately
+authorized Phase 6 workflow: exact-commit qualification, protected CI,
+annotated tag, protected release run with deployment approval and draft-identity
+safeguard, artifact verification, and milestone #923 closure.
+
 ## v1.03.05 — 2026-12-16
 
 Released 2026-12-16.
