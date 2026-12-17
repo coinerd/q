@@ -598,24 +598,31 @@
 ;; v1.03.07 W1: opt-in thinking serialization (feature-off identity)
 ;; ============================================================
 
-(define-test-suite v10307-thinking-tests
-                   (test-case "feature-off request body has no thinking field"
-                     (define req
-                       (make-model-request (list (hasheq 'role "user" 'content "hi"))
-                                           #f
-                                           (hasheq 'model "glm-5.3-flash" 'max-tokens 12)))
-                     (define body (openai-build-request-body req))
-                     (check-false (hash-has-key? body 'thinking))
-                     (define streaming (openai-build-request-body req #:stream? #t))
-                     (check-false (hash-has-key? streaming 'thinking))
-                     (check-true (hash-ref streaming 'stream)))
-                   (test-case "explicit thinking setting is serialized verbatim"
-                     (define thinking (hasheq 'type "enabled" 'level "low"))
-                     (define req
-                       (make-model-request (list (hasheq 'role "user" 'content "hi"))
-                                           #f
-                                           (hasheq 'model "glm-5.3-flash" 'thinking thinking)))
-                     (check-equal? (hash-ref (openai-build-request-body req) 'thinking) thinking)
-                     (define streaming (openai-build-request-body req #:stream? #t))
-                     (check-equal? (hash-ref streaming 'thinking) thinking)
-                     (check-true (hash-ref streaming 'stream))))
+(define-test-suite
+ v10307-thinking-tests
+ (test-case "feature-off request body has no thinking field"
+   (define req
+     (make-model-request (list (hasheq 'role "user" 'content "hi"))
+                         #f
+                         (hasheq 'model "glm-5.3-flash" 'max-tokens 12)))
+   (define body (openai-build-request-body req))
+   (check-false (hash-has-key? body 'thinking))
+   (check-false (hash-has-key? body 'reasoning_effort))
+   (define streaming (openai-build-request-body req #:stream? #t))
+   (check-false (hash-has-key? streaming 'thinking))
+   (check-false (hash-has-key? streaming 'reasoning_effort))
+   (check-true (hash-ref streaming 'stream)))
+ (test-case "documented thinking fields are serialized verbatim"
+   (define thinking (hasheq 'type "enabled"))
+   (define req
+     (make-model-request (list (hasheq 'role "user" 'content "hi"))
+                         #f
+                         (hash 'model "glm-5.3-flash" 'thinking thinking 'reasoning-effort "low")))
+   (define body (openai-build-request-body req))
+   (check-equal? (hash-ref body 'thinking) thinking)
+   (check-equal? (hash-ref body 'reasoning_effort) "low")
+   (check-false (hash-has-key? body 'reasoning-effort))
+   (define streaming (openai-build-request-body req #:stream? #t))
+   (check-equal? (hash-ref streaming 'thinking) thinking)
+   (check-equal? (hash-ref streaming 'reasoning_effort) "low")
+   (check-true (hash-ref streaming 'stream))))

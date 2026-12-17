@@ -56,13 +56,16 @@
       (check-equal? (hash-ref record 'alias) "zai-coding-plan")
       (check-equal? (hash-ref record 'provider) "glm-5.3-flash")
       (check-equal? (hash-ref record 'thinking) "low")
-      (check-equal? (hash-ref record 'outbound-thinking) (hasheq 'type "enabled" 'level "low"))
+      (check-equal? (hash-ref record 'outbound-thinking)
+                    (hasheq 'thinking (hasheq 'type "enabled") 'reasoning-effort "low"))
+      (check-equal? (hash-ref record 'outbound-reasoning-effort) "low")
       (check-true (hash-ref record 'identity-ok)))
     (test-case "controlled identity accepts matching requested and effective values"
       (check-true (controlled-identity? (backend-controlled-identity (resolve-backend (config))))))
     (test-case "thinking levels serialize only for supported values"
-      (check-equal? (serialize-backend-thinking 'low) (hasheq 'type "enabled" 'level "low"))
-      (check-equal? (serialize-backend-thinking 'off) (hasheq 'type "disabled" 'level "off"))
+      (check-equal? (serialize-backend-thinking 'low)
+                    (hasheq 'thinking (hasheq 'type "enabled") 'reasoning-effort "low"))
+      (check-equal? (serialize-backend-thinking 'off) (hasheq 'thinking (hasheq 'type "disabled")))
       (check-exn exn:fail? (lambda () (serialize-backend-thinking 'bogus))))
     (test-case "wall-time recommendation distinguishes per-request from per-run"
       (check-equal? (hash-ref wall-time-recommendation 'proposed-cumulative-ms) 60000)
@@ -78,8 +81,10 @@
       (check-equal? (hash-ref result 'evidence-class) "deterministic-fixture")
       (for ([key '(streaming-ok accounting-ok request-limit-ok cancellation-ok)])
         (check-true (hash-ref result key) (symbol->string key)))
-      (check-equal? (hash-ref (hash-ref result 'outbound-thinking) 'thinking)
-                    (hasheq 'type "enabled" 'level "low")))))
+      (define wire (hash-ref result 'outbound-thinking))
+      (check-equal? (hash-ref wire 'thinking) (hasheq 'type "enabled"))
+      (check-equal? (hash-ref wire 'reasoning_effort) "low")
+      (check-false (hash-has-key? wire 'level)))))
 
 (run-tests (test-suite "v1.03.07 backend"
              resolution-tests
