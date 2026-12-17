@@ -57,14 +57,24 @@
 (require racket/set
          (only-in "../../tools/registry.rkt" tool-names unregister-tool!)
          (only-in "../../tools/permission-gate.rkt" make-default-permission-config))
-(define (run-c1-pair root #:loopback-port [port #f])
+(define (run-c1-pair root
+                     #:loopback-port [port #f]
+                     #:endpoint [target #f]
+                     #:arms [arms '(B T)]
+                     #:settings [settings #f]
+                     #:evidence-class [evidence-class 'deterministic-fixture])
   (define previous-id #f)
   (define previous-dir #f)
   (define schemas #f)
+  (define wire? (or port target))
   (call-with-offline-pair
    root
    'task
    #:loopback-port port
+   #:endpoint target
+   #:arms arms
+   #:settings settings
+   #:evidence-class evidence-class
    (lambda (arm cfg make-producer)
      (define enabled? (eq? arm 'T))
      (define denied 0)
@@ -88,7 +98,7 @@
           (set! denied (add1 denied))
           #f]))
      (define effective
-       (if port
+       (if wire?
            (struct-copy controlled-config
                         cfg
                         [flags '(bounded-r)]
@@ -130,7 +140,7 @@
        (define start (current-inexact-monotonic-milliseconds))
        (define outcomes (behavioral-results label dir))
        (set! checks (append checks outcomes))
-       (when port
+       (when wire?
          (define integration? (eq? label 'renderer))
          (define revision
            (cond
@@ -155,7 +165,7 @@
                      check-rows))))
      (define (boundary phase sess dir)
        (set! session sess)
-       (when port
+       (when wire?
          (define registry (agent-session-tool-registry sess))
          (define allowed (controlled-config-tool-set effective))
          (for ([name (tool-names registry)]
@@ -217,10 +227,10 @@
                           (string-contains? text "# Active task checkpoint"))
                  (require-proof (and expected (string-contains? text expected)) 'matching-checkpoint)
                  (set! arrived? #t)))))
-         (when port
+         (when wire?
            (require-proof (and history? (eq? enabled? arrived?)) 'resumed-context))
          (set! resumed-requests (add1 resumed-requests)))
-       (when port
+       (when wire?
          (require-proof (and (null? retries)
                              (for/and ([c checks])
                                (not (eq? (hash-ref c 'result) 'unavailable))))
@@ -228,13 +238,16 @@
      (define factory
        (make-controlled-provider-factory effective (make-producer request) #:dirs-box dirs))
      (define guard
-       (if port
-           (make-security-guard
-            (current-security-guard)
-            void
-            (lambda (_who host dest mode)
-              (unless (and (eq? mode 'client) (equal? host "127.0.0.1") (equal? dest port))
-                (error 'fixture "egress denied"))))
+       (if wire?
+           (make-security-guard (current-security-guard)
+                                void
+                                (lambda (_who host dest mode)
+                                  (unless (and (eq? mode 'client)
+                                               (if target
+                                                   (and (equal? host "api.z.ai") (equal? dest 443))
+                                                   (and (equal? host "127.0.0.1")
+                                                        (equal? dest port))))
+                                    (error 'fixture "egress denied"))))
            (current-security-guard)))
      (dynamic-wind
       void
@@ -246,14 +259,14 @@
                                                   (when (< (length retries) 17)
                                                     (set! retries (cons r retries))))]
                          [current-security-guard guard]
-                         [current-environment-variables (if port
+                         [current-environment-variables (if wire?
                                                             (make-environment-variables)
                                                             (current-environment-variables))]
                          [current-committed-tool-observer track])
-            (run-mission/checkout spec 0 #:keep-dirs? #t #:prompt-seconds (and port 300))))
+            (run-mission/checkout spec 0 #:keep-dirs? #t #:prompt-seconds (and wire? 300))))
         (require-proof
          (and restored?
-              (if port
+              (if wire?
                   (and (positive? resumed-requests) (<= 2 (hash-ref metrics 'provider-calls) 12))
                   (and (= resumed-requests 2) (= 4 (hash-ref metrics 'provider-calls)))))
          'resumption)
@@ -265,7 +278,7 @@
         (check! project 'renderer)
         (define economy (report checks (reverse retries)))
         (define operations (length (hash-ref economy 'operations)))
-        (require-proof (if port
+        (require-proof (if wire?
                            (and (= approved operations)
                                 (= (+ approved denied) (hash-ref metrics 'tool-count))
                                 (<= (+ approved denied) 64))
@@ -277,7 +290,7 @@
                                 (equal? durable (take fresh-events (length durable))))
                            (null? fresh-events))
                        'ledger-continuation)
-        (hash-set* (if port
+        (hash-set* (if wire?
                        (hasheq 'checks
                                (reverse check-rows)
                                'denied
