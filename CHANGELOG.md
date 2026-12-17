@@ -1,3 +1,124 @@
+## v1.03.06 — 2026-12-17
+
+Released 2026-12-17.
+
+> **Practical Tool Intelligence & Context Economy** (milestone #923). Offline
+> compound-command recognition, opt-in revision-aware working-set continuity,
+> a capability-resolution observability probe, and one recognition-only
+> executor-prompt guidance line. **Not activated**: any `v1.activation.*`
+> default (all remain `#f`), any production working-set retention change, any
+> new native tool, any forced tool selection or command rewriting, any
+> capability promotion, live evaluation campaign, or release-policy change.
+
+### User-Visible Changes
+
+- **Compound-command recognition is not execution authority.** A new offline
+  classifier (`benchmarks/eval/compound-commands.rkt`) splits shell command
+  strings quote-aware, abstains fail-closed on unbalanced quotes, command
+  substitution, control blocks, privileged/indirect wrappers and background or
+  find `-exec` forms, and emits only bounded family/shape/coverage enums and
+  counts — never raw command text or paths. Canonical aggregate over the
+  hash-pinned corpus: 717 bash commands → 34 abstained → 683 analyzed → 530
+  cd-leading compounds across 25 sessions, byte-identical on re-run. Top-level
+  counts match the research analyzer; per-command composition differs
+  (multi-line continuations) and the Racket classifier is declared canonical.
+  It makes **no** permission, semantic-equivalence or rewriting decision,
+  executes no historical command, and does not bypass any sandbox boundary.
+- **Dormant revision-aware continuity is not active retention.** Opt-in
+  `file-revision` (FNV-1a over file bytes) and revision-aware
+  snapshot/restore kwargs were added to
+  `runtime/task-memory/working-set-continuity.rkt`; every new kwarg defaults
+  to `#f` and there is no production caller. A deterministic economy harness
+  records the 8,000-token / 16-entry ceiling, a 2,500-token 5-file working
+  set and a 25,000-token estimated 50-file re-derivation (evidence class
+  `deterministic-fixture`). Production working-set retention is unchanged;
+  changing it still requires the standing controlled-real-model evidence bar.
+  No realized model-token savings are claimed from this fixture.
+- **Capability resolution is not demonstrated effectiveness.** A bounded probe
+  (`benchmarks/eval/activation-probe.rkt`) resolves C1–C9 through the real
+  `v103-session-flag` and records six distinct capability states (configured /
+  resolved / reached / exercised / observable / benefit), including hash and
+  `session-config`-struct explicit-key resolution and C6 installer abstention
+  (`reached=#f`, `observable=none-reachable`). The historical A3 reachability
+  defect is reconstructed offline without re-interpreting any verdict or
+  frozen metric. This is observability over resolution, **not** evidence that
+  a capability produced user benefit.
+- **Native-tool guidance overhead is measured; the benefit is not.** Exactly
+  one recognition-only line was added to `planning-implement-prompt` via
+  prompt pins (335 characters / 48 words ≈ 84 estimated tokens). It states
+  that an equivalent native read/grep call is merely *recognized*, that
+  per-instance flag/pipe judgment and tool choice stay with the model, and
+  that productive compound edit/test/verify sequences are unaffected. No new
+  native tool was introduced; new tools are explicitly **ABSTAIN**ed. The
+  token delta is bounded and recorded; any productivity or token benefit is
+  **unmeasured** and no `controlled-real-model` claim is made.
+
+### Internal / Maintenance
+
+- W1–W4 were batched into PR #10311 and merged as `7b3ca485`; the reviewed
+  head `ec7c85d8a` tree is byte-identical to the merged tree. The first head
+  `354ded641` failed review and protected CI on stale derived artifacts;
+  canonical regeneration fixed it before review approval.
+- Derived surfaces regenerated canonically: README metrics, parameter
+  inventory, tier ownership, subsystem manifest and prompt pins;
+  `scripts/preflight-derived.rkt --check` is 7/7. Genuine wave-integrity
+  provenance is committed under `artifacts/wave-delivery-integrity/v1.03.06-w{0,5,6}/`
+  with the W6 injection rehearsal verdict **PERMANENT** (F1–F13 all refused).
+- Evidence classes stay disjoint: `historical-measured` / `deterministic-fixture`
+  / `observational` / `replay-fixture` / `controlled-real-model` (missing,
+  never a pass). Held-out replay was **deferred** (still read-only and
+  post-freeze) and remains unavailable; no live provider campaign was run.
+
+### Breaking / Behavior Changes
+
+- No breaking production behavior change. The only model-visible delta is the
+  single recognition-only guidance line in `planning-implement-prompt`; it does
+  not force tool selection, rewrite commands, or suppress productive compound
+  edit/test/verify sequences.
+- The new `#:include-revisions?`, `#:revision-aware?` and `#:workspace-root`
+  kwargs on the working-set snapshot/restore path are optional and default to
+  `#f`; existing callers are unaffected. No activation default changed: every
+  `v1.activation.*` flag remains `#f`.
+- Five v1.03.06 test files no longer hard-code the current release version
+  (version-expectation lint). The W4 prompt pin is version-agnostic while still pinning the
+  full prompt line; the production prompt string in
+  `extensions/gsd/prompts.rkt` is unchanged.
+
+### Migration Notes
+
+No settings, schema or session migration is required. Revision-aware
+invalidation is opt-in and has no production caller; enabling it later still
+requires the standing controlled-real-model evidence bar before any change to
+production working-set retention. Held-out replay remains deferred (read-only
+and post-freeze) and unavailable; `replay-fixture` and `deterministic-fixture`
+evidence classes stay disjoint.
+
+### Testing
+
+Red-first tests were written before each implementation: W1 compound-command
+classifier 15/15, W2 revision-aware invalidation 8/8 and economy harness 2/2,
+W3 activation probe 6/6. Prompt-pin owners are green (retry characterization,
+ergonomics prompt 9/9, planning, prompts). Working-set regression owners
+(continuity 14, working set 13, budget 11, factory 19, checkpoint replay 10,
+iteration working set 9) are green. Local qualification at the implementation
+head: `preflight-derived.rkt --check` 7/7, `lint-all.rkt` 23 passed / 0 failed
+with three non-blocking warnings, `check-version-expectations.rkt` PASSED, and
+`./qt quick --changed HEAD` green. Reviewed head `ec7c85d8a` passed protected
+CI 18/18; post-merge main run 50031449802 succeeded.
+
+### Operational / Release
+
+Evidence classes remain disjoint: `historical-measured`,
+`deterministic-fixture`, `observational`, `replay-fixture`, and
+`controlled-real-model` (missing, never a pass). No realized productivity or
+token savings are claimed from replay or synthetic fixtures. No live provider
+campaign, capability promotion, new production feature, default promotion or
+release-policy change was performed. G1–G34, the #9911 REJECT disposition and
+#10270 restrictions are preserved. Publication requires the separately
+authorized Phase 6 workflow: exact-commit qualification, protected CI,
+annotated tag, protected release run with deployment approval and draft-identity
+safeguard, artifact verification, and milestone #923 closure.
+
 ## v1.03.05 — 2026-12-16
 
 Released 2026-12-16.

@@ -1,0 +1,11 @@
+Genuine W1-W4 gate evidence for v1.03.06 (milestone #923).
+Source: .planning/VALIDATION-V1.03.06.md (workspace, repo-external) at SHA256
+9f4c248f886402ce9bede69919e78ee0d204ce2894e63cca52e96f5911c43327.
+Baseline cd5374df617ac8a6a922a731bd7ff97f971ba164; reviewed head ec7c85d8a;
+merge 7b3ca485de90d83d133ee6bae41d0aacbb1c9ce6. No fabricated results.
+
+W1 #10306 compound-command recognition
+tests/test-compound-commands.rkt: 15/15 green (RED confirmed pre-fix)
+Canonical aggregate (analyze-corpus-aggregate x2, byte-identical): bash-commands 717 / abstained 34 / analyzed 683 / cd-leading-compounds 530 / cd-leading-sessions 25; abstain reasons unbalanced-quotes 11 / command-substitution 10 / control-blocks 8 / privileged 5
+Fail-closed: explicit analyze-compound unbalanced-quotes abstention green
+Evidence class: deterministic-fixture; no raw command text/paths emitted

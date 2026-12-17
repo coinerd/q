@@ -2,7 +2,7 @@
 
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
-;; v1.03.06 W3 (#10308): seam-resolution probe tests.
+;; W3 (#10308): seam-resolution probe tests.
 ;; The historical A3 defect is reconstructed here as a regression assertion:
 ;; flags written into a session-config STRUCT must resolve at the dict-aware
 ;; seams; a hash-only resolver would have left them Configured-but-not-Resolved.
