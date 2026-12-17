@@ -29,7 +29,8 @@
 (provide initialize-campaign!
          campaign-state
          call-with-campaign-arm
-         campaign-totals)
+         campaign-totals
+         usage-pair)
 
 (define model "glm-5.3-flash")
 (define prices (hash model (cons 10 40)))

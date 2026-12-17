@@ -567,7 +567,8 @@
   (run-tests content-key-fix-tests)
   (run-tests array-items-fix-tests)
   (run-tests stream-parameter-tests)
-  (run-tests stream-port-ownership-tests))
+  (run-tests stream-port-ownership-tests)
+  (run-tests v10307-thinking-tests))
 
 (module+ main
   (run-tests error-formatting-tests)
@@ -578,7 +579,8 @@
   (run-tests content-key-fix-tests)
   (run-tests array-items-fix-tests)
   (run-tests stream-parameter-tests)
-  (run-tests stream-port-ownership-tests))
+  (run-tests stream-port-ownership-tests)
+  (run-tests v10307-thinking-tests))
 
 ;; ============================================================
 ;; v0.99.65 W0: Stream parameter tests
@@ -591,3 +593,29 @@
  (test-case "W0: http-stream-timeout-default < http-read-timeout-default"
    (check-true (< http-stream-timeout-default http-read-timeout-default)
                "stream timeout should be shorter than read timeout")))
+
+;; ============================================================
+;; v1.03.07 W1: opt-in thinking serialization (feature-off identity)
+;; ============================================================
+
+(define-test-suite v10307-thinking-tests
+                   (test-case "feature-off request body has no thinking field"
+                     (define req
+                       (make-model-request (list (hasheq 'role "user" 'content "hi"))
+                                           #f
+                                           (hasheq 'model "glm-5.3-flash" 'max-tokens 12)))
+                     (define body (openai-build-request-body req))
+                     (check-false (hash-has-key? body 'thinking))
+                     (define streaming (openai-build-request-body req #:stream? #t))
+                     (check-false (hash-has-key? streaming 'thinking))
+                     (check-true (hash-ref streaming 'stream)))
+                   (test-case "explicit thinking setting is serialized verbatim"
+                     (define thinking (hasheq 'type "enabled" 'level "low"))
+                     (define req
+                       (make-model-request (list (hasheq 'role "user" 'content "hi"))
+                                           #f
+                                           (hasheq 'model "glm-5.3-flash" 'thinking thinking)))
+                     (check-equal? (hash-ref (openai-build-request-body req) 'thinking) thinking)
+                     (define streaming (openai-build-request-body req #:stream? #t))
+                     (check-equal? (hash-ref streaming 'thinking) thinking)
+                     (check-true (hash-ref streaming 'stream))))
