@@ -30,6 +30,18 @@
         (check-equal? (hash-ref r 'thinking) "low")
         (check-true (string? (hash-ref r 'workspace-key)))
         (check-equal? (hash-ref r 'order) (if (= (hash-ref r 'replicate) 1) 'AB 'BA))))
+    (test-case "Stage A is four C1-only interrupted-task runs B T T B; RWC is Stage B"
+      (define a (stage-runs 'A))
+      (check-equal? (length a) 4)
+      (for ([r (in-list a)])
+        (check-equal? (hash-ref r 'comparison-id) 'C1)
+        (check-equal? (hash-ref r 'workload-id) 'W-BF))
+      (check-equal? (map (lambda (r) (hash-ref r 'arm)) a) '(B T T B))
+      (check-equal? (map (lambda (r) (hash-ref r 'replicate)) a) '(1 1 2 2))
+      (check-false (for/or ([r (in-list a)])
+                     (eq? (hash-ref r 'comparison-id) 'RWC)))
+      (check-true (for/or ([r (in-list (stage-runs 'B))])
+                    (eq? (hash-ref r 'comparison-id) 'RWC))))
     (test-case "plan caps accept the frozen plan"
       (check-not-exn (lambda () (check-plan-caps!))))
     (test-case "tampered plan fails closed on caps"

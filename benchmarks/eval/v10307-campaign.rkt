@@ -46,10 +46,13 @@
 
 (define comparison-ids (map (lambda (w) (hash-ref w 'comparison-id)) comparison-workloads))
 
+;; Stage A is four C1-only interrupted-task runs in the owner-corrected
+;; order B T T B: replicate 1 (AB) followed by replicate 2 (BA). RWC is
+;; reserved for Stage B; no other comparison appears in Stage A.
 (define (stage-for comparison-index replicate)
   (cond
-    [(and (= replicate 1) (member comparison-index '(0 1))) 'A]
-    [(and (= replicate 1) (member comparison-index '(2 3))) 'B]
+    [(= comparison-index 0) 'A]
+    [(and (= replicate 1) (member comparison-index '(1 2))) 'B]
     [else 'C]))
 
 ;; 6 comparisons x 2 arms x 2 replicates = 24 runs.

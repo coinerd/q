@@ -49,7 +49,9 @@
           'max-tokens
           131072
           'thinking-field
-          (hasheq 'type "enabled" 'level "low")
+          (hasheq 'type "enabled")
+          'reasoning-effort-field
+          "low"
           'auth-source
           "existing ~/.q configuration"
           'fallback
@@ -60,10 +62,15 @@
 (define (backend-fail code message)
   (error 'v10307-backend (format "~a: ~a" code message)))
 
+;; Official Z.ai core parameters: `thinking` only accepts `type` (enabled or
+;; disabled for older models); reasoning depth is the separate top-level
+;; `reasoning_effort`. For GLM-5.3-Flash, `low` is the documented light setting.
 (define (serialize-backend-thinking level)
   (unless (memq level supported-thinking-levels)
     (backend-fail 'unsupported-thinking (format "~a is not a supported level" level)))
-  (hasheq 'type (if (eq? level 'off) "disabled" "enabled") 'level (symbol->string level)))
+  (if (eq? level 'off)
+      (hasheq 'thinking (hasheq 'type "disabled"))
+      (hasheq 'thinking (hasheq 'type "enabled") 'reasoning-effort (symbol->string level))))
 
 (define (registration-route reg)
   (and (hash? reg)
@@ -153,8 +160,13 @@
   (define identity (backend-controlled-identity resolved))
   (check-identity! identity)
   (define outgoing (serialize-backend-thinking (hash-ref resolved 'thinking)))
-  (unless (equal? outgoing (hash-ref fixed-backend 'thinking-field))
-    (backend-fail 'thinking-mismatch "effective thinking differs from pinned field"))
+  (define pinned
+    (hasheq 'thinking
+            (hash-ref fixed-backend 'thinking-field)
+            'reasoning-effort
+            (hash-ref fixed-backend 'reasoning-effort-field)))
+  (unless (equal? outgoing pinned)
+    (backend-fail 'thinking-mismatch "effective thinking differs from pinned fields"))
   (hasheq 'evidence-class
           'deterministic-fixture
           'alias
@@ -171,6 +183,8 @@
           "low"
           'outbound-thinking
           outgoing
+          'outbound-reasoning-effort
+          (hash-ref outgoing 'reasoning-effort #f)
           'identity-ok
           #t
           'provenance
@@ -257,18 +271,22 @@
        (define provider
          (make-openai-compatible-provider
           (hash 'api-key "loopback-only" 'base-url endpoint 'model (hash-ref fixed-backend 'model))))
+       (define settings (serialize-backend-thinking 'low))
        (define req
          (make-model-request (list (hasheq 'role "user" 'content "hi"))
                              #f
-                             (hasheq 'model
-                                     (hash-ref fixed-backend 'model)
-                                     'thinking
-                                     (serialize-backend-thinking 'low))))
+                             (hash 'model
+                                   (hash-ref fixed-backend 'model)
+                                   'thinking
+                                   (hash-ref settings 'thinking)
+                                   'reasoning-effort
+                                   (hash-ref settings 'reasoning-effort))))
        ;; The body that goes on the wire is the one the adapter serializes.
        (define body (openai-build-request-body req #:stream? #t))
        (set! request-limit?
-             (and (hash-has-key? body 'thinking)
-                  (equal? (hash-ref body 'thinking) (hash-ref fixed-backend 'thinking-field))))
+             (and (equal? (hash-ref body 'thinking #f) (hash-ref fixed-backend 'thinking-field))
+                  (equal? (hash-ref body 'reasoning_effort #f)
+                          (hash-ref fixed-backend 'reasoning-effort-field))))
        (define next (provider-stream provider req))
        (let loop ([usage #f]
                   [text? #f]

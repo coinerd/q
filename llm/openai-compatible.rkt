@@ -292,15 +292,20 @@
         with-max-tokens))
   ;; v1.03.07 W1: opt-in thinking serialization. Nothing is emitted unless a
   ;; caller explicitly supplies the 'thinking setting, so feature-off bodies
-  ;; remain byte-identical to earlier versions. The value is passed through
-  ;; verbatim; the controlled backend pins it in its reviewed manifest.
+  ;; remain byte-identical to earlier versions. Thinking depth is a separate
+  ;; documented top-level field (`reasoning_effort`), not a `thinking.level`
+  ;; member; both are opt-in and passed through verbatim.
   (define with-thinking
     (if (hash-has-key? settings 'thinking)
         (hash-set with-tools 'thinking (hash-ref settings 'thinking))
         with-tools))
+  (define with-reasoning-effort
+    (if (hash-has-key? settings 'reasoning-effort)
+        (hash-set with-thinking 'reasoning_effort (hash-ref settings 'reasoning-effort))
+        with-thinking))
   (if stream?
-      (hash-set with-thinking 'stream_options (hasheq 'include_usage #t))
-      with-thinking))
+      (hash-set with-reasoning-effort 'stream_options (hasheq 'include_usage #t))
+      with-reasoning-effort))
 
 ;; ============================================================
 ;; Response parsing
