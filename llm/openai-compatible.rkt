@@ -290,9 +290,17 @@
     (if (model-request-tools req)
         (hash-set with-max-tokens 'tools (map openai-normalize-tool (model-request-tools req)))
         with-max-tokens))
+  ;; v1.03.07 W1: opt-in thinking serialization. Nothing is emitted unless a
+  ;; caller explicitly supplies the 'thinking setting, so feature-off bodies
+  ;; remain byte-identical to earlier versions. The value is passed through
+  ;; verbatim; the controlled backend pins it in its reviewed manifest.
+  (define with-thinking
+    (if (hash-has-key? settings 'thinking)
+        (hash-set with-tools 'thinking (hash-ref settings 'thinking))
+        with-tools))
   (if stream?
-      (hash-set with-tools 'stream_options (hasheq 'include_usage #t))
-      with-tools))
+      (hash-set with-thinking 'stream_options (hasheq 'include_usage #t))
+      with-thinking))
 
 ;; ============================================================
 ;; Response parsing
