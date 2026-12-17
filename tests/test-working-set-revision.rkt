@@ -2,7 +2,7 @@
 
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
-;; v1.03.06 W2 (#10307): revision-aware working-set invalidation. RED-first:
+;; W2 (#10307): revision-aware working-set invalidation. RED-first:
 ;; opt-in revision fields on the snapshot/restore path. Production retention
 ;; unchanged (revision tracking defaults #f). Evidence: deterministic-fixture;
 ;; no realized model-token savings claimed.

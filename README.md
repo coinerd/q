@@ -3,7 +3,7 @@
 > A local-first, extensible coding agent runtime written in Racket
 
 [![CI](https://github.com/coinerd/q/actions/workflows/ci.yml/badge.svg)](https://github.com/coinerd/q/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.03.05-blue.svg)](https://github.com/coinerd/q)
+[![Version](https://img.shields.io/badge/version-1.03.06-blue.svg)](https://github.com/coinerd/q)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Language](https://img.shields.io/badge/language-Racket-red.svg)](https://racket-lang.org)
 
@@ -209,7 +209,7 @@ bin/q --model gpt-5.4 "write a test"
 ### Verify
 
 ```bash
-bin/q --version            # q version 1.03.05
+bin/q --version            # q version 1.03.06
 raco test tests/           # run the full test suite
 ```
 
@@ -298,7 +298,7 @@ q/
 | Test files | 1786 |
 | Source modules | 1063 |
 | Source lines | 277413 |
-| Test lines | 391578 |
+| Test lines | 391583 |
 | Test assertions | 57020 |
 | Tests passing | 5835+ | `racket scripts/run-tests.rkt` results |
 
@@ -441,6 +441,9 @@ When q executes shell commands on behalf of an LLM, arguments are quoted via `sh
 
 
 
+
+
+**v1.03.06** — User-Visible Changes
 
 **v1.03.05** — User-Visible Changes
 

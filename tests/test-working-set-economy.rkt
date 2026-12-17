@@ -2,7 +2,7 @@
 
 ;; @speed fast  ;; @suite default
 ;; @boundary unit
-;; v1.03.06 W2 (#10307): economy harness deterministic invariants.
+;; W2 (#10307): economy harness deterministic invariants.
 
 (require rackunit
          rackunit/text-ui

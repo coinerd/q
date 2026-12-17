@@ -1,0 +1,11 @@
+Genuine W1-W4 gate evidence for v1.03.06 (milestone #923).
+Source: .planning/VALIDATION-V1.03.06.md (workspace, repo-external) at SHA256
+9f4c248f886402ce9bede69919e78ee0d204ce2894e63cca52e96f5911c43327.
+Baseline cd5374df617ac8a6a922a731bd7ff97f971ba164; reviewed head ec7c85d8a;
+merge 7b3ca485de90d83d133ee6bae41d0aacbb1c9ce6. No fabricated results.
+
+W4 #10309 tool-use guidance
+One [v1.03.06-W4] line in planning-implement-prompt via prompt pins; exactly one occurrence; strip-before-snapshot comparison
+335 chars / 48 words ~= 84 estimated tokens; benefit UNMEASURED
+Prompt-pin suites: retry 14, ergonomics 9/40, planning 98, prompts 38; preflight-derived prompt-pins owner green
+New native tools: ABSTAIN; recognition/equivalence/permission separated

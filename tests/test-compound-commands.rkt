@@ -2,7 +2,7 @@
 
 ;; @speed fast  ;; @suite default
 ;; @boundary integration
-;; v1.03.06 W1 (#10306): compound-command recognition module tests.
+;; W1 (#10306): compound-command recognition module tests.
 ;;
 ;; RED-first: before the module existed these tests could not compile.
 ;; Coverage: family refinement (git/raco subcommands), sed -n/-i semantics,
@@ -89,10 +89,9 @@
                     (hasheq 'by-design-bash 1)))
 
     (test-case "analyze-compound fails closed on unbalanced quotes"
-     (check-equal? (hash-ref (analyze-compound "grep 'unterminated") 'abstained)
-                   'unbalanced-quotes))
+      (check-equal? (hash-ref (analyze-compound "grep 'unterminated") 'abstained) 'unbalanced-quotes))
 
-   (test-case "unknown families abstain to unknown-family"
+    (test-case "unknown families abstain to unknown-family"
       (define cc (hash-ref (analyze-compound "zorp --mystery") 'class-counts))
       (check-equal? (hash-ref cc 'unknown-family) 1))
 

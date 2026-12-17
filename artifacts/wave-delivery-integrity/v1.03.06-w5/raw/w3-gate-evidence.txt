@@ -1,0 +1,12 @@
+Genuine W1-W4 gate evidence for v1.03.06 (milestone #923).
+Source: .planning/VALIDATION-V1.03.06.md (workspace, repo-external) at SHA256
+9f4c248f886402ce9bede69919e78ee0d204ce2894e63cca52e96f5911c43327.
+Baseline cd5374df617ac8a6a922a731bd7ff97f971ba164; reviewed head ec7c85d8a;
+merge 7b3ca485de90d83d133ee6bae41d0aacbb1c9ce6. No fabricated results.
+
+W3 #10308 activation verification
+tests/test-activation-probe.rkt: 6/6 green
+C1-C9 bounded records; six capability states separated; hash + session-config struct explicit-key resolution (A3 offline reconstruction)
+C6 installer abstention: reached=#f observable=none-reachable
+All v1.activation.* defaults #f; no second activation framework
+Evidence class: observational; capability resolution != demonstrated effectiveness

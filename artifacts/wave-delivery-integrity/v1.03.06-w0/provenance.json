@@ -1,0 +1,64 @@
+{
+ "acceptance-criteria-sha256": "91d5aa06ebe8aa66a5d2a32a514eb83c76819f7c420fadb0b8113c6b596f9160",
+ "baseline": "cd5374df617ac8a6a922a731bd7ff97f971ba164",
+ "checks": {
+  "gate-honesty": "G1-G34 preserved; frozen historical verdicts/metrics untouched. Success is workflow conclusion only; skipped checks are not passes. Evidence classes disjoint; no realized savings claimed from replay/fixtures.",
+  "review": "Independent exact-head review APPROVED at ec7c85d8a after one REQUEST_CHANGES cycle for stale derived artifacts. Merge tree equals reviewed tree; post-merge main CI success."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "7b3ca485de90d83d133ee6bae41d0aacbb1c9ce6",
+   "pr": 10311,
+   "pr-ci": "18/18 clean at reviewed head ec7c85d8a (first head 354ded641 REQUEST_CHANGES on stale README metrics + subsystem manifest; regenerated and amended)",
+   "reviewed": "ec7c85d8a"
+  }
+ ],
+ "milestone": 923,
+ "plan": "5f61960956b28e809a54ea945f62c82387994d1a32cb654c1d619db26a485595",
+ "plan-file": ".planning/PLAN-V1.03.06.md (workspace, repo-external)",
+ "recorded-head": "RC-FREEZE-HEAD",
+ "schema": "artifact-provenance-matrix/1",
+ "validation-sha256": "9f4c248f886402ce9bede69919e78ee0d204ce2894e63cca52e96f5911c43327",
+ "version": "1.03.06",
+ "waves": [
+  {
+   "disposition": "Delivered: quote-aware, fail-closed compound-command recognition module; canonical aggregate 717 commands / 34 abstained / 683 analyzed / 530 cd-leading compounds across 25 sessions, byte-identical across runs; explicit unbalanced-quotes abstention test; 15/15 focused tests. Recognition ONLY: no permission/equivalence decision, no historical command executed, no raw text/path emitted. Top-level counts match research Python; composition delta disclosed (Racket canonical).",
+   "issue": 10306,
+   "prs": [
+    10311
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Delivered (opt-in, dormant in production): file-revision FNV-1a over file bytes + revision-aware snapshot/restore kwargs (all default #f) and deterministic economy harness (5 files 2,500; 20/50 files 16 entries/8,000; re-derivation estimate 25,000; evidence class deterministic-fixture). 10 focused tests; six continuity owners green. Production working-set retention unchanged; controlled-real-model adoption bar stands; no realized token savings claimed.",
+   "issue": 10307,
+   "prs": [
+    10311
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Delivered: C1-C9 seam-resolution probe through real v103-session-flag (6/6), six capability states separated, hash and session-config-struct explicit-key resolution (historical A3 reconstructed offline), C6 installer abstention (reached=#f, observable=none-reachable), no second activation framework, no flag/default change. Capability RESOLUTION is not demonstrated effectiveness.",
+   "issue": 10308,
+   "prs": [
+    10311
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Delivered as one recognition-only executor-prompt line via prompt pins (335 chars / 48 words ~= 84 estimated tokens; benefit UNMEASURED); new native tools ABSTAIN; recognition/equivalence/permission permanently separated; deterministic-fixture + observational evidence only.",
+   "issue": 10309,
+   "prs": [
+    10311
+   ],
+   "wave": "W4"
+  },
+  {
+   "disposition": "In progress at RC freeze: pre-registered acceptance criteria + W1-W5 integration battery recorded (VALIDATION-V1.03.06.md); preflight-derived --check 7/7, lint-all clean, qt quick --changed 24 files/243 tests, focused owners green; ./qt default local rehearsal inconclusive at 30 min (CI-owned); independent review APPROVED; protected CI clean at reviewed head and post-merge. Held-out replay deferred/unavailable; controlled-real-model class missing. Publication NOT in scope of #923 (separate authorization).",
+   "issue": 10310,
+   "prs": [],
+   "wave": "W5"
+  }
+ ]
+}
