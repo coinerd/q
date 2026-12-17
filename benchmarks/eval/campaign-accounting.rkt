@@ -30,7 +30,26 @@
          campaign-state
          call-with-campaign-arm
          campaign-totals
-         usage-pair)
+         usage-pair
+         current-live-authorization)
+
+;; v1.03.07 controlled live driver. A live endpoint is reachable only when
+;; this parameter holds a validated, manifest-derived authorization. It is
+;; never set by ordinary q execution, by tests that use loopback, or by a
+;; caller that merely supplies an endpoint string.
+(define current-live-authorization
+  (make-parameter #f
+                  (lambda (v)
+                    (unless (or (not v)
+                                (and (hash? v)
+                                     (string? (hash-ref v 'endpoint #f))
+                                     (string? (hash-ref v 'model #f))
+                                     (string? (hash-ref v 'api-key #f))
+                                     (hash? (hash-ref v 'thinking-field #f))
+                                     (string? (hash-ref v 'reasoning-effort-field #f))
+                                     (string? (hash-ref v 'manifest-sha256 #f))))
+                      (error 'campaign "invalid live authorization"))
+                    v)))
 
 (define model "glm-5.3-flash")
 (define prices (hash model (cons 10 40)))
@@ -205,15 +224,16 @@
 
 ;; Claim once, before setup. A killed or interrupted owner strands its arm;
 ;; a pending physical request holds the entire bound. Never hold a lock over I/O.
-(define (call-with-campaign-arm root arm proc)
+(define (call-with-campaign-arm root arm proc #:expected-phase [expected #f])
   (unless (memq arm '(B T))
     (error 'campaign "unknown arm"))
   (define name (symbol->string arm))
+  (define wanted (or expected (if (eq? arm 'B) "ready" "B-done")))
   (define start (current-inexact-monotonic-milliseconds))
   (define claimed
     (transition! root
                  (lambda (s)
-                   (unless (equal? (hash-ref s 'phase) (if (eq? arm 'B) "ready" "B-done"))
+                   (unless (equal? (hash-ref s 'phase) wanted)
                      (error 'campaign "out of sequence"))
                    (define t (now))
                    (when (and (hash-ref s 'start) (< t (hash-ref s 'end)))
@@ -246,7 +266,19 @@
   (define (dispatch purpose bound cap source #:stream-endpoint [target #f])
     (define wire? (model-request? source))
     (define endpoint (and target (string->immutable-string target)))
-    ;; Only a deterministic loopback peer may take the owned adapter path.
+    ;; A live peer is reachable only with a validated manifest-derived
+    ;; authorization whose endpoint and model match this dispatch exactly.
+    (define live (and wire? (current-live-authorization)))
+    (define loopback?
+      (and endpoint
+           (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$" endpoint)))
+    (define live?
+      (and live
+           endpoint
+           (equal? endpoint (hash-ref live 'endpoint))
+           (equal? model (hash-ref live 'model))))
+    ;; Only a deterministic loopback peer or a validated live peer may take
+    ;; the owned adapter path.
     ;; Hold ALL remaining input, never a component estimate. This is not a
     ;; tokenizer guarantee: a remote account needs a proven bound before use.
     (define totals (and wire? (campaign-totals (campaign-state root) name)))
@@ -266,13 +298,14 @@
                           (memq purpose '(task retry))
                           (positive? in)
                           (positive? out)
-                          endpoint
-                          (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$"
-                                         endpoint)
+                          (or (and loopback? (not live)) (and live? (not loopback?)))
                           (for/and ([(k v) (in-hash (model-request-settings source))])
                             (case k
                               [(model) (equal? v model)]
                               [(max-tokens) (equal? v out)]
+                              [(thinking) (and live? (equal? v (hash-ref live 'thinking-field)))]
+                              [(reasoning-effort)
+                               (and live? (equal? v (hash-ref live 'reasoning-effort-field)))]
                               [else #f])))
                      (and (memq purpose '(task smoke retry verification child recovery))
                           (or (not endpoint)
@@ -284,6 +317,10 @@
     (define (offset-ms)
       (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) start))))
     (define outbound-id #f)
+    ;; Redacted observation of the exact outbound body validated by permit!.
+    ;; This is not a claim about the remote provider's internal effective
+    ;; settings; it is the serialized request identity we can actually prove.
+    (define serialized-settings #f)
     (define (reserve! [size #f])
       (when ticket
         (error 'campaign "duplicate send"))
@@ -310,8 +347,12 @@
                            0
                            'start-ms
                            (offset-ms)
+                           'serialized
+                           serialized-settings
                            'outbound
-                           "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default")
+                           (if live?
+                               "openai-compatible:zai-coding-plan:glm-5.3-flash:stream:low"
+                               "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default"))
                 row))
           (define next (hash-update s 'attempts (lambda (rows) (append rows (list attempt)))))
           (check! next name)
@@ -323,24 +364,56 @@
       (unless (and (equal? url (string-append endpoint "/chat/completions"))
                    (<= (bytes-length bs) in)
                    (for/and ([k (in-hash-keys body)])
-                     (memq k '(model messages tools max_tokens stream stream_options)))
+                     (if live?
+                         (memq k
+                               '(model messages
+                                       tools
+                                       max_tokens
+                                       stream
+                                       stream_options
+                                       thinking
+                                       reasoning_effort))
+                         (memq k '(model messages tools max_tokens stream stream_options))))
                    (equal? (hash-ref body 'model) model)
                    (equal? (hash-ref body 'max_tokens) out)
                    (eq? (hash-ref body 'stream) #t)
-                   (equal? (hash-ref body 'stream_options) (hasheq 'include_usage #t)))
+                   (equal? (hash-ref body 'stream_options) (hasheq 'include_usage #t))
+                   (if live?
+                       (and (equal? (hash-ref body 'thinking #f) (hash-ref live 'thinking-field))
+                            (equal? (hash-ref body 'reasoning_effort #f)
+                                    (hash-ref live 'reasoning-effort-field)))
+                       #t))
         (error 'campaign "unexpected outbound request"))
       (set! outbound-id id)
+      (set! serialized-settings
+            (if live?
+                (hasheq 'model
+                        (hash-ref body 'model)
+                        'thinking
+                        (hash-ref body 'thinking)
+                        'reasoning-effort
+                        (hash-ref body 'reasoning_effort)
+                        'max-tokens
+                        (hash-ref body 'max_tokens))
+                (hasheq 'model (hash-ref body 'model) 'max-tokens (hash-ref body 'max_tokens))))
       (reserve! (bytes-length bs)))
     (unless wire?
       (reserve!))
     (define (thunk)
       (if wire?
-          (provider-stream
-           (make-openai-compatible-provider
-            (hasheq 'api-key "loopback" 'base-url endpoint 'model model 'max-tokens out)
-            #:strict-stream? #t
-            #:before-stream-send permit!)
-           source)
+          (provider-stream (make-openai-compatible-provider (hasheq 'api-key
+                                                                    (if live?
+                                                                        (hash-ref live 'api-key)
+                                                                        "loopback")
+                                                                    'base-url
+                                                                    endpoint
+                                                                    'model
+                                                                    model
+                                                                    'max-tokens
+                                                                    out)
+                                                            #:strict-stream? #t
+                                                            #:before-stream-send permit!)
+                           source)
           (source)))
     (define (record! phase actual disposition reasoning)
       (transition! root

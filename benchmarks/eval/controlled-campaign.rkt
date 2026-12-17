@@ -54,9 +54,9 @@
     (enforce-ceiling! field (hash-ref totals field 0) (hash-ref campaign field))))
 
 (define model "glm-5.3-flash")
-(define cfg
+(define (make-cfg evidence-class)
   (make-controlled-config #:authorized? #t
-                          #:evidence-class 'deterministic-fixture
+                          #:evidence-class evidence-class
                           #:identity
                           (make-controlled-identity #:requested-provider model
                                                     #:effective-provider model
@@ -71,10 +71,20 @@
                                                                #:retries 1
                                                                #:wall-ms 600000)
                           #:tool-set '("read" "edit" "write" "bash")))
+(define cfg (make-cfg 'deterministic-fixture))
 
 ;; Either a fixed script or an owned strict adapter, never a fallback.
-(define (producer dispatch purpose on-request register! endpoint)
+(define (producer dispatch purpose on-request register! endpoint #:settings [settings #f])
   (lambda (spec project _sessions)
+    (define (inject req)
+      (if (and endpoint settings)
+          (struct-copy model-request
+                       req
+                       [settings
+                        (for/fold ([s (or (model-request-settings req) (hasheq))])
+                                  ([(k v) (in-hash settings)])
+                          (hash-set s k v))])
+          req))
     (define script
       (if endpoint
           '()
@@ -103,7 +113,7 @@
       (set! remaining 0)
       (on-request req)
       (begin0 (if endpoint
-                  (dispatch purpose 'remaining 1024 req #:stream-endpoint endpoint)
+                  (dispatch purpose 'remaining 1024 (inject req) #:stream-endpoint endpoint)
                   (dispatch purpose 1024 256 thunk))
         (set! remaining (sub1 prior))))
     (make-provider
@@ -181,15 +191,35 @@
         [("tool") 'tool]
         [else 'other]))
     (hash-update h group (lambda (n) (+ n (size m))))))
-(define (call-with-offline-pair root purpose run #:loopback-port [port #f])
+(define (call-with-offline-pair root
+                                purpose
+                                run
+                                #:loopback-port [port #f]
+                                #:endpoint [target #f]
+                                #:arms [arms '(B T)]
+                                #:settings [settings #f]
+                                #:evidence-class [evidence-class 'deterministic-fixture])
   (when (and port (not (and (eq? purpose 'task) (exact-integer? port) (<= 1 port 65535))))
     (error 'fixture "invalid loopback schedule"))
-  (define endpoint (and port (format "http://127.0.0.1:~a/api/coding/paas/v4" port)))
+  (when (and port target)
+    (error 'fixture "ambiguous peer"))
+  (unless (and (list? arms)
+               (= 2 (length arms))
+               (memq (car arms) '(B T))
+               (memq (cadr arms) '(B T))
+               (not (eq? (car arms) (cadr arms))))
+    (error 'fixture "invalid arm order"))
+  (define endpoint (or target (and port (format "http://127.0.0.1:~a/api/coding/paas/v4" port))))
+  (define cfg (make-cfg evidence-class))
   (define records
-    (for/list ([arm '(B T)])
+    (for/list ([arm arms]
+               [index (in-naturals)])
       (call-with-campaign-arm
        root
        arm
+       #:expected-phase (if (zero? index)
+                            "ready"
+                            (string-append (symbol->string (car arms)) "-done"))
        (lambda (dispatch)
          (parameterize ([current-coding-price-table (hash model (cons 10 40))]
                         [current-request-child-scripts (hasheq)]
@@ -217,7 +247,8 @@
                          (set! assemblies (cons (assembly req) assemblies))
                          (observe req))
                        register!
-                       endpoint))
+                       endpoint
+                       #:settings settings))
            (define raw (run arm cfg make-producer))
            (define state (campaign-state root))
            (define name (symbol->string arm))
@@ -245,7 +276,7 @@
   (hasheq 'version
           2
           'evidence-class
-          "deterministic-fixture"
+          (symbol->string evidence-class)
           'records
           records
           'totals

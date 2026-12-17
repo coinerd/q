@@ -1,0 +1,325 @@
+#lang racket/base
+;; v1.03.07 Stage A controlled live driver.
+;; This module is the ONLY enabled live dispatch path. It never changes
+;; ordinary q defaults, never prices usage, and never authorizes itself:
+;; every physical send is gated by campaign-accounting.rkt plus the
+;; manifest-derived current-live-authorization parameter.
+(require racket/format
+         racket/file
+         racket/list
+         racket/port
+         racket/system
+         racket/string
+         (only-in "../../util/json/checksum.rkt" sha256-file)
+         json
+         (only-in "c1-restart.rkt" run-c1-pair)
+         (only-in "campaign-accounting.rkt"
+                  current-live-authorization
+                  initialize-campaign!
+                  campaign-state
+                  campaign-totals)
+         (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key))
+(provide run-stage-a!
+         validate-manifest!
+         manifest-sha256
+         current-stage-a-head)
+
+(define expected-sha "8af4922817f45c715d083ae4b98ea235972079498dd8fb045489874878e447b7")
+(define expected-base-head "d43a5d0f622cc54108409e7bf73b42e294c21122")
+(define endpoint "https://api.z.ai/api/coding/paas/v4")
+
+;; Test seam only. Production always reads git HEAD; tests may pin the
+;; authorized base head explicitly.
+(define current-stage-a-head (make-parameter #f))
+
+(define (fail code message [detail #f])
+  (error 'v10307-live
+         (format "~a: ~a~a"
+                 code
+                 message
+                 (if detail
+                     (format " (~a)" detail)
+                     ""))))
+
+(define (manifest-sha256 path)
+  (sha256-file path))
+
+(define git-executable (or (find-executable-path "git") "/usr/bin/git"))
+
+(define (git-output . args)
+  (with-output-to-string (lambda ()
+                           (unless (zero? (apply system*/exit-code git-executable args))
+                             (fail 'git-failed "git command failed" args)))))
+
+(define (verify-head-lineage! manifest)
+  (define base (hash-ref manifest 'base_head #f))
+  (unless (equal? base expected-base-head)
+    (fail 'manifest-base-head "unexpected manifest base head" base))
+  (define head (or (current-stage-a-head) (string-trim (git-output "rev-parse" "HEAD"))))
+  (unless (equal? head expected-base-head)
+    ;; The reviewed driver merges on top of the authorized base. Accept any
+    ;; descendant, never an unrelated tree.
+    (unless (zero? (system*/exit-code git-executable
+                                      "merge-base"
+                                      "--is-ancestor"
+                                      expected-base-head
+                                      "HEAD"))
+      (fail 'head-lineage "merged head is not a descendant of authorized base"))))
+
+(define (validate-manifest!
+         [path (build-path (current-directory) ".planning/v10307-research/STAGE-A-MANIFEST.json")])
+  (define sha (manifest-sha256 path))
+  (unless (string=? sha expected-sha)
+    (fail 'manifest-hash "manifest SHA256 mismatch" sha))
+  (define manifest (call-with-input-file path read-json))
+  (unless (equal? (hash-ref manifest 'schema #f) "q-v10307-stage-a-manifest-v3")
+    (fail 'manifest-schema "unexpected manifest schema" (hash-ref manifest 'schema #f)))
+  (unless (equal? (hash-ref manifest 'base_head #f) expected-base-head)
+    (fail 'manifest-base-head "unexpected manifest base head" (hash-ref manifest 'base_head #f)))
+  (verify-head-lineage! manifest)
+  (define auth (hash-ref manifest 'authorization #f))
+  (define terms (and auth (hash-ref auth 'billing_terms #f)))
+  (unless (and (hash? auth)
+               (equal? (hash-ref auth 'scope #f) "stage A only")
+               (equal? (hash-ref auth 'expiry #f) "permanent")
+               (string? (hash-ref auth 'zai_written_confirmation #f))
+               (hash? terms)
+               (equal? (hash-ref terms 'route #f) "zai-coding-plan")
+               (equal? (hash-ref terms 'stage_a_model #f) "glm-5.3-flash")
+               (equal? (hash-ref terms 'overage_confirmation_utc #f) "2026-12-17T21:29:41Z")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "disabled")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "no charging")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "no paid fallback"))
+    (fail 'authorization-terms "manifest authorization terms are insufficient"))
+  (define backend (hash-ref manifest 'backend #f))
+  (unless (and (hash? backend)
+               (equal? (hash-ref backend 'endpoint #f) endpoint)
+               (equal? (hash-ref backend 'model #f) "glm-5.3-flash")
+               (equal? (hash-ref backend 'provider_name #f) "openai-compatible")
+               (equal? (hash-ref backend 'thinking #f) (hasheq 'type "enabled"))
+               (equal? (hash-ref backend 'reasoning_effort #f) "low")
+               (eq? (hash-ref backend 'fallback #f) #f))
+    (fail 'backend-pin "manifest backend pin mismatch"))
+  (define runs (hash-ref manifest 'runs #f))
+  (unless (and (list? runs)
+               (= 4 (length runs))
+               (equal? (map (lambda (r) (string->symbol (format "~a" (hash-ref r 'arm #f)))) runs)
+                       '(B T T B))
+               (for/and ([r (in-list runs)])
+                 (and (equal? (hash-ref r 'comparison #f) "C1")
+                      (equal? (hash-ref r 'workload #f) "W-BF")
+                      (eq? (hash-ref r 'interrupted #f) #t))))
+    (fail 'runs "Stage A run manifest mismatch"))
+  (define caps (hash-ref manifest 'ceilings #f))
+  (unless (and (hash? caps)
+               (equal? (hash-ref caps 'runs #f) 4)
+               (equal? (hash-ref caps 'total_tokens #f) 400000)
+               (equal? (hash-ref caps 'physical_provider_requests #f) 60)
+               (equal? (hash-ref caps 'cumulative_model_time_ms #f) 240000)
+               (equal? (hash-ref caps 'total_elapsed_ms #f) 1800000)
+               (equal? (hash-ref caps 'per_run_tokens #f) 100000)
+               (equal? (hash-ref caps 'per_run_requests #f) 15))
+    (fail 'ceilings "Stage A ceilings mismatch"))
+  (define accounting (hash-ref manifest 'accounting #f))
+  (unless (and (hash? accounting)
+               (eq? (hash-ref accounting 'include_failed_attempts #f) #t)
+               (eq? (hash-ref accounting 'quota_only #f) #t)
+               (eq? (hash-ref accounting 'monetary_calculation #f) #f)
+               (eq? (hash-ref accounting 'paid_fallback #f) #f)
+               (eq? (hash-ref accounting 'extra_usage_purchase #f) #f)
+               (eq? (hash-ref accounting 'model_substitution #f) #f))
+    (fail 'accounting "accounting policy mismatch"))
+  (unless (equal? (hash-ref (hash-ref manifest 'evidence_policy #f) 'allowed_live_class #f)
+                  "controlled-real-model")
+    (fail 'evidence-policy "evidence policy mismatch"))
+  (values manifest sha auth backend))
+
+(define (find-provider-config cfg model)
+  (define providers (hash-ref cfg 'providers #f))
+  (unless (hash? providers)
+    (fail 'config "q config has no providers"))
+  (define matches
+    (for/list ([(name p) (in-hash providers)]
+               #:when (and (hash? p)
+                           (equal? (hash-ref p 'base-url #f) endpoint)
+                           (equal? (hash-ref p 'default-model #f) model)))
+      (cons name p)))
+  (unless (= 1 (length matches))
+    (fail 'config "expected exactly one matching provider config" (length matches)))
+  (cdar matches))
+
+(define (load-live-credential! model)
+  (define config-path (build-path (find-system-path 'home-dir) ".q" "config.json"))
+  (define cfg (call-with-input-file config-path read-json))
+  (define provider-config (find-provider-config cfg model))
+  (define cred (lookup-credential model provider-config #:project-dir (current-directory)))
+  (unless cred
+    (fail 'credential "no subscription credential for fixed backend" model))
+  ;; Kept only inside the live authorization hash; never logged or exported.
+  (credential-api-key cred))
+
+(define (run-wall-ms state)
+  (for/sum ([row (in-list (hash-ref state 'attempts '()))])
+           (define start (hash-ref row 'start-ms #f))
+           (define finish (hash-ref row 'end-ms #f))
+           (if (and (integer? start) (integer? finish) (>= finish start))
+               (- finish start)
+               0)))
+
+(define (state-totals state)
+  (define totals (campaign-totals state))
+  (hasheq 'tokens
+          (+ (hash-ref totals 'input-tokens) (hash-ref totals 'output-tokens))
+          'requests
+          (hash-ref totals 'provider-quota)
+          'wall-ms
+          (run-wall-ms state)
+          'observed-input
+          (hash-ref totals 'observed-input)
+          'observed-output
+          (hash-ref totals 'observed-output)
+          'unresolved-input
+          (hash-ref totals 'unresolved-input)
+          'unresolved-output
+          (hash-ref totals 'unresolved-output)))
+
+(define (check-caps! states caps elapsed-ms)
+  (define totals (map state-totals states))
+  (define sum (lambda (key) (for/sum ([t (in-list totals)]) (hash-ref t key))))
+  (for ([run (in-list totals)])
+    (when (> (hash-ref run 'tokens) (hash-ref caps 'per_run_tokens))
+      (fail 'per-run-tokens "per-run token ceiling exceeded"))
+    (when (> (hash-ref run 'requests) (hash-ref caps 'per_run_requests))
+      (fail 'per-run-requests "per-run request ceiling exceeded")))
+  (when (> (sum 'tokens) (hash-ref caps 'total_tokens))
+    (fail 'total-tokens "cumulative token ceiling exceeded"))
+  (when (> (sum 'requests) (hash-ref caps 'physical_provider_requests))
+    (fail 'total-requests "cumulative request ceiling exceeded"))
+  (when (> (sum 'wall-ms) (hash-ref caps 'cumulative_model_time_ms))
+    (fail 'model-time "cumulative model wall time exceeded"))
+  (when (> elapsed-ms (hash-ref caps 'total_elapsed_ms))
+    (fail 'elapsed "total elapsed ceiling exceeded"))
+  (when (for/or ([t (in-list totals)])
+          (or (positive? (hash-ref t 'unresolved-input)) (positive? (hash-ref t 'unresolved-output))))
+    (fail 'accounting "unresolved attempt accounting"))
+  totals)
+
+(define (observed-serialized states)
+  (append* (for/list ([s (in-list states)])
+             (for/list ([row (in-list (hash-ref s 'attempts '()))]
+                        #:when (hash-ref row 'serialized #f))
+               (hash-ref row 'serialized)))))
+
+(define (verify-serialized! states)
+  (define observations (observed-serialized states))
+  (when (null? observations)
+    (fail 'serialized-identity "no serialized outbound identity observed"))
+  (unless (for/and ([o (in-list observations)])
+            (and (equal? (hash-ref o 'model #f) "glm-5.3-flash")
+                 (equal? (hash-ref o 'thinking #f) (hasheq 'type "enabled"))
+                 (equal? (hash-ref o 'reasoning-effort #f) "low")))
+    (fail 'serialized-identity "outbound identity/thinking mismatch"))
+  observations)
+
+(define (run-stage-a! #:workspace workspace
+                      #:manifest [manifest-path
+                                  (build-path (current-directory)
+                                              ".planning/v10307-research/STAGE-A-MANIFEST.json")])
+  (define-values (manifest sha auth backend) (validate-manifest! manifest-path))
+  (define caps (hash-ref manifest 'ceilings))
+  (define model (hash-ref backend 'model))
+  (define key (load-live-credential! model))
+  (define live-auth
+    (hasheq 'endpoint
+            endpoint
+            'model
+            model
+            'api-key
+            key
+            'thinking-field
+            (hash-ref backend 'thinking)
+            'reasoning-effort-field
+            (hash-ref backend 'reasoning_effort)
+            'manifest-sha256
+            sha))
+  (define started (current-inexact-monotonic-milliseconds))
+  (define states '())
+  (define records '())
+  (define settings
+    (hasheq 'thinking
+            (hash-ref backend 'thinking)
+            'reasoning-effort
+            (hash-ref backend 'reasoning_effort)))
+  (define pairs (list (cons "C1-W-BF-AB-1" '(B T)) (cons "C1-W-BF-BA-2" '(T B))))
+  (with-handlers ([exn:fail? (lambda (e)
+                               (fail 'stage-aborted
+                                     (format "Stage A aborted after ~a runs: ~a"
+                                             (length records)
+                                             (exn-message e))))])
+    (parameterize ([current-live-authorization live-auth])
+      (for ([pair (in-list pairs)])
+        (define workspace-key (car pair))
+        (define arms (cdr pair))
+        (define root (build-path workspace workspace-key))
+        (define sandbox (build-path workspace (string-append workspace-key "-work")))
+        (make-directory* root)
+        (make-directory* sandbox)
+        (initialize-campaign! root)
+        (let ([result (parameterize ([current-directory sandbox])
+                        (run-c1-pair root
+                                     #:endpoint endpoint
+                                     #:arms arms
+                                     #:settings settings
+                                     #:evidence-class 'controlled-real-model))])
+          (set! records
+                (cons (hasheq 'workspace-key workspace-key 'arms arms 'result result) records))
+          (set! states (cons (campaign-state root) states))
+          (check-caps! (reverse states)
+                       caps
+                       (inexact->exact (floor (- (current-inexact-monotonic-milliseconds)
+                                                 started))))))))
+  (define final-states (reverse states))
+  (define serialized (verify-serialized! final-states))
+  (define totals
+    (check-caps! final-states
+                 caps
+                 (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) started)))))
+  (hasheq 'evidence-class
+          "controlled-real-model"
+          'manifest-sha256
+          sha
+          'base-head
+          (hash-ref manifest 'base_head)
+          'runs
+          (reverse records)
+          'ceilings
+          caps
+          'totals
+          totals
+          'serialized-observations
+          serialized
+          'elapsed-ms
+          (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) started)))
+          'accounting-integrity
+          #t))
+
+(module+ main
+  (require racket/cmdline)
+  (define workspace #f)
+  (command-line
+   #:program "q v1.03.07 Stage A controlled live driver"
+   #:once-each [("--workspace") dir "Isolated Stage A workspace root" (set! workspace dir)]
+   #:args ()
+   (unless workspace
+     (fail 'workspace "Stage A requires an isolated --workspace"))
+   (define report (run-stage-a! #:workspace workspace))
+   (define out (build-path workspace "stage-a-report.json"))
+   (call-with-output-file out
+                          #:exists 'truncate/replace
+                          (lambda (o)
+                            (write-json report o)
+                            (newline o)))
+   (displayln (format "Stage A complete: ~a runs, ~a tokens, ~a requests"
+                      (length (hash-ref report 'runs))
+                      (for/sum ([t (in-list (hash-ref report 'totals))]) (hash-ref t 'tokens))
+                      (for/sum ([t (in-list (hash-ref report 'totals))]) (hash-ref t 'requests))))))
