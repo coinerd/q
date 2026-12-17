@@ -400,6 +400,17 @@
                   (check-false (string-contains? section "run all git commands")))
                 (lambda () (cleanup-tmp dir))))
 
+;; v1.03.06 W4 (#10309): ONE bounded recognition-only guidance line. The
+;; snapshot below strips it before comparing with the frozen pre-W4 template,
+;; so any OTHER template drift still fails this test. A pin assertion checks
+;; exactly one occurrence so the line cannot be silently dropped or duplicated.
+(define w10306-w4-guidance-line
+  (string-append "9. [v1.03.06-W4] A read-only `cd <dir> && grep/sed -n/head ...` chain "
+                 "often has an equivalent native read/grep call with an absolute path "
+                 "(+ offset/limit); this only RECOGNIZES that an equivalent exists — "
+                 "per-instance flag/pipe judgment and tool choice stay with you, and "
+                 "productive compound edit/test/verify sequences are unaffected.\n"))
+
 ;; W3 (#10283, current milestone): rule 3 was corrected — planning-read is DENIED in
 ;; author phases (the tool-call-pre hook refused it 8 times in recorded
 ;; sessions while the old prompt line promised it). The snapshot below
@@ -415,10 +426,17 @@
 
 (test-case "snapshot: planning-implement-prompt = pre-W4 template + rule-3 correction + exactly the scratch line"
   (check-equal?
-   (string-replace (string-replace planning-implement-prompt w10303-rule3-new w10303-rule3-old)
-                   scratch-guidance-line
-                   "")
+   (string-replace
+    (string-replace
+     (string-replace planning-implement-prompt w10306-w4-guidance-line "")
+     w10303-rule3-new w10303-rule3-old)
+    scratch-guidance-line
+    "")
    pre-w4-planning-implement-prompt)
+  (check-equal? (length (regexp-match* (regexp-quote w10306-w4-guidance-line)
+                                       planning-implement-prompt))
+                1
+                "v1.03.06-W4 guidance must be exactly one pinned line")
   (check-true (string-contains? planning-implement-prompt w10303-rule3-new)
               "rule 3 must deny planning-read explicitly")
   (check-false (string-contains? planning-implement-prompt "planning-read is allowed")

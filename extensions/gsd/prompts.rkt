@@ -253,6 +253,12 @@
 "
    "
 "
+   "9. [v1.03.06-W4] A read-only `cd <dir> && grep/sed -n/head ...` chain "
+   "often has an equivalent native read/grep call with an absolute path "
+   "(+ offset/limit); this only RECOGNIZES that an equivalent exists — "
+   "per-instance flag/pipe judgment and tool choice stay with you, and "
+   "productive compound edit/test/verify sequences are unaffected.
+"
    "The plan follows. Start implementing immediately.\n"))
 ;; ============================================================
 ;; Exploring prompt
