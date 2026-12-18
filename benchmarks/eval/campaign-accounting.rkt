@@ -2,11 +2,19 @@
 ;; One private, pre-provisioned authority per OFFLINE pair. Not an approval
 ;; mechanism. No implicit initialization, recovery by resetting, or live adapter.
 (require racket/list
+         racket/string
          json
          (only-in "../../llm/provider.rkt" provider-stream)
          (only-in "../../llm/openai-compatible.rkt" make-openai-compatible-provider)
          (only-in "../../llm/model.rkt" model-request? model-request-settings)
          racket/sandbox
+         (only-in "../../llm/provider-errors.rkt"
+                  provider-error?
+                  provider-error-category
+                  provider-error-status-code)
+         (only-in "../../llm/stream.rkt"
+                  exn:fail:network:timeout:stream?
+                  exn:fail:network:peer-closed?)
          (only-in "real-provider.rkt" enforce-ceiling! compute-cost-usd)
          (only-in "coding.rkt" current-coding-price-table)
          (only-in "../../extensions/gsd/supplemental-evidence-authority.rkt"
@@ -54,6 +62,53 @@
 (define model "glm-5.3-flash")
 (define prices (hash model (cons 10 40)))
 (define plan "offline-v2:B,T:110000/4000/12/1/1260000/600000:10/40")
+;; A bounded, redacted failure-stage token. Only fixed allowlisted tokens are
+;; derived from structured provider data or known internal exception messages;
+;; provider text, URLs, ids and frames are never copied into the durable row.
+(define (transport-failure-stage e)
+  ;; Tokens deliberately avoid failure-outcome's reserved substrings
+  ;; (ceiling/deadline/overflow/unbounded) so an infrastructure failure is
+  ;; never reclassified as budget exhaustion by its stage annotation.
+  (define (http-stage status)
+    (cond
+      [(memv status '(401 403)) "http-auth"]
+      [(= status 429) "http-rate-limit"]
+      [(= status 413) "http-context-too-large"]
+      [(= status 400) "http-bad-request"]
+      [(and (integer? status) (>= status 500)) "http-server"]
+      [else "http-other"]))
+  (define (category-stage category)
+    (case category
+      [(auth) "provider-auth"]
+      [(rate-limit) "provider-rate-limit"]
+      [(server server-error) "provider-server"]
+      [(timeout) "provider-timeout"]
+      [(network) "provider-network"]
+      [(bad-request) "provider-bad-request"]
+      [(context-overflow) "provider-context-too-large"]
+      [else "provider-other"]))
+  (define (status-rejection? m)
+    (and m (string-contains? m "unexpected status")))
+  (cond
+    [(provider-error? e)
+     (define status (provider-error-status-code e))
+     (define m (and (exn:fail? e) (exn-message e)))
+     (cond
+       [status (http-stage status)]
+       [(status-rejection? m) "http-status-rejected"]
+       [else (category-stage (provider-error-category e))])]
+    [(exn:fail:network:timeout:stream? e) "network-timeout"]
+    [(exn:fail:network:peer-closed? e) "network-peer-closed"]
+    [else
+     (define m (exn-message e))
+     (cond
+       [(status-rejection? m) "http-status-rejected"]
+       [(string-contains? m "incomplete stream") "stream-incomplete"]
+       [(string-contains? m "ambiguous stream") "stream-ambiguous"]
+       [(string-contains? m "unaccounted reasoning") "stream-unaccounted-reasoning"]
+       [(string-contains? m "unexpected tool batch") "stream-unexpected-tool-batch"]
+       [(string-contains? m "time budget") "time-expired"]
+       [else "unclassified"])]))
 (define (now)
   (inexact->exact (floor (current-inexact-milliseconds))))
 (define (locked root f)
@@ -423,7 +478,7 @@
                                                             #:before-stream-send permit!)
                            source)
           (source)))
-    (define (record! phase actual disposition reasoning)
+    (define (record! phase actual disposition reasoning [stage #f])
       (transition! root
                    (lambda (s)
                      (unless (equal? ticket s)
@@ -437,14 +492,18 @@
                        (if disposition
                            (hash-set row 'identity-disposition disposition)
                            row))
+                     (define staged
+                       (if stage
+                           (hash-set identified 'failure-stage stage)
+                           identified))
                      (define final
                        (if reasoning
-                           (hash-set identified 'reasoning-tokens reasoning)
-                           identified))
+                           (hash-set staged 'reasoning-tokens reasoning)
+                           staged))
                      (hash-set* s 'attempts (append (drop-right rows 1) (list final)) 'phase phase)))
       (set-box! settled? #t))
     (define (reject! status)
-      (record! "invalid" #f status #f)
+      (record! "invalid" #f status #f (string-append "identity-" status))
       (error 'campaign "invalid stream identity"))
     ;; A transport failure after reservation must settle the durable row with
     ;; an explicit disposition. Otherwise the session loop converts it into a
@@ -453,7 +512,7 @@
     (define (settle-transport-failure! e)
       (when (and ticket (not (unbox settled?)))
         (with-handlers ([exn:fail? void])
-          (record! "invalid" #f "infrastructure-failure" #f)))
+          (record! "invalid" #f "infrastructure-failure" #f (transport-failure-stage e))))
       (raise e))
     (define-values (response usage)
       (with-handlers ([exn:fail? settle-transport-failure!])
