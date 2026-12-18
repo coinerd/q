@@ -319,6 +319,7 @@
                                    (positive? out))))))
       (error 'campaign "unbounded request"))
     (define ticket #f)
+    (define settled? (box #f))
     (define (offset-ms)
       (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) start))))
     (define outbound-id #f)
@@ -440,19 +441,30 @@
                        (if reasoning
                            (hash-set identified 'reasoning-tokens reasoning)
                            identified))
-                     (hash-set* s 'attempts (append (drop-right rows 1) (list final)) 'phase phase))))
+                     (hash-set* s 'attempts (append (drop-right rows 1) (list final)) 'phase phase)))
+      (set-box! settled? #t))
     (define (reject! status)
       (record! "invalid" #f status #f)
       (error 'campaign "invalid stream identity"))
+    ;; A transport failure after reservation must settle the durable row with
+    ;; an explicit disposition. Otherwise the session loop converts it into a
+    ;; generic error and the harness later reports only missing resumption
+    ;; evidence, hiding the real fault and stranding the reservation.
+    (define (settle-transport-failure! e)
+      (when (and ticket (not (unbox settled?)))
+        (with-handlers ([exn:fail? void])
+          (record! "invalid" #f "infrastructure-failure" #f)))
+      (raise e))
     (define-values (response usage)
-      (bounded (min 60 (remaining))
-               (if endpoint
-                   (lambda ()
-                     (define next (thunk))
-                     (unless ticket
-                       (error 'campaign "missing send permit"))
-                     (consume-stream next endpoint out reject! outbound-id))
-                   thunk)))
+      (with-handlers ([exn:fail? settle-transport-failure!])
+        (bounded (min 60 (remaining))
+                 (if endpoint
+                     (lambda ()
+                       (define next (thunk))
+                       (unless ticket
+                         (error 'campaign "missing send permit"))
+                       (consume-stream next endpoint out reject! outbound-id))
+                     thunk))))
     (define actual (usage-pair usage))
     (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
     (define details (hash-ref usage 'completion_tokens_details #f))

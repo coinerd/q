@@ -6,6 +6,7 @@
          racket/string
          racket/bytes
          "controlled-campaign.rkt"
+         (only-in "campaign-accounting.rkt" campaign-state)
          "real-provider.rkt"
          "behavioral-oracle.rkt"
          "economy.rkt"
@@ -109,7 +110,8 @@
     [(or (string-contains? message "stream")
          (string-contains? message "identity")
          (string-contains? message "auth")
-         (string-contains? message "network"))
+         (string-contains? message "network")
+         (string-contains? message "infrastructure"))
      'infrastructure-failure]
     [else 'invalid-experimental-evidence]))
 (require racket/set
@@ -363,6 +365,20 @@
                                       #:keep-dirs? #t
                                       #:prompt-seconds (and wire? 300)
                                       #:interrupt-when (and progress-interrupt? progress?)))))
+          ;; A settled transport failure is the fault. It must be reported
+          ;; before the resumption proof, which otherwise mislabels it as
+          ;; missing evidence and hides the provider-level cause.
+          (define failed-rows
+            (for/list ([row (in-list (hash-ref (campaign-state root) 'attempts '()))]
+                       #:when
+                       (and (equal? (symbol->string arm) (hash-ref row 'arm #f))
+                            (member (hash-ref row 'identity-disposition #f)
+                                    '("infrastructure-failure" "conflict" "mismatch" "unavailable"))))
+              row))
+          (when (pair? failed-rows)
+            (error 'c1
+                   "provider infrastructure failure: ~a"
+                   (hash-ref (car failed-rows) 'identity-disposition)))
           (require-proof
            (and restored?
                 (if wire?
