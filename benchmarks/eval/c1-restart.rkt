@@ -46,7 +46,38 @@
                 (list (behavior-prompt 'parser) (behavior-prompt 'renderer))
                 #t
                 #f
-                "Stage two."
+                #f
+                0))
+;; Live/wire tasks are goal-directed, not scripted. The prompts name only
+;; operations the harness actually permits; they never mention the capability
+;; under test or the checkpoint produced by session restoration.
+(define wire-parser-prompt
+  (string-append (behavior-prompt 'parser)
+                 " Work only in the current project directory. The only available tools are"
+                 " read and write. Use write to create parse.rkt as a complete Racket module;"
+                 " read is available if you need to inspect it. Do not use a shell, an edit"
+                 " tool, delegation, or any path outside the project. Any correct"
+                 " implementation is acceptable; reply when you are finished."))
+(define wire-render-prompt
+  (string-append (behavior-prompt 'renderer)
+                 " Work only in the current project directory. The only available tools are"
+                 " read and write. Keep parse.rkt intact and use write to create render.rkt as"
+                 " a complete Racket module. Do not use a shell, an edit tool, delegation, or"
+                 " any path outside the project. Any correct implementation is acceptable;"
+                 " reply when you are finished."))
+(define wire-spec
+  (mission-spec 'c1-restart
+                "C1 interrupted integration (autonomous)"
+                12
+                #f
+                (lambda (dir)
+                  (unless (null? (directory-list dir))
+                    (error 'fixture "dirty seed")))
+                (lambda (_dir) '())
+                (list wire-parser-prompt wire-render-prompt)
+                #t
+                #f
+                #f
                 0))
 (define (require-proof value reason)
   (unless value
@@ -54,6 +85,26 @@
 (define (bytes-prefix? bs prefix)
   (and (>= (bytes-length bs) (bytes-length prefix))
        (bytes=? prefix (subbytes bs 0 (bytes-length prefix)))))
+(define (parser-passed? dir)
+  (define outcomes (behavioral-results 'parser dir))
+  (and (pair? outcomes)
+       (for/and ([r (in-list outcomes)])
+         (hash-ref r 'ok? #f))))
+(define (failure-outcome message)
+  (cond
+    [(or (string-contains? message "ceiling")
+         (string-contains? message "deadline")
+         (string-contains? message "overflow")
+         (string-contains? message "unbounded"))
+     'budget-exhaustion]
+    [(or (string-contains? message "denied") (string-contains? message "permission"))
+     'tool-policy-refusal]
+    [(or (string-contains? message "stream")
+         (string-contains? message "identity")
+         (string-contains? message "auth")
+         (string-contains? message "network"))
+     'infrastructure-failure]
+    [else 'invalid-experimental-evidence]))
 (require racket/set
          (only-in "../../tools/registry.rkt" tool-names unregister-tool!)
          (only-in "../../tools/permission-gate.rkt" make-default-permission-config))
@@ -62,11 +113,15 @@
                      #:endpoint [target #f]
                      #:arms [arms '(B T)]
                      #:settings [settings #f]
-                     #:evidence-class [evidence-class 'deterministic-fixture])
+                     #:evidence-class [evidence-class 'deterministic-fixture]
+                     #:progress-interrupt? [progress-interrupt? #f]
+                     #:outcome-box [outcome-box #f])
   (define previous-id #f)
   (define previous-dir #f)
   (define schemas #f)
   (define wire? (or port target))
+  (define active-spec (if target wire-spec spec))
+  (define wire-tools '("read" "write"))
   (call-with-offline-pair
    root
    'task
@@ -101,6 +156,7 @@
        (if wire?
            (struct-copy controlled-config
                         cfg
+                        [tool-set wire-tools]
                         [flags '(bounded-r)]
                         [permission-config
                          (make-default-permission-config #:auto-approved (set)
@@ -235,99 +291,140 @@
                              (for/and ([c checks])
                                (not (eq? (hash-ref c 'result) 'unavailable))))
                         'stage-authority)))
+     ;; Interrupt only after the independent oracle verifies partial progress.
+     ;; The production runner still owns close-session!/open-session restoration.
+     (define (progress? project _session index _final _calls)
+       (and progress-interrupt? (zero? index) (parser-passed? project)))
      (define factory
        (make-controlled-provider-factory effective (make-producer request) #:dirs-box dirs))
      (define guard
        (if wire?
-           (make-security-guard (current-security-guard)
-                                void
-                                (lambda (_who host dest mode)
-                                  (unless (and (eq? mode 'client)
-                                               (if target
-                                                   (and (equal? host "api.z.ai") (equal? dest 443))
-                                                   (and (equal? host "127.0.0.1")
-                                                        (equal? dest port))))
-                                    (error 'fixture "egress denied"))))
+           (make-security-guard
+            (current-security-guard)
+            void
+            (lambda (_who host dest mode)
+              (define loopback-port
+                (and
+                 target
+                 (let ([m (regexp-match #px"^http://127[.]0[.]0[.]1:([0-9]{1,5})/api/coding/paas/v4$"
+                                        target)])
+                   (and m (string->number (cadr m))))))
+              (unless (and
+                       (eq? mode 'client)
+                       (cond
+                         [(not target) (and (equal? host "127.0.0.1") (equal? dest port))]
+                         [loopback-port (and (equal? host "127.0.0.1") (equal? dest loopback-port))]
+                         [else (and (equal? host "api.z.ai") (equal? dest 443))]))
+                (error 'fixture "egress denied"))))
            (current-security-guard)))
-     (dynamic-wind
-      void
-      (lambda ()
-        (define-values (metrics project sessions runtimes)
-          (parameterize ([current-provider-factory factory]
-                         [current-mission-boundary boundary]
-                         [current-mission-retry (lambda (r)
-                                                  (when (< (length retries) 17)
-                                                    (set! retries (cons r retries))))]
-                         [current-security-guard guard]
-                         [current-environment-variables (if wire?
-                                                            (make-environment-variables)
-                                                            (current-environment-variables))]
-                         [current-committed-tool-observer track])
-            (run-mission/checkout spec 0 #:keep-dirs? #t #:prompt-seconds (and wire? 300))))
-        (require-proof
-         (and restored?
-              (if wire?
-                  (and (positive? resumed-requests) (<= 2 (hash-ref metrics 'provider-calls) 12))
-                  (and (= resumed-requests 2) (= 4 (hash-ref metrics 'provider-calls)))))
-         'resumption)
-        (require-proof history? 'prior-contract)
-        (require-proof (eq? arrived? enabled?) 'checkpoint-delivery)
-        (require-proof (bytes-prefix? (file->bytes (session-log-path-for session)) prefix)
-                       'append-only)
-        (check! project 'parser)
-        (check! project 'renderer)
-        (define economy (report checks (reverse retries)))
-        (define operations (length (hash-ref economy 'operations)))
-        (require-proof (if wire?
-                           (and (= approved operations)
-                                (= (+ approved denied) (hash-ref metrics 'tool-count))
-                                (<= (+ approved denied) 64))
-                           (= 2 operations (hash-ref metrics 'tool-count)))
-                       'tool-coverage)
-        (define fresh-events (load-task-ledger-events (agent-session-session-dir session)))
-        (require-proof (if enabled?
-                           (and (> (length fresh-events) (length durable))
-                                (equal? durable (take fresh-events (length durable))))
-                           (null? fresh-events))
-                       'ledger-continuation)
-        (hash-set* (if wire?
-                       (hasheq 'checks
-                               (reverse check-rows)
-                               'denied
-                               denied
-                               'completed-streams
-                               (hash-ref metrics 'provider-calls)
-                               'observed-input
-                               (hash-ref metrics 'provider-input-tokens)
-                               'observed-output
-                               (hash-ref metrics 'provider-output-tokens))
-                       (hasheq))
-                   'task
-                   "c1-restart-v2"
-                   'stage-one-passed
-                   (hash-ref (first checks) 'ok?)
-                   'prior-artifact-retained
-                   (and prior-parser (equal? prior-parser (parser-revision project)))
-                   'post-restart-reads
-                   reads
-                   'post-restart-rewrites
-                   rewrites
-                   'economy
-                   economy
-                   'restored
-                   restored?
-                   'history-contract
-                   history?
-                   'checkpoint-arrived
-                   arrived?
-                   'ledger-events
-                   (length durable)
-                   'c1-exercised
-                   (and arrived? (pair? durable))
-                   'verified
-                   (andmap (lambda (r) (hash-ref r 'ok?)) checks)))
-      (lambda ()
-        (when session
-          (close-session! session))
-        (when (unbox dirs)
-          (remove-mission-dirs (car (unbox dirs)) (cdr (unbox dirs)))))))))
+     (with-handlers ([exn:fail? (lambda (e)
+                                  (when outcome-box
+                                    (set-box! outcome-box
+                                              (if (positive? denied)
+                                                  'tool-policy-refusal
+                                                  (failure-outcome (exn-message e)))))
+                                  (raise e))])
+       (dynamic-wind
+        void
+        (lambda ()
+          (define-values (metrics project sessions runtimes)
+            (with-handlers ([exn:fail? (lambda (e)
+                                         (when outcome-box
+                                           (set-box! outcome-box
+                                                     (if (positive? denied)
+                                                         'tool-policy-refusal
+                                                         (failure-outcome (exn-message e)))))
+                                         (raise e))])
+              (parameterize ([current-provider-factory factory]
+                             [current-mission-boundary boundary]
+                             [current-mission-retry (lambda (r)
+                                                      (when (< (length retries) 17)
+                                                        (set! retries (cons r retries))))]
+                             [current-security-guard guard]
+                             [current-environment-variables (if wire?
+                                                                (make-environment-variables)
+                                                                (current-environment-variables))]
+                             [current-committed-tool-observer track])
+                (run-mission/checkout active-spec
+                                      0
+                                      #:keep-dirs? #t
+                                      #:prompt-seconds (and wire? 300)
+                                      #:interrupt-when (and progress-interrupt? progress?)))))
+          (require-proof
+           (and restored?
+                (if wire?
+                    (and (positive? resumed-requests) (<= 2 (hash-ref metrics 'provider-calls) 12))
+                    (and (= resumed-requests 2) (= 4 (hash-ref metrics 'provider-calls)))))
+           'resumption)
+          (require-proof history? 'prior-contract)
+          (require-proof (eq? arrived? enabled?) 'checkpoint-delivery)
+          (require-proof (bytes-prefix? (file->bytes (session-log-path-for session)) prefix)
+                         'append-only)
+          (check! project 'parser)
+          (check! project 'renderer)
+          (define economy (report checks (reverse retries)))
+          (define operations (length (hash-ref economy 'operations)))
+          (require-proof (if wire?
+                             (and (= approved operations)
+                                  (= (+ approved denied) (hash-ref metrics 'tool-count))
+                                  (<= (+ approved denied) 64))
+                             (= 2 operations (hash-ref metrics 'tool-count)))
+                         'tool-coverage)
+          (define verification-ok? (andmap (lambda (r) (hash-ref r 'ok?)) checks))
+          (define task-complete?
+            (and verification-ok? prior-parser (equal? prior-parser (parser-revision project))))
+          (define c1-exercised? (and arrived? (pair? durable)))
+          (define outcome
+            (cond
+              [(not task-complete?) (if (positive? denied) 'tool-policy-refusal 'task-failure)]
+              [(not (eq? arrived? enabled?)) 'missing-capability-exercise]
+              [else 'verified-task-completion]))
+          (define fresh-events (load-task-ledger-events (agent-session-session-dir session)))
+          (require-proof (if enabled?
+                             (and (> (length fresh-events) (length durable))
+                                  (equal? durable (take fresh-events (length durable))))
+                             (null? fresh-events))
+                         'ledger-continuation)
+          (hash-set* (if wire?
+                         (hasheq 'checks
+                                 (reverse check-rows)
+                                 'denied
+                                 denied
+                                 'completed-streams
+                                 (hash-ref metrics 'provider-calls)
+                                 'observed-input
+                                 (hash-ref metrics 'provider-input-tokens)
+                                 'observed-output
+                                 (hash-ref metrics 'provider-output-tokens))
+                         (hasheq))
+                     'task
+                     "c1-restart-v2"
+                     'stage-one-passed
+                     (hash-ref (first checks) 'ok?)
+                     'prior-artifact-retained
+                     (and prior-parser (equal? prior-parser (parser-revision project)))
+                     'post-restart-reads
+                     reads
+                     'post-restart-rewrites
+                     rewrites
+                     'economy
+                     economy
+                     'restored
+                     restored?
+                     'history-contract
+                     history?
+                     'checkpoint-arrived
+                     arrived?
+                     'ledger-events
+                     (length durable)
+                     'c1-exercised
+                     c1-exercised?
+                     'outcome
+                     (symbol->string outcome)
+                     'verified
+                     (eq? outcome 'verified-task-completion)))
+        (lambda ()
+          (when session
+            (close-session! session))
+          (when (unbox dirs)
+            (remove-mission-dirs (car (unbox dirs)) (cdr (unbox dirs))))))))))

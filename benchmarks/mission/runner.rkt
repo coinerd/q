@@ -53,7 +53,9 @@
           [run-mission (->* (mission-spec? exact-nonnegative-integer?) (#:keep-dirs? boolean?) hash?)]
           [run-mission/checkout
            (->* (mission-spec? exact-nonnegative-integer?)
-                (#:keep-dirs? boolean? #:prompt-seconds (or/c #f exact-positive-integer?))
+                (#:keep-dirs? boolean?
+                              #:prompt-seconds (or/c #f exact-positive-integer?)
+                              #:interrupt-when (or/c #f procedure?))
                 (values hash? path? path? (listof any/c)))]
           [remove-mission-dirs (-> path-string? path-string? void?)]
           [aggregate-workload (->* ((listof hash?)) (#:rounds exact-nonnegative-integer?) hash?)]
@@ -371,7 +373,11 @@
 ;; the returned handles are dead; with #t the caller owns cleanup
 ;; (close-session! per runtime + remove-mission-dirs).
 (require (only-in racket/sandbox call-with-limits))
-(define (run-mission/checkout spec round #:keep-dirs? [keep-dirs? #f] #:prompt-seconds [seconds #f])
+(define (run-mission/checkout spec
+                              round
+                              #:keep-dirs? [keep-dirs? #f]
+                              #:prompt-seconds [seconds #f]
+                              #:interrupt-when [interrupt-when #f])
   (define name (mission-spec-name spec))
   (define-values (project sessions) (make-temp-mission-dirs))
   ((mission-spec-setup spec) project)
@@ -412,6 +418,7 @@
   ;; Run prompts round-robin across runtimes; concurrent missions interleave
   ;; prompts on independent sessions, everything else runs on runtime 0.
   (define final-texts '())
+  (define restarted? (box #f))
   (for ([prompt (in-list prompts)]
         [pi (in-naturals)])
     (define rtd (list-ref runtimes (modulo pi concurrent)))
@@ -426,8 +433,23 @@
             (run!))))
     (define p-end (current-inexact-milliseconds))
     (set! final-texts (cons (extract-result-text result) final-texts))
-    ;; Resume workloads close and reopen the session between prompt halves.
-    (when (and resume? (= pi (sub1 half)))
+    ;; Resume workloads close and reopen the session once. Without an
+    ;; explicit callback the historical fixed half-point is preserved.
+    ;; With a callback, interruption is driven by independently verified
+    ;; partial progress rather than a scripted tool sequence.
+    (define resume-now
+      (and resume?
+           (not (unbox restarted?))
+           (if interrupt-when
+               (interrupt-when project
+                               (runtime-rt-session (hash-ref (unbox rtd) 'rt))
+                               pi
+                               result
+                               (length (provider-accounting-records (hash-ref (unbox rtd)
+                                                                              'provider))))
+               (= pi (sub1 half)))))
+    (when resume-now
+      (set-box! restarted? #t)
       (define rt-cur (hash-ref (unbox rtd) 'rt))
       (close-session! (runtime-rt-session rt-cur))
       (define r-start (current-inexact-milliseconds))

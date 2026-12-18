@@ -22,15 +22,21 @@
 (provide run-stage-a!
          validate-manifest!
          manifest-sha256
-         current-stage-a-head)
+         current-stage-a-head
+         current-stage-a-peer
+         current-stage-a-evidence)
 
-(define expected-sha "8af4922817f45c715d083ae4b98ea235972079498dd8fb045489874878e447b7")
-(define expected-base-head "d43a5d0f622cc54108409e7bf73b42e294c21122")
+(define expected-sha "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a")
+(define expected-base-head "e8afc91c091da6c770c66b52fd678f05b51c3227")
 (define endpoint "https://api.z.ai/api/coding/paas/v4")
 
-;; Test seam only. Production always reads git HEAD; tests may pin the
-;; authorized base head explicitly.
+;; Test seams only. Production always reads git HEAD, the fixed endpoint and
+;; the fixed evidence class; tests may pin the head and a loopback peer.
+;; A non-#f peer never loads a credential and can only emit
+;; deterministic-fixture evidence.
 (define current-stage-a-head (make-parameter #f))
+(define current-stage-a-peer (make-parameter #f))
+(define current-stage-a-evidence (make-parameter #f))
 
 (define (fail code message [detail #f])
   (error 'v10307-live
@@ -72,7 +78,7 @@
   (unless (string=? sha expected-sha)
     (fail 'manifest-hash "manifest SHA256 mismatch" sha))
   (define manifest (call-with-input-file path read-json))
-  (unless (equal? (hash-ref manifest 'schema #f) "q-v10307-stage-a-manifest-v3")
+  (unless (equal? (hash-ref manifest 'schema #f) "q-v10307-stage-a-manifest-v4")
     (fail 'manifest-schema "unexpected manifest schema" (hash-ref manifest 'schema #f)))
   (unless (equal? (hash-ref manifest 'base_head #f) expected-base-head)
     (fail 'manifest-base-head "unexpected manifest base head" (hash-ref manifest 'base_head #f)))
@@ -80,8 +86,9 @@
   (define auth (hash-ref manifest 'authorization #f))
   (define terms (and auth (hash-ref auth 'billing_terms #f)))
   (unless (and (hash? auth)
-               (equal? (hash-ref auth 'scope #f) "stage A only")
-               (equal? (hash-ref auth 'expiry #f) "permanent")
+               (equal? (hash-ref auth 'prior_scope #f) "stage A only")
+               (equal? (hash-ref auth 'prior_expiry #f) "permanent")
+               (boolean? (hash-ref auth 'renewal_required #f))
                (string? (hash-ref auth 'zai_written_confirmation #f))
                (hash? terms)
                (equal? (hash-ref terms 'route #f) "zai-coding-plan")
@@ -113,8 +120,8 @@
   (define caps (hash-ref manifest 'ceilings #f))
   (unless (and (hash? caps)
                (equal? (hash-ref caps 'runs #f) 4)
-               (equal? (hash-ref caps 'total_tokens #f) 400000)
-               (equal? (hash-ref caps 'physical_provider_requests #f) 60)
+               (equal? (hash-ref caps 'total_tokens #f) 399012)
+               (equal? (hash-ref caps 'physical_provider_requests #f) 48)
                (equal? (hash-ref caps 'cumulative_model_time_ms #f) 240000)
                (equal? (hash-ref caps 'total_elapsed_ms #f) 1800000)
                (equal? (hash-ref caps 'per_run_tokens #f) 100000)
@@ -127,8 +134,17 @@
                (eq? (hash-ref accounting 'monetary_calculation #f) #f)
                (eq? (hash-ref accounting 'paid_fallback #f) #f)
                (eq? (hash-ref accounting 'extra_usage_purchase #f) #f)
-               (eq? (hash-ref accounting 'model_substitution #f) #f))
+               (eq? (hash-ref accounting 'model_substitution #f) #f)
+               (eq? (hash-ref accounting 'prior_consumption_separately #f) #t))
     (fail 'accounting "accounting policy mismatch"))
+  (define prior (hash-ref manifest 'prior_consumption #f))
+  (unless (and (hash? prior)
+               (eq? (hash-ref prior 'separate_accounting #f) #t)
+               (eq? (hash-ref prior 'reconciliation_required_before_dispatch #f) #t)
+               (equal? (hash-ref prior 'physical_requests #f) 12)
+               (equal? (hash-ref prior 'observed_tokens #f) 988)
+               (equal? (hash-ref prior 'unresolved_harness_rows #f) 6))
+    (fail 'prior-consumption "prior consumption is not separately accounted"))
   (unless (equal? (hash-ref (hash-ref manifest 'evidence_policy #f) 'allowed_live_class #f)
                   "controlled-real-model")
     (fail 'evidence-policy "evidence policy mismatch"))
@@ -228,14 +244,29 @@
   (define-values (manifest sha auth backend) (validate-manifest! manifest-path))
   (define caps (hash-ref manifest 'ceilings))
   (define model (hash-ref backend 'model))
-  (define key (load-live-credential! model))
+  (define peer (current-stage-a-peer))
+  (define simulated? (and peer #t))
+  (define evidence
+    (or (current-stage-a-evidence) (if simulated? 'deterministic-fixture 'controlled-real-model)))
+  (when (and (hash-ref (hash-ref manifest 'authorization) 'renewal_required #f) (not simulated?))
+    (fail 'authorization-required "manifest v4 is a draft; renewed owner authorization is required"))
+  (when (and peer
+             (not (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$" peer)))
+    (fail 'simulation-peer "loopback simulation peer must be a localhost endpoint" peer))
+  (define target (or peer endpoint))
+  (define key
+    (if simulated?
+        "loopback"
+        (load-live-credential! model)))
   (define live-auth
     (hasheq 'endpoint
-            endpoint
+            target
             'model
             model
             'api-key
             key
+            'simulation?
+            simulated?
             'thinking-field
             (hash-ref backend 'thinking)
             'reasoning-effort-field
@@ -263,16 +294,32 @@
         (define root (build-path workspace workspace-key))
         (define sandbox (build-path workspace (string-append workspace-key "-work")))
         (make-directory* root)
+        (file-or-directory-permissions root #o700)
         (make-directory* sandbox)
+        (file-or-directory-permissions sandbox #o700)
         (initialize-campaign! root)
+        (define outcome-box (box #f))
         (let ([result (parameterize ([current-directory sandbox])
                         (run-c1-pair root
-                                     #:endpoint endpoint
+                                     #:endpoint target
                                      #:arms arms
                                      #:settings settings
-                                     #:evidence-class 'controlled-real-model))])
+                                     #:evidence-class evidence
+                                     #:progress-interrupt? #t
+                                     #:outcome-box outcome-box))])
+          (for ([r (in-list (hash-ref result 'records '()))]
+                #:unless (equal? (hash-ref r 'outcome #f) "verified-task-completion"))
+            (fail 'outcome "Stage A run did not verify task completion" (hash-ref r 'outcome #f)))
           (set! records
-                (cons (hasheq 'workspace-key workspace-key 'arms arms 'result result) records))
+                (cons (hasheq 'workspace-key
+                              workspace-key
+                              'arms
+                              arms
+                              'outcome-box
+                              (let ([v (unbox outcome-box)]) (and v (symbol->string v)))
+                              'result
+                              result)
+                      records))
           (set! states (cons (campaign-state root) states))
           (check-caps! (reverse states)
                        caps
@@ -285,7 +332,7 @@
                  caps
                  (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) started)))))
   (hasheq 'evidence-class
-          "controlled-real-model"
+          (symbol->string evidence)
           'manifest-sha256
           sha
           'base-head
