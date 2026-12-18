@@ -246,8 +246,15 @@
   (define model (hash-ref backend 'model))
   (define peer (current-stage-a-peer))
   (define simulated? (and peer #t))
-  (define evidence
-    (or (current-stage-a-evidence) (if simulated? 'deterministic-fixture 'controlled-real-model)))
+  ;; Evidence class is derived from the transport, never trusted from a test
+  ;; override. A loopback simulation cannot assert real-model evidence.
+  (define requested-evidence (current-stage-a-evidence))
+  (define evidence (if simulated? 'deterministic-fixture 'controlled-real-model))
+  (when (and requested-evidence (not (eq? requested-evidence evidence)))
+    (fail 'evidence-class
+          "evidence override contradicts the dispatch transport"
+          requested-evidence
+          evidence))
   (when (and (hash-ref (hash-ref manifest 'authorization) 'renewal_required #f) (not simulated?))
     (fail 'authorization-required "manifest v4 is a draft; renewed owner authorization is required"))
   (when (and peer

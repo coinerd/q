@@ -19,7 +19,8 @@
          "../../runtime/task-memory/types.rkt"
          (only-in "../../util/message/message.rkt" message-content)
          (only-in "../../util/content/content-parts.rkt" text-part-text))
-(provide run-c1-pair)
+(provide run-c1-pair
+         failure-outcome)
 
 (define parser
   (string-append
@@ -92,6 +93,8 @@
          (hash-ref r 'ok? #f))))
 (define (failure-outcome message)
   (cond
+    [(string-contains? message "missing-capability-exercise") 'missing-capability-exercise]
+    [(string-contains? message "task-failure") 'task-failure]
     [(or (string-contains? message "ceiling")
          (string-contains? message "deadline")
          (string-contains? message "overflow")
@@ -357,7 +360,6 @@
                     (and (= resumed-requests 2) (= 4 (hash-ref metrics 'provider-calls)))))
            'resumption)
           (require-proof history? 'prior-contract)
-          (require-proof (eq? arrived? enabled?) 'checkpoint-delivery)
           (require-proof (bytes-prefix? (file->bytes (session-log-path-for session)) prefix)
                          'append-only)
           (check! project 'parser)
@@ -379,6 +381,11 @@
               [(not task-complete?) (if (positive? denied) 'tool-policy-refusal 'task-failure)]
               [(not (eq? arrived? enabled?)) 'missing-capability-exercise]
               [else 'verified-task-completion]))
+          ;; A missing capability exercise is never exported as evidence. Other
+          ;; non-pass outcomes remain inspectable offline; the live driver
+          ;; rejects every outcome except verified-task-completion.
+          (when (eq? outcome 'missing-capability-exercise)
+            (require-proof #f (symbol->string outcome)))
           (define fresh-events (load-task-ledger-events (agent-session-session-dir session)))
           (require-proof (if enabled?
                              (and (> (length fresh-events) (length durable))

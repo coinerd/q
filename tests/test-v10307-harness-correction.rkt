@@ -10,6 +10,7 @@
          json
          "../benchmarks/eval/campaign-accounting.rkt"
          "../benchmarks/eval/c1-restart.rkt"
+         (only-in "../benchmarks/eval/c1-restart.rkt" failure-outcome)
          (only-in "../benchmarks/eval/v10307-live.rkt"
                   run-stage-a!
                   current-stage-a-head
@@ -128,6 +129,14 @@
           (run-c1-pair d #:loopback-port port #:progress-interrupt? #t #:outcome-box outcome-box)))
        (check-equal? (unbox outcome-box) 'tool-policy-refusal)))))
 
+(test-case "failure classification names every explicit non-pass outcome"
+  (check-equal? (failure-outcome "missing-capability-exercise") 'missing-capability-exercise)
+  (check-equal? (failure-outcome "task-failure") 'task-failure)
+  (check-equal? (failure-outcome "ceiling reached") 'budget-exhaustion)
+  (check-equal? (failure-outcome "permission denied") 'tool-policy-refusal)
+  (check-equal? (failure-outcome "network error") 'infrastructure-failure)
+  (check-equal? (failure-outcome "opaque") 'invalid-experimental-evidence))
+
 (define-runtime-path here ".")
 (define (find-manifest dir n)
   (cond
@@ -135,6 +144,21 @@
     [(file-exists? (build-path dir ".planning/v10307-research/STAGE-A-MANIFEST.json"))
      (build-path dir ".planning/v10307-research/STAGE-A-MANIFEST.json")]
     [else (find-manifest (simplify-path (build-path dir "..")) (sub1 n))]))
+
+(test-case "loopback simulation cannot claim controlled-real-model evidence"
+  (define manifest (or (find-manifest here 6) (error 'test "manifest not found")))
+  (define ws (make-temporary-file "q-stage-a-evidence~a" 'directory))
+  (file-or-directory-permissions ws #o700)
+  (dynamic-wind
+   void
+   (lambda ()
+     (check-exn exn:fail?
+                (lambda ()
+                  (parameterize ([current-stage-a-head "e8afc91c091da6c770c66b52fd678f05b51c3227"]
+                                 [current-stage-a-peer "http://127.0.0.1:1/api/coding/paas/v4"]
+                                 [current-stage-a-evidence 'controlled-real-model])
+                    (run-stage-a! #:workspace ws #:manifest manifest)))))
+   (lambda () (delete-directory/files ws))))
 
 (test-case "full live-driver control flow completes on loopback without a real provider"
   (define manifest (or (find-manifest here 6) (error 'test "manifest not found")))
