@@ -541,3 +541,255 @@
                                                   (lambda () (request dispatch 'task 1 953)))
                                        (request dispatch 'task 1 952)))
              (check-equal? (length (rows d)) 4))))
+
+(test-case "documented Z.ai usage details are inclusive and never double-counted"
+  (define base (hasheq 'prompt_tokens 400 'completion_tokens 50 'total_tokens 450))
+  (define (with-details h)
+    (hash-set* h
+               'prompt_tokens_details
+               (hasheq 'cached_tokens 100)
+               'completion_tokens_details
+               (hasheq 'reasoning_tokens 20)))
+  (check-equal? (usage-pair (with-details base)) '(400 50))
+  (check-equal? (usage-pair (hash-set base 'prompt_tokens_details (hasheq 'cached_tokens 0)))
+                '(400 50))
+  (define bad
+    (list
+     (hash-set (hash-remove base 'total_tokens) 'prompt_tokens_details (hasheq 'cached_tokens 100))
+     (hash-set base 'total_tokens 600)
+     (hash-set base 'prompt_tokens_details (hasheq 'cached_tokens 401))
+     (hash-set base 'completion_tokens_details (hasheq 'reasoning_tokens 51))
+     (hash-set base 'prompt_tokens_details (hasheq 'cached_tokens 100 'unsupported 1))
+     (hash-set base 'completion_tokens_details (hasheq 'reasoning_tokens 20 'extra 1))))
+  (for ([u (in-list bad)])
+    (check-exn exn:fail? (lambda () (usage-pair u)))))
+
+(test-case "post-stream usage failures settle the row and preserve the original error"
+  (fixture (lambda (d)
+             (define broken
+               (hasheq 'prompt_tokens
+                       400
+                       'completion_tokens
+                       50
+                       'total_tokens
+                       450
+                       'prompt_tokens_details
+                       (hasheq 'cached_tokens 500)))
+             (define message
+               (with-handlers ([exn:fail? exn-message])
+                 (call-with-campaign-arm d
+                                         'B
+                                         (lambda (dispatch)
+                                           (dispatch 'task 100 20 (lambda () (values 'ok broken)))))
+                 #f))
+             (check-true (string-contains? message "uncertain usage details"))
+             (define row (first (rows d)))
+             (check-false (hash-ref row 'actual #f))
+             (check-equal? (hash-ref row 'identity-disposition #f) "accounting-failure")
+             (check-equal? (hash-ref row 'failure-stage #f) "usage-details")
+             (blocked d))))
+
+(test-case "interrupted settlement retargets the original row and preserves the error"
+  (fixture (lambda (d)
+             (define broken
+               (hasheq 'prompt_tokens
+                       400
+                       'completion_tokens
+                       50
+                       'total_tokens
+                       450
+                       'prompt_tokens_details
+                       (hasheq 'cached_tokens 500)))
+             (define noisy
+               (lambda (mutate!)
+                 (mutate! (lambda (s)
+                            (hash-update
+                             s
+                             'attempts
+                             (lambda (rs)
+                               (append rs
+                                       (list (hasheq 'arm "B" 'purpose "noise" 'actual '(0 0))))))))))
+             (parameterize ([current-campaign-settlement-hook noisy])
+               (define message
+                 (with-handlers ([exn:fail? exn-message])
+                   (call-with-campaign-arm d
+                                           'B
+                                           (lambda (dispatch)
+                                             (dispatch 'task 100 20 (lambda () (values 'ok broken)))))
+                   #f))
+               (check-true (string-contains? message "uncertain usage details")))
+             (define rs (rows d))
+             (check-equal? (length rs) 2)
+             (check-equal? (hash-ref (first rs) 'identity-disposition #f) "accounting-failure")
+             (check-equal? (hash-ref (first rs) 'failure-stage #f) "usage-details")
+             (check-equal? (hash-ref (second rs) 'purpose) "noise"))))
+
+(test-case "manifest ceilings clamp reservations and stop before the next physical send"
+  (fixture
+   (lambda (d)
+     (define ok-usage (hasheq 'prompt_tokens 40 'completion_tokens 10 'total_tokens 50))
+     (define (send dispatch)
+       (dispatch 'task 100 10 (lambda () (values 'ok ok-usage))))
+     (parameterize ([current-campaign-limits
+                     (hash-set* (current-campaign-limits)
+                                'per-run-tokens
+                                1000
+                                'per-run-requests
+                                1
+                                'total-tokens
+                                1000
+                                'total-requests
+                                2
+                                'cumulative-model-time-ms
+                                100000
+                                'total-elapsed-ms
+                                100000
+                                'elapsed-start-ms
+                                (inexact->exact (floor (current-inexact-monotonic-milliseconds))))])
+       (call-with-campaign-arm d
+                               'B
+                               (lambda (dispatch)
+                                 (send dispatch)
+                                 (define message
+                                   (with-handlers ([exn:fail? exn-message])
+                                     (send dispatch)
+                                     #f))
+                                 (check-true (string-contains? message
+                                                               "ceiling-per-run-requests-exceeded"))))
+       (check-equal? (hash-ref (first (rows d)) 'reserved) '(100 10)))
+     (check-equal? (length (rows d)) 1))))
+
+(test-case "wire reservations are clamped to the manifest per-run token ceiling"
+  (define cust (make-custodian))
+  (dynamic-wind
+   void
+   (lambda ()
+     (parameterize ([current-custodian cust])
+       (define listener (tcp-listen 0 4 #t "127.0.0.1"))
+       (define-values (_ port _a _b) (tcp-addresses listener #t))
+       (define endpoint (format "http://127.0.0.1:~a/api/coding/paas/v4" port))
+       (thread
+        (lambda ()
+          (define-values (in out) (tcp-accept listener))
+          (read-line in 'any)
+          (let loop ([n 0])
+            (define h (read-line in 'any))
+            (define m (and h (regexp-match #px"(?i:^Content-Length: *([0-9]+))" h)))
+            (cond
+              [m (loop (string->number (cadr m)))]
+              [(equal? h "") (read-bytes n in)]
+              [(not h) (void)]
+              [else (loop n)]))
+          (display
+           "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nX-Request-ID: clamp-1\r\n\r\n"
+           out)
+          (fprintf out
+                   "data: ~a\n\n"
+                   (jsexpr->string (hasheq 'model
+                                           "glm-5.3-flash"
+                                           'id
+                                           "clamp-1"
+                                           'choices
+                                           (list (hasheq 'delta (hasheq 'content "done"))))))
+          (fprintf out
+                   "data: ~a\n\n"
+                   (jsexpr->string (hasheq 'choices (list (hasheq 'finish_reason "stop")))))
+          (fprintf out
+                   "data: ~a\n\n"
+                   (jsexpr->string
+                    (hasheq 'usage
+                            (hasheq 'prompt_tokens 40 'completion_tokens 10 'total_tokens 50))))
+          (display "data: [DONE]\n\n" out)
+          (flush-output out)
+          (close-output-port out)
+          (close-input-port in)))
+       (define adapter
+         (make-openai-compatible-provider
+          (hash 'api-key "dummy" 'base-url endpoint 'model "glm-5.3-flash" 'max-tokens 10)
+          #:strict-stream? #t))
+       (define req (make-model-request '() '() (hasheq 'model "glm-5.3-flash" 'max-tokens 10)))
+       (fixture
+        (lambda (d)
+          (parameterize ([current-campaign-limits
+                          (hash-set (current-campaign-limits) 'per-run-tokens 10000)])
+            (call-with-campaign-arm d
+                                    'B
+                                    (lambda (dispatch)
+                                      (dispatch 'retry 'remaining 10 req #:stream-endpoint endpoint)))
+            (define row (first (rows d)))
+            (check-equal? (hash-ref row 'reserved) '(9990 10))
+            (check-equal? (hash-ref row 'actual) '(40 10)))))))
+   (lambda () (custodian-shutdown-all cust))))
+
+(test-case "cumulative model-time is enforced before dispatch on the wire path"
+  (define cust (make-custodian))
+  (dynamic-wind
+   void
+   (lambda ()
+     (parameterize ([current-custodian cust])
+       (define listener (tcp-listen 0 4 #t "127.0.0.1"))
+       (define-values (_ port _a _b) (tcp-addresses listener #t))
+       (define endpoint (format "http://127.0.0.1:~a/api/coding/paas/v4" port))
+       (thread (lambda ()
+                 (define-values (in out) (tcp-accept listener))
+                 (read-line in 'any)
+                 (let loop ([n 0])
+                   (define h (read-line in 'any))
+                   (define m (and h (regexp-match #px"(?i:^Content-Length: *([0-9]+))" h)))
+                   (cond
+                     [m (loop (string->number (cadr m)))]
+                     [(equal? h "") (read-bytes n in)]
+                     [(not h) (void)]
+                     [else (loop n)]))
+                 (sleep 0.05)
+                 (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n" out)
+                 (fprintf out
+                          "data: ~a\n\n"
+                          (jsexpr->string (hasheq 'model
+                                                  "glm-5.3-flash"
+                                                  'id
+                                                  "time-1"
+                                                  'choices
+                                                  (list (hasheq 'delta (hasheq 'content "done"))))))
+                 (fprintf out
+                          "data: ~a\n\n"
+                          (jsexpr->string (hasheq 'choices (list (hasheq 'finish_reason "stop")))))
+                 (fprintf
+                  out
+                  "data: ~a\n\n"
+                  (jsexpr->string
+                   (hasheq 'usage (hasheq 'prompt_tokens 40 'completion_tokens 10 'total_tokens 50))))
+                 (display "data: [DONE]\n\n" out)
+                 (flush-output out)
+                 (close-output-port out)
+                 (close-input-port in)))
+       (define adapter
+         (make-openai-compatible-provider
+          (hash 'api-key "dummy" 'base-url endpoint 'model "glm-5.3-flash" 'max-tokens 10)
+          #:strict-stream? #t))
+       (define req (make-model-request '() '() (hasheq 'model "glm-5.3-flash" 'max-tokens 10)))
+       (fixture
+        (lambda (d)
+          (parameterize ([current-campaign-limits
+                          (hash-set* (current-campaign-limits)
+                                     'prior-model-time-ms
+                                     101
+                                     'cumulative-model-time-ms
+                                     100
+                                     'total-elapsed-ms
+                                     100000
+                                     'elapsed-start-ms
+                                     (inexact->exact
+                                      (floor (current-inexact-monotonic-milliseconds))))])
+            (define message
+              (with-handlers ([exn:fail? exn-message])
+                (call-with-campaign-arm
+                 d
+                 'B
+                 (lambda (dispatch) (dispatch 'retry 'remaining 10 req #:stream-endpoint endpoint)))
+                #f))
+            (check-true (string-contains? message "ceiling-cumulative-model-time-ms-exceeded"))
+            ;; No reservation and no physical send: the ceiling was enforced
+            ;; before dispatch, not inferred from a completed response.
+            (check-equal? (length (rows d)) 0))))))
+   (lambda () (custodian-shutdown-all cust))))

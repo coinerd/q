@@ -99,6 +99,9 @@
 (define (failure-outcome message)
   (cond
     [(string-contains? message "missing-capability-exercise") 'missing-capability-exercise]
+    [(or (string-contains? message "accounting uncertainty")
+         (string-contains? message "accounting failure"))
+     'accounting-uncertainty]
     [(string-contains? message "task-failure") 'task-failure]
     [(or (string-contains? message "ceiling")
          (string-contains? message "deadline")
@@ -114,6 +117,27 @@
          (string-contains? message "infrastructure"))
      'infrastructure-failure]
     [else 'invalid-experimental-evidence]))
+(define (unresolved-attempts root arm)
+  ;; A settled failure row has no measured actual either, but it carries an
+  ;; explicit disposition and end-ms. Only rows with neither are unresolved.
+  (for/list ([row (in-list (hash-ref (campaign-state root) 'attempts '()))]
+             #:when (and (equal? (symbol->string arm) (hash-ref row 'arm #f))
+                         (not (hash-ref row 'actual #f))
+                         (not (hash-ref row 'identity-disposition #f))))
+    row))
+(define (classify-exn! outcome-box root arm denied e)
+  (when outcome-box
+    (set-box! outcome-box
+              (cond
+                [(pair? (unresolved-attempts root arm)) 'accounting-uncertainty]
+                [(positive? denied) 'tool-policy-refusal]
+                [else (failure-outcome (exn-message e))]))))
+(define (prepend-accounting-uncertainty root arm e)
+  (if (and (pair? (unresolved-attempts root arm))
+           (not (string-prefix? (exn-message e) "accounting uncertainty:")))
+      (exn:fail (format "accounting uncertainty: unresolved attempt; ~a" (exn-message e))
+                (exn-continuation-marks e))
+      e))
 (require racket/set
          (only-in "../../tools/registry.rkt" tool-names unregister-tool!)
          (only-in "../../tools/permission-gate.rkt" make-default-permission-config))
@@ -333,22 +357,14 @@
                 (error 'fixture "egress denied"))))
            (current-security-guard)))
      (with-handlers ([exn:fail? (lambda (e)
-                                  (when outcome-box
-                                    (set-box! outcome-box
-                                              (if (positive? denied)
-                                                  'tool-policy-refusal
-                                                  (failure-outcome (exn-message e)))))
-                                  (raise e))])
+                                  (classify-exn! outcome-box root arm denied e)
+                                  (raise (prepend-accounting-uncertainty root arm e)))])
        (dynamic-wind
         void
         (lambda ()
           (define-values (metrics project sessions runtimes)
             (with-handlers ([exn:fail? (lambda (e)
-                                         (when outcome-box
-                                           (set-box! outcome-box
-                                                     (if (positive? denied)
-                                                         'tool-policy-refusal
-                                                         (failure-outcome (exn-message e)))))
+                                         (classify-exn! outcome-box root arm denied e)
                                          (raise e))])
               (parameterize ([current-provider-factory factory]
                              [current-mission-boundary boundary]
@@ -365,21 +381,31 @@
                                       #:keep-dirs? #t
                                       #:prompt-seconds (and wire? 300)
                                       #:interrupt-when (and progress-interrupt? progress?)))))
-          ;; A settled transport failure is the fault. It must be reported
-          ;; before the resumption proof, which otherwise mislabels it as
-          ;; missing evidence and hides the provider-level cause.
+          ;; Accounting uncertainty is primary. An unresolved row makes any
+          ;; resumption or lifecycle judgment secondary and untrustworthy.
+          (define pending (unresolved-attempts root arm))
+          (when (pair? pending)
+            (error 'c1 "accounting uncertainty: unresolved attempt"))
+          ;; A settled failure is the fault. It must be reported before the
+          ;; resumption proof, which otherwise mislabels it as missing evidence.
           (define failed-rows
             (for/list ([row (in-list (hash-ref (campaign-state root) 'attempts '()))]
-                       #:when
-                       (and (equal? (symbol->string arm) (hash-ref row 'arm #f))
-                            (member (hash-ref row 'identity-disposition #f)
-                                    '("infrastructure-failure" "conflict" "mismatch" "unavailable"))))
+                       #:when (and (equal? (symbol->string arm) (hash-ref row 'arm #f))
+                                   (member (hash-ref row 'identity-disposition #f)
+                                           '("infrastructure-failure" "accounting-failure"
+                                                                      "conflict"
+                                                                      "mismatch"
+                                                                      "unavailable"))))
               row))
           (when (pair? failed-rows)
             (define row (car failed-rows))
+            (define disposition (hash-ref row 'identity-disposition))
             (error 'c1
-                   "provider infrastructure failure: ~a (~a)"
-                   (hash-ref row 'identity-disposition)
+                   "~a: ~a (~a)"
+                   (if (equal? disposition "accounting-failure")
+                       "accounting failure"
+                       "provider infrastructure failure")
+                   disposition
                    (hash-ref row 'failure-stage "unclassified")))
           (require-proof
            (and restored?

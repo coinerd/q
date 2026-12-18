@@ -39,7 +39,10 @@
          call-with-campaign-arm
          campaign-totals
          usage-pair
-         current-live-authorization)
+         current-live-authorization
+         current-campaign-limits
+         current-campaign-record-hook
+         current-campaign-settlement-hook)
 
 ;; v1.03.07 controlled live driver. A live endpoint is reachable only when
 ;; this parameter holds a validated, manifest-derived authorization. It is
@@ -58,6 +61,62 @@
                                      (string? (hash-ref v 'manifest-sha256 #f))))
                       (error 'campaign "invalid live authorization"))
                     v)))
+
+;; Limits are manifest-derived when the live driver binds them. The defaults
+;; are the legacy limits, so offline and historical callers keep their
+;; existing stricter bounds without importing the live manifest.
+(define default-campaign-limits
+  (hasheq 'input-tokens
+          110000
+          'output-tokens
+          4000
+          'provider-quota
+          12
+          'retries
+          1
+          'spend-usd
+          1.26
+          'per-send-output-tokens
+          1024
+          'arm-time-ms
+          600000
+          'campaign-time-ms
+          1200000
+          'per-run-tokens
+          #f
+          'per-run-requests
+          #f
+          'total-tokens
+          #f
+          'total-requests
+          #f
+          'cumulative-model-time-ms
+          #f
+          'total-elapsed-ms
+          #f
+          'prior-tokens
+          0
+          'prior-requests
+          0
+          'prior-model-time-ms
+          0
+          'elapsed-start-ms
+          #f))
+(define (limit-value limits key [default #f])
+  (define v (hash-ref limits key default))
+  (if (eq? v #f) default v))
+(define current-campaign-limits
+  (make-parameter default-campaign-limits
+                  (lambda (v)
+                    (unless (hash? v)
+                      (error 'campaign "invalid campaign limits"))
+                    v)))
+;; Test seam: invoked before a durable record with a mutate! procedure. Used
+;; only to prove interrupted-settlement behavior; production never binds it.
+(define current-campaign-record-hook (make-parameter #f))
+;; Test seam for interrupted settlement: invoked inside the failure handler
+;; before the forced durable record. Production never binds it.
+(define current-campaign-settlement-hook (make-parameter #f))
 
 (define model "glm-5.3-flash")
 (define prices (hash model (cons 10 40)))
@@ -107,6 +166,12 @@
        [(string-contains? m "ambiguous stream") "stream-ambiguous"]
        [(string-contains? m "unaccounted reasoning") "stream-unaccounted-reasoning"]
        [(string-contains? m "unexpected tool batch") "stream-unexpected-tool-batch"]
+       [(string-contains? m "unsupported usage metadata") "usage-metadata"]
+       [(string-contains? m "uncertain usage details") "usage-details"]
+       [(string-contains? m "missing usage") "usage-missing"]
+       [(string-contains? m "inconsistent usage") "usage-contradictory"]
+       [(string-contains? m "uncertain usage") "usage-uncertain"]
+       [(string-contains? m "stale ticket") "settlement-stale"]
        [(string-contains? m "time budget") "time-expired"]
        [else "unclassified"])]))
 (define (now)
@@ -165,13 +230,55 @@
           'spend-usd
           (parameterize ([current-coding-price-table prices])
             (compute-cost-usd model in out))))
+(define (attempt-wall-ms state [arm #f])
+  (for/sum ([row (in-list (hash-ref state 'attempts '()))]
+            #:when (or (not arm) (equal? arm (hash-ref row 'arm #f))))
+           (define start (hash-ref row 'start-ms #f))
+           (define finish (hash-ref row 'end-ms #f))
+           (if (and (integer? start) (integer? finish) (>= finish start))
+               (- finish start)
+               0)))
 (define (check! state arm)
+  (define limits (current-campaign-limits))
   (for ([scope (in-list (list arm #f))]
         [n '(1 2)])
     (define totals (campaign-totals state scope))
     (for ([key '(input-tokens output-tokens provider-quota retries spend-usd)]
-          [limit '(110000 4000 12 1 1.26)])
-      (enforce-ceiling! key (hash-ref totals key) (* n limit)))))
+          [limit (list (limit-value limits 'input-tokens 110000)
+                       (limit-value limits 'output-tokens 4000)
+                       (limit-value limits 'provider-quota 12)
+                       (limit-value limits 'retries 1)
+                       (limit-value limits 'spend-usd 1.26))])
+      (enforce-ceiling! key (hash-ref totals key) (* n limit)))
+    (when (eq? scope arm)
+      (when (limit-value limits 'per-run-tokens)
+        (enforce-ceiling! 'per-run-tokens
+                          (+ (hash-ref totals 'input-tokens) (hash-ref totals 'output-tokens))
+                          (limit-value limits 'per-run-tokens)))
+      (when (limit-value limits 'per-run-requests)
+        (enforce-ceiling! 'per-run-requests
+                          (hash-ref totals 'provider-quota)
+                          (limit-value limits 'per-run-requests)))))
+  (define totals (campaign-totals state))
+  (when (limit-value limits 'total-tokens)
+    (enforce-ceiling! 'total-tokens
+                      (+ (limit-value limits 'prior-tokens 0)
+                         (hash-ref totals 'input-tokens)
+                         (hash-ref totals 'output-tokens))
+                      (limit-value limits 'total-tokens)))
+  (when (limit-value limits 'total-requests)
+    (enforce-ceiling! 'total-requests
+                      (+ (limit-value limits 'prior-requests 0) (hash-ref totals 'provider-quota))
+                      (limit-value limits 'total-requests)))
+  (when (limit-value limits 'cumulative-model-time-ms)
+    (enforce-ceiling! 'cumulative-model-time-ms
+                      (+ (limit-value limits 'prior-model-time-ms 0) (attempt-wall-ms state))
+                      (limit-value limits 'cumulative-model-time-ms)))
+  (when (and (limit-value limits 'total-elapsed-ms) (limit-value limits 'elapsed-start-ms))
+    (enforce-ceiling! 'total-elapsed-ms
+                      (- (current-inexact-monotonic-milliseconds)
+                         (limit-value limits 'elapsed-start-ms))
+                      (limit-value limits 'total-elapsed-ms))))
 (define (usage-pair usage)
   (define (field keys)
     (define vs
@@ -190,6 +297,7 @@
                                        output_tokens
                                        outputTokens
                                        total_tokens
+                                       prompt_tokens_details
                                        completion_tokens_details
                                        estimated?)))
                (not (hash-ref usage 'estimated? #f)))
@@ -200,16 +308,28 @@
   (when (and (hash-has-key? usage 'total_tokens)
              (not (equal? (hash-ref usage 'total_tokens) (apply + pair))))
     (error 'campaign "inconsistent usage"))
-  ;; In this fixture schema reasoning is an included subset, never an
-  ;; extra charge. Require an independently consistent inclusive total.
-  (when (hash-has-key? usage 'completion_tokens_details)
-    (define details (hash-ref usage 'completion_tokens_details))
-    (define n (and (hash? details) (hash-ref details 'reasoning_tokens #f)))
-    (unless (and (hash-has-key? usage 'total_tokens)
-                 (exact-nonnegative-integer? n)
-                 (= (hash-count details) 1)
-                 (<= n (cadr pair)))
-      (error 'campaign "uncertain reasoning usage")))
+  ;; Documented Z.ai detail fields are inclusive subsets, never extra
+  ;; charges. They are validated but never added to the reported pair.
+  (define (detail key allowed-keys name cap)
+    (define d (hash-ref usage key #f))
+    (and d
+         (let ()
+           (unless (and (hash? d)
+                        (for/and ([k (in-hash-keys d)])
+                          (memq k allowed-keys)))
+             (error 'campaign "unsupported usage metadata"))
+           (define n (hash-ref d name #f))
+           (unless (and (exact-nonnegative-integer? n) (<= n cap))
+             (error 'campaign "uncertain usage details"))
+           n)))
+  (define cached (detail 'prompt_tokens_details '(cached_tokens) 'cached_tokens (car pair)))
+  (define reasoning
+    (detail 'completion_tokens_details '(reasoning_tokens) 'reasoning_tokens (cadr pair)))
+  (when (or cached reasoning)
+    (unless (hash-has-key? usage 'total_tokens)
+      (error 'campaign "uncertain usage"))
+    (unless (= (hash-ref usage 'total_tokens) (apply + pair))
+      (error 'campaign "inconsistent usage")))
   pair)
 
 ;; Strict, bounded loopback fixture only. One physical adapter invocation,
@@ -295,14 +415,27 @@
                      (error 'campaign "clock rollback"))
                    (hash-set* s 'phase name 'start (or (hash-ref s 'start) t) 'arm-start t))))
   (define (remaining)
+    (define limits (current-campaign-limits))
     (define t (now))
+    (define mono (current-inexact-monotonic-milliseconds))
     (define elapsed (- t (hash-ref claimed 'arm-start)))
+    (define arm-ms (min 600000 (limit-value limits 'arm-time-ms 600000)))
+    (define campaign-ms (min 1200000 (limit-value limits 'campaign-time-ms 1200000)))
     (define ms
-      (min (- 600000 elapsed)
-           (- 600000 (- (current-inexact-monotonic-milliseconds) start))
-           (- 1200000 (- t (hash-ref claimed 'start)))))
+      (min (- arm-ms elapsed)
+           (- arm-ms (- mono start))
+           (- campaign-ms (- t (hash-ref claimed 'start)))))
     (unless (and (>= elapsed 0) (> ms 0))
       (error 'campaign "deadline"))
+    (when (limit-value limits 'cumulative-model-time-ms)
+      (enforce-ceiling! 'cumulative-model-time-ms
+                        (+ (limit-value limits 'prior-model-time-ms 0)
+                           (attempt-wall-ms (campaign-state root)))
+                        (limit-value limits 'cumulative-model-time-ms)))
+    (when (and (limit-value limits 'total-elapsed-ms) (limit-value limits 'elapsed-start-ms))
+      (enforce-ceiling! 'total-elapsed-ms
+                        (- mono (limit-value limits 'elapsed-start-ms))
+                        (limit-value limits 'total-elapsed-ms)))
     (/ ms 1000))
   (define (idle! state)
     (unless (and (equal? (hash-ref state 'phase) name)
@@ -339,15 +472,38 @@
     ;; the owned adapter path.
     ;; Hold ALL remaining input, never a component estimate. This is not a
     ;; tokenizer guarantee: a remote account needs a proven bound before use.
+    ;; Manifest-derived ceilings clamp the reservation before every send.
+    (define limits (current-campaign-limits))
     (define totals (and wire? (campaign-totals (campaign-state root) name)))
-    (define in
+    (define used-in
       (if wire?
-          (- 110000 (hash-ref totals 'input-tokens))
-          bound))
+          (hash-ref totals 'input-tokens)
+          0))
+    (define used-out
+      (if wire?
+          (hash-ref totals 'output-tokens)
+          0))
     (define out
       (if wire?
-          (min cap (- 4000 (hash-ref totals 'output-tokens)))
+          (min cap
+               (- (limit-value limits 'output-tokens 4000) used-out)
+               (limit-value limits 'per-send-output-tokens 1024))
           cap))
+    (define legacy-in (- (limit-value limits 'input-tokens 110000) used-in))
+    (define in
+      (if wire?
+          (let* ([per-run (limit-value limits 'per-run-tokens)]
+                 [total (limit-value limits 'total-tokens)]
+                 [by-run (if per-run
+                             (- per-run (+ used-in used-out out))
+                             legacy-in)]
+                 [by-total (if total
+                               (- total (+ (limit-value limits 'prior-tokens 0) used-in used-out out))
+                               legacy-in)])
+            (min legacy-in (or by-run legacy-in) (or by-total legacy-in)))
+          bound))
+    (when (and wire? (not (and (positive? in) (positive? out))))
+      (error 'campaign "ceiling reached before send"))
     (unless (and (exact-nonnegative-integer? in)
                  (exact-nonnegative-integer? out)
                  (<= out 1024)
@@ -374,6 +530,7 @@
                                    (positive? out))))))
       (error 'campaign "unbounded request"))
     (define ticket #f)
+    (define attempt #f)
     (define settled? (box #f))
     (define (offset-ms)
       (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) start))))
@@ -397,26 +554,27 @@
           ;; previous request used zero tokens. No duplicate ordinals.
           (when (and size (not (equal? totals (campaign-totals s name))))
             (error 'campaign "stale preview"))
-          (define attempt
-            (if size
-                (hash-set*
-                 row
-                 'wire-bytes
-                 size
-                 'logical
-                 (add1 (hash-ref totals 'provider-quota))
-                 'worker
-                 0
-                 'start-ms
-                 (offset-ms)
-                 'serialized
-                 serialized-settings
-                 'outbound
-                 (cond
-                   [(not live?) "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default"]
-                   [simulation? "openai-compatible:loopback-simulation:glm-5.3-flash:stream:low"]
-                   [else "openai-compatible:zai-coding-plan:glm-5.3-flash:stream:low"]))
-                row))
+          (set!
+           attempt
+           (if size
+               (hash-set*
+                row
+                'wire-bytes
+                size
+                'logical
+                (add1 (hash-ref totals 'provider-quota))
+                'worker
+                0
+                'start-ms
+                (offset-ms)
+                'serialized
+                serialized-settings
+                'outbound
+                (cond
+                  [(not live?) "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default"]
+                  [simulation? "openai-compatible:loopback-simulation:glm-5.3-flash:stream:low"]
+                  [else "openai-compatible:zai-coding-plan:glm-5.3-flash:stream:low"]))
+               row))
           (define next (hash-update s 'attempts (lambda (rows) (append rows (list attempt)))))
           (check! next name)
           next)))
@@ -460,8 +618,6 @@
                         (hash-ref body 'max_tokens))
                 (hasheq 'model (hash-ref body 'model) 'max-tokens (hash-ref body 'max_tokens))))
       (reserve! (bytes-length bs)))
-    (unless wire?
-      (reserve!))
     (define (thunk)
       (if wire?
           (provider-stream (make-openai-compatible-provider (hasheq 'api-key
@@ -478,16 +634,37 @@
                                                             #:before-stream-send permit!)
                            source)
           (source)))
-    (define (record! phase actual disposition reasoning [stage #f])
+    (define (record! phase actual disposition reasoning [stage #f] #:force? [force? #f])
+      (define hook (current-campaign-record-hook))
+      (when (and (not force?) (procedure? hook))
+        (hook (lambda (change) (transition! root change))))
       (transition! root
                    (lambda (s)
-                     (unless (equal? ticket s)
+                     (unless (or force? (equal? ticket s))
                        (error 'campaign "stale ticket"))
                      (define rows (hash-ref s 'attempts))
+                     (define target (or attempt (last rows)))
+                     (define (same-row? r)
+                       (and (equal? (hash-ref r 'arm #f) (hash-ref target 'arm #f))
+                            (equal? (hash-ref r 'purpose #f) (hash-ref target 'purpose #f))
+                            (equal? (hash-ref r 'reserved #f) (hash-ref target 'reserved #f))
+                            (equal? (hash-ref r 'start-ms #f) (hash-ref target 'start-ms #f))
+                            (equal? (hash-ref r 'wire-bytes #f) (hash-ref target 'wire-bytes #f))))
+                     (define index
+                       (let loop ([rs rows]
+                                  [i 0]
+                                  [found #f])
+                         (cond
+                           [(null? rs) found]
+                           [(same-row? (car rs)) (loop (cdr rs) (add1 i) i)]
+                           [else (loop (cdr rs) (add1 i) found)])))
+                     (unless index
+                       (error 'campaign "settlement target missing"))
+                     (define base (list-ref rows index))
                      (define row
                        (if wire?
-                           (hash-set* (last rows) 'actual actual 'end-ms (offset-ms))
-                           (hash-set (last rows) 'actual actual)))
+                           (hash-set* base 'actual actual 'end-ms (offset-ms))
+                           (hash-set base 'actual actual)))
                      (define identified
                        (if disposition
                            (hash-set row 'identity-disposition disposition)
@@ -500,22 +677,39 @@
                        (if reasoning
                            (hash-set staged 'reasoning-tokens reasoning)
                            staged))
-                     (hash-set* s 'attempts (append (drop-right rows 1) (list final)) 'phase phase)))
+                     (hash-set* s
+                                'attempts
+                                (append (take rows index) (list final) (drop rows (add1 index)))
+                                'phase
+                                phase)))
       (set-box! settled? #t))
     (define (reject! status)
       (record! "invalid" #f status #f (string-append "identity-" status))
       (error 'campaign "invalid stream identity"))
-    ;; A transport failure after reservation must settle the durable row with
-    ;; an explicit disposition. Otherwise the session loop converts it into a
-    ;; generic error and the harness later reports only missing resumption
-    ;; evidence, hiding the real fault and stranding the reservation.
-    (define (settle-transport-failure! e)
+    ;; Every failure after a reservation is settled. The original failure is
+    ;; re-raised; a bounded redacted stage token records why settlement ran.
+    (define (settle-failure! e disposition stage)
+      (define settled-cleanly? #t)
       (when (and ticket (not (unbox settled?)))
-        (with-handlers ([exn:fail? void])
-          (record! "invalid" #f "infrastructure-failure" #f (transport-failure-stage e))))
-      (raise e))
+        (define hook (current-campaign-settlement-hook))
+        (when (procedure? hook)
+          (hook (lambda (change) (transition! root change))))
+        (with-handlers ([exn:fail? (lambda (_) (set! settled-cleanly? #f))])
+          (record! "invalid" #f disposition #f stage #:force? #t)))
+      (raise (if settled-cleanly?
+                 e
+                 (exn:fail (format "~a [settlement-unavailable: ~a]" (exn-message e) stage)
+                           (exn-continuation-marks e)))))
+    (define (settle-transport-failure! e)
+      (settle-failure! e "infrastructure-failure" (transport-failure-stage e)))
+    (define (settle-accounting-failure! e)
+      (settle-failure! e "accounting-failure" (transport-failure-stage e)))
     (define-values (response usage)
       (with-handlers ([exn:fail? settle-transport-failure!])
+        ;; Even a non-wire reservation can fail a ceiling check after the
+        ;; row exists. Keep that inside the settlement boundary too.
+        (unless wire?
+          (reserve!))
         (bounded (min 60 (remaining))
                  (if endpoint
                      (lambda ()
@@ -524,17 +718,20 @@
                          (error 'campaign "missing send permit"))
                        (consume-stream next endpoint out reject! outbound-id))
                      thunk))))
-    (define actual (usage-pair usage))
-    (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
-    (define details (hash-ref usage 'completion_tokens_details #f))
-    (record! (if overflow? "overrun" name)
-             actual
-             (and endpoint "match")
-             (and details (hash-ref details 'reasoning_tokens)))
-    (when overflow?
-      (error 'campaign "producer violated bound"))
-    (remaining)
-    response)
+    (define result
+      (with-handlers ([exn:fail? settle-accounting-failure!])
+        (define actual (usage-pair usage))
+        (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
+        (define details (hash-ref usage 'completion_tokens_details #f))
+        (record! (if overflow? "overrun" name)
+                 actual
+                 (and endpoint "match")
+                 (and details (hash-ref details 'reasoning_tokens)))
+        (when overflow?
+          (error 'campaign "producer violated bound"))
+        (remaining)
+        response))
+    result)
   (define result (bounded (remaining) (lambda () (proc dispatch))))
   (transition! root
                (lambda (s)
