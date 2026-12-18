@@ -16,6 +16,7 @@
          (only-in "c1-restart.rkt" run-c1-pair)
          (only-in "campaign-accounting.rkt"
                   current-live-authorization
+                  current-campaign-limits
                   initialize-campaign!
                   campaign-state
                   campaign-totals)
@@ -396,8 +397,9 @@
   ;; Kept only inside the live authorization hash; never logged or exported.
   (credential-api-key cred))
 
-(define (run-wall-ms state)
-  (for/sum ([row (in-list (hash-ref state 'attempts '()))])
+(define (run-wall-ms state [arm #f])
+  (for/sum ([row (in-list (hash-ref state 'attempts '()))]
+            #:when (or (not arm) (equal? arm (hash-ref row 'arm #f))))
            (define start (hash-ref row 'start-ms #f))
            (define finish (hash-ref row 'end-ms #f))
            (if (and (integer? start) (integer? finish) (>= finish start))
@@ -421,10 +423,27 @@
           'unresolved-output
           (hash-ref totals 'unresolved-output)))
 
+(define (state-arm-totals state)
+  (define arms
+    (remove-duplicates (for/list ([row (in-list (hash-ref state 'attempts '()))])
+                         (hash-ref row 'arm))))
+  (for/hash ([arm (in-list arms)])
+    (define t (campaign-totals state arm))
+    (values arm
+            (hasheq 'tokens
+                    (+ (hash-ref t 'input-tokens) (hash-ref t 'output-tokens))
+                    'requests
+                    (hash-ref t 'provider-quota)
+                    'wall-ms
+                    (run-wall-ms state arm)))))
+
 (define (check-caps! states caps elapsed-ms)
   (define totals (map state-totals states))
+  (define runs
+    (append* (for/list ([s (in-list states)])
+               (hash-values (state-arm-totals s)))))
   (define sum (lambda (key) (for/sum ([t (in-list totals)]) (hash-ref t key))))
-  (for ([run (in-list totals)])
+  (for ([run (in-list runs)])
     (when (> (hash-ref run 'tokens) (hash-ref caps 'per_run_tokens))
       (fail 'per-run-tokens "per-run token ceiling exceeded"))
     (when (> (hash-ref run 'requests) (hash-ref caps 'per_run_requests))
@@ -441,6 +460,47 @@
           (or (positive? (hash-ref t 'unresolved-input)) (positive? (hash-ref t 'unresolved-output))))
     (fail 'accounting "unresolved attempt accounting"))
   totals)
+
+(define (manifest-limits caps states started-ms)
+  (define used-tokens (for/sum ([s (in-list states)]) (hash-ref (state-totals s) 'tokens)))
+  (define used-requests (for/sum ([s (in-list states)]) (hash-ref (state-totals s) 'requests)))
+  (define used-model-ms (for/sum ([s (in-list states)]) (hash-ref (state-totals s) 'wall-ms)))
+  (hasheq 'per-run-tokens
+          (hash-ref caps 'per_run_tokens)
+          'per-run-requests
+          (hash-ref caps 'per_run_requests)
+          'total-tokens
+          (hash-ref caps 'total_tokens)
+          'total-requests
+          (hash-ref caps 'physical_provider_requests)
+          'cumulative-model-time-ms
+          (hash-ref caps 'cumulative_model_time_ms)
+          'total-elapsed-ms
+          (hash-ref caps 'total_elapsed_ms)
+          'elapsed-start-ms
+          (inexact->exact (floor started-ms))
+          'prior-tokens
+          used-tokens
+          'prior-requests
+          used-requests
+          'prior-model-time-ms
+          used-model-ms
+          'input-tokens
+          110000
+          'output-tokens
+          4000
+          'provider-quota
+          12
+          'retries
+          1
+          'spend-usd
+          1.26
+          'arm-time-ms
+          600000
+          'campaign-time-ms
+          1200000
+          'per-send-output-tokens
+          1024))
 
 (define (observed-serialized states)
   (append* (for/list ([s (in-list states)])
@@ -536,7 +596,14 @@
         (file-or-directory-permissions sandbox #o700)
         (initialize-campaign! root)
         (define outcome-box (box #f))
-        (let ([result (parameterize ([current-directory sandbox])
+        ;; Enforce cumulative ceilings before dispatch, not only after a
+        ;; completed pair. The campaign layer clamps every physical send,
+        ;; including retries, from these same manifest-derived limits.
+        (check-caps! states
+                     caps
+                     (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) started))))
+        (let ([result (parameterize ([current-directory sandbox]
+                                     [current-campaign-limits (manifest-limits caps states started)])
                         (run-c1-pair root
                                      #:endpoint target
                                      #:arms arms

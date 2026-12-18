@@ -56,6 +56,7 @@
 (test-case "failure classification names explicit infrastructure errors"
   (check-equal? (failure-outcome "provider infrastructure failure: infrastructure-failure")
                 'infrastructure-failure)
+  (check-equal? (failure-outcome "accounting failure: accounting-failure") 'accounting-uncertainty)
   (for ([stage '("time-expired" "http-context-too-large" "provider-context-too-large")])
     (check-equal?
      (failure-outcome (format "provider infrastructure failure: infrastructure-failure (~a)" stage))
@@ -89,6 +90,40 @@
        (check-true (hash-has-key? row 'end-ms))
        (check-equal? (hash-ref row 'identity-disposition #f) "infrastructure-failure")
        (check-equal? (hash-ref row 'failure-stage #f) "stream-incomplete")))
+   (lambda ()
+     (custodian-shutdown-all cust)
+     (delete-directory/files d))))
+
+(test-case "unresolved accounting dominates transport failure classification"
+  (define d (make-temporary-file "q-transport-unresolved~a" 'directory))
+  (file-or-directory-permissions d #o700)
+  (define cust (make-custodian))
+  (dynamic-wind
+   void
+   (lambda ()
+     (initialize-campaign! d)
+     (parameterize ([current-custodian cust]
+                    [current-campaign-settlement-hook
+                     (lambda (mutate!)
+                       (mutate! (lambda (s)
+                                  (hash-update s
+                                               'attempts
+                                               (lambda (rs)
+                                                 (for/list ([r (in-list rs)])
+                                                   (hash-update r 'logical add1)))))))])
+       (define listener (tcp-listen 0 4 #t "127.0.0.1"))
+       (define-values (_ port _a _b) (tcp-addresses listener #t))
+       (serve-incomplete! listener)
+       (define outcome-box (box #f))
+       (define message
+         (with-handlers ([exn:fail? exn-message])
+           (run-c1-pair d #:loopback-port port #:progress-interrupt? #t #:outcome-box outcome-box)
+           #f))
+       (check-equal? (unbox outcome-box) 'accounting-uncertainty)
+       (check-true (string-contains? message "accounting uncertainty"))
+       (define row (car (hash-ref (campaign-state d) 'attempts '())))
+       (check-false (hash-ref row 'actual #f))
+       (check-false (hash-ref row 'identity-disposition #f))))
    (lambda ()
      (custodian-shutdown-all cust)
      (delete-directory/files d))))
