@@ -46,7 +46,7 @@
                      (equal? (sort (for/list ([tool (hash-ref body 'tools '())])
                                      (hash-ref (hash-ref tool 'function) 'name))
                                    string<?)
-                             '("bash" "edit" "read" "write"))
+                             '("read" "write"))
                      (hash-ref body 'stream)
                      (not (hash-ref ticket 'actual))
                      (= (hash-ref ticket 'wire-bytes) (bytes-length bs))
@@ -116,7 +116,7 @@
      (define arm
        (list (list "read" (hasheq 'path path))
              (put path "changed")
-             (list "bash" (hasheq 'command "echo command-canary"))
+             (list "read" (hasheq 'path path))
              (put "parse.rkt" parse-src)
              'stop
              (put "render.rkt" render-src)
@@ -127,6 +127,7 @@
      (for ([r (hash-ref result 'records)]
            [active? '(#f #t)])
        (check-true (hash-ref r 'verified))
+       (check-equal? (hash-ref r 'outcome) "verified-task-completion")
        (check-equal? (hash-ref r 'c1-exercised) active?)
        (check-equal? (hash-ref r 'denied) 3)
        (check-equal? (hash-ref r 'completed-streams) 7)

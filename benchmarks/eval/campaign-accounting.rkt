@@ -277,6 +277,9 @@
            endpoint
            (equal? endpoint (hash-ref live 'endpoint))
            (equal? model (hash-ref live 'model))))
+    ;; Loopback simulation is a test-only seam: it uses the validated live
+    ;; authorization shape but never a real credential or remote endpoint.
+    (define simulation? (and live? (eq? (hash-ref live 'simulation? #f) #t)))
     ;; Only a deterministic loopback peer or a validated live peer may take
     ;; the owned adapter path.
     ;; Hold ALL remaining input, never a component estimate. This is not a
@@ -298,7 +301,9 @@
                           (memq purpose '(task retry))
                           (positive? in)
                           (positive? out)
-                          (or (and loopback? (not live)) (and live? (not loopback?)))
+                          (or (and loopback? (not live))
+                              (and live? (not loopback?))
+                              (and simulation? loopback?))
                           (for/and ([(k v) (in-hash (model-request-settings source))])
                             (case k
                               [(model) (equal? v model)]
@@ -338,21 +343,23 @@
             (error 'campaign "stale preview"))
           (define attempt
             (if size
-                (hash-set* row
-                           'wire-bytes
-                           size
-                           'logical
-                           (add1 (hash-ref totals 'provider-quota))
-                           'worker
-                           0
-                           'start-ms
-                           (offset-ms)
-                           'serialized
-                           serialized-settings
-                           'outbound
-                           (if live?
-                               "openai-compatible:zai-coding-plan:glm-5.3-flash:stream:low"
-                               "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default"))
+                (hash-set*
+                 row
+                 'wire-bytes
+                 size
+                 'logical
+                 (add1 (hash-ref totals 'provider-quota))
+                 'worker
+                 0
+                 'start-ms
+                 (offset-ms)
+                 'serialized
+                 serialized-settings
+                 'outbound
+                 (cond
+                   [(not live?) "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default"]
+                   [simulation? "openai-compatible:loopback-simulation:glm-5.3-flash:stream:low"]
+                   [else "openai-compatible:zai-coding-plan:glm-5.3-flash:stream:low"]))
                 row))
           (define next (hash-update s 'attempts (lambda (rows) (append rows (list attempt)))))
           (check! next name)
