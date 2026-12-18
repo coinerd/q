@@ -67,7 +67,7 @@
   (unless m
     (fail 'renewal "invalid UTC renewal timestamp" value))
   (define n (lambda (i) (string->number (list-ref m i))))
-  (find-seconds (n 6) (n 5) (n 4) (n 3) (n 2) (n 1) #f))
+  (find-seconds (n 6) (n 5) (n 4) (n 3) (n 2) (n 1) #t))
 
 (define (load-renewal!)
   (define path
