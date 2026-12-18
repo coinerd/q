@@ -190,7 +190,12 @@
                      (drop-right good 1)
                      (list first-frame stop 'done)
                      (list (hash-remove first-frame 'id) stop last-frame 'done))]
-        [status '("match" "unavailable" "mismatch" "conflict" #f #f "unavailable")])
+        [status '("match" "unavailable"
+                          "mismatch"
+                          "conflict"
+                          "infrastructure-failure"
+                          "infrastructure-failure"
+                          "unavailable")])
     (fixture (lambda (d)
                (define result (exercise-stream d trace 'wire))
                (define row (first (rows d)))
@@ -240,7 +245,16 @@
        (check-false (hash-ref (first (rows d)) 'actual))
        (check-equal? (hash-ref (campaign-totals (campaign-state d)) 'unresolved-output) 20)
        (blocked d))))
-  (for ([status '("match" "unavailable" "mismatch" "mismatch" "conflict" #f #f #f #f #f #f)]
+  (for ([status '("match" "unavailable"
+                          "mismatch"
+                          "mismatch"
+                          "conflict"
+                          "infrastructure-failure"
+                          "infrastructure-failure"
+                          "infrastructure-failure"
+                          "infrastructure-failure"
+                          "infrastructure-failure"
+                          "infrastructure-failure")]
         [trace (list good
                      (cdr good)
                      (cons (hasheq 'model "other") good)
