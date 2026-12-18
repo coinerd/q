@@ -376,9 +376,11 @@
                                     '("infrastructure-failure" "conflict" "mismatch" "unavailable"))))
               row))
           (when (pair? failed-rows)
+            (define row (car failed-rows))
             (error 'c1
-                   "provider infrastructure failure: ~a"
-                   (hash-ref (car failed-rows) 'identity-disposition)))
+                   "provider infrastructure failure: ~a (~a)"
+                   (hash-ref row 'identity-disposition)
+                   (hash-ref row 'failure-stage "unclassified")))
           (require-proof
            (and restored?
                 (if wire?

@@ -5,6 +5,7 @@
 #lang racket
 (require rackunit
          racket/file
+         racket/string
          json
          "../benchmarks/eval/campaign-accounting.rkt"
          "../benchmarks/eval/c1-restart.rkt"
@@ -40,9 +41,25 @@
             (close-input-port in)
             (tcp-close listener))))
 
+(define (serve-status! listener status)
+  (thread (lambda ()
+            (define-values (in out) (tcp-accept listener))
+            (read-line in 'any)
+            (read-body in)
+            (fprintf out
+                     "HTTP/1.1 ~a test\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nno"
+                     status)
+            (close-output-port out)
+            (close-input-port in)
+            (tcp-close listener))))
+
 (test-case "failure classification names explicit infrastructure errors"
   (check-equal? (failure-outcome "provider infrastructure failure: infrastructure-failure")
-                'infrastructure-failure))
+                'infrastructure-failure)
+  (for ([stage '("time-expired" "http-context-too-large" "provider-context-too-large")])
+    (check-equal?
+     (failure-outcome (format "provider infrastructure failure: infrastructure-failure (~a)" stage))
+     'infrastructure-failure)))
 
 (test-case "transport failure is settled and classified before resumption evidence"
   (define d (make-temporary-file "q-transport~a" 'directory))
@@ -57,17 +74,47 @@
        (define-values (_ port _a _b) (tcp-addresses listener #t))
        (serve-incomplete! listener)
        (define outcome-box (box #f))
-       (check-exn
-        exn:fail?
-        (lambda ()
-          (run-c1-pair d #:loopback-port port #:progress-interrupt? #t #:outcome-box outcome-box)))
+       (define message
+         (with-handlers ([exn:fail? exn-message])
+           (run-c1-pair d #:loopback-port port #:progress-interrupt? #t #:outcome-box outcome-box)
+           #f))
        (check-equal? (unbox outcome-box) 'infrastructure-failure)
+       (check-true (string-contains? message "stream-incomplete"))
+       (check-false (string-contains? message "native-1"))
+       (check-false (string-contains? message "partial"))
        (define attempts (hash-ref (campaign-state d) 'attempts '()))
        (check-equal? (length attempts) 1)
        (define row (car attempts))
        (check-false (hash-ref row 'actual #f))
        (check-true (hash-has-key? row 'end-ms))
-       (check-equal? (hash-ref row 'identity-disposition #f) "infrastructure-failure")))
+       (check-equal? (hash-ref row 'identity-disposition #f) "infrastructure-failure")
+       (check-equal? (hash-ref row 'failure-stage #f) "stream-incomplete")))
+   (lambda ()
+     (custodian-shutdown-all cust)
+     (delete-directory/files d))))
+
+(test-case "HTTP auth failure reports a redacted stage token"
+  (define d (make-temporary-file "q-transport-auth~a" 'directory))
+  (file-or-directory-permissions d #o700)
+  (define cust (make-custodian))
+  (dynamic-wind
+   void
+   (lambda ()
+     (initialize-campaign! d)
+     (parameterize ([current-custodian cust])
+       (define listener (tcp-listen 0 4 #t "127.0.0.1"))
+       (define-values (_ port _a _b) (tcp-addresses listener #t))
+       (serve-status! listener 401)
+       (define outcome-box (box #f))
+       (define message
+         (with-handlers ([exn:fail? exn-message])
+           (run-c1-pair d #:loopback-port port #:progress-interrupt? #t #:outcome-box outcome-box)
+           #f))
+       (check-equal? (unbox outcome-box) 'infrastructure-failure)
+       (check-true (string-contains? message "http-status-rejected"))
+       (check-false (string-contains? message "no"))
+       (define row (car (hash-ref (campaign-state d) 'attempts '())))
+       (check-equal? (hash-ref row 'failure-stage #f) "http-status-rejected")))
    (lambda ()
      (custodian-shutdown-all cust)
      (delete-directory/files d))))
