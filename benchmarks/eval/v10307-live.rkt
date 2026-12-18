@@ -4,7 +4,8 @@
 ;; ordinary q defaults, never prices usage, and never authorizes itself:
 ;; every physical send is gated by campaign-accounting.rkt plus the
 ;; manifest-derived current-live-authorization parameter.
-(require racket/format
+(require racket/date
+         racket/format
          racket/file
          racket/list
          racket/port
@@ -24,11 +25,17 @@
          manifest-sha256
          current-stage-a-head
          current-stage-a-peer
-         current-stage-a-evidence)
+         current-stage-a-evidence
+         current-stage-a-renewal-path
+         load-renewal!)
 
 (define expected-sha "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a")
 (define expected-base-head "e8afc91c091da6c770c66b52fd678f05b51c3227")
+(define expected-implementation-sha "aa57f4292608421a10f406b3fdc31747518275ad")
 (define endpoint "https://api.z.ai/api/coding/paas/v4")
+(define renewal-schema "q-v10307-stage-a-renewal-v1")
+(define renewed-grant-utc "2026-12-18T07:33:06Z")
+(define renewed-expiry-utc "2026-12-19T07:33:06Z")
 
 ;; Test seams only. Production always reads git HEAD, the fixed endpoint and
 ;; the fixed evidence class; tests may pin the head and a loopback peer.
@@ -37,6 +44,9 @@
 (define current-stage-a-head (make-parameter #f))
 (define current-stage-a-peer (make-parameter #f))
 (define current-stage-a-evidence (make-parameter #f))
+;; Test seam for the machine-readable owner renewal record. Production uses
+;; the fixed relative path; tests may pin a temporary path.
+(define current-stage-a-renewal-path (make-parameter #f))
 
 (define (fail code message [detail #f])
   (error 'v10307-live
@@ -49,6 +59,47 @@
 
 (define (manifest-sha256 path)
   (sha256-file path))
+
+(define (iso-utc->seconds value)
+  (define m
+    (regexp-match #px"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z$"
+                  (format "~a" value)))
+  (unless m
+    (fail 'renewal "invalid UTC renewal timestamp" value))
+  (define n (lambda (i) (string->number (list-ref m i))))
+  (find-seconds (n 6) (n 5) (n 4) (n 3) (n 2) (n 1) #f))
+
+(define (load-renewal!)
+  (define path
+    (or (current-stage-a-renewal-path)
+        (build-path (current-directory)
+                    ".planning/v10307-research/STAGE-A-AUTHORIZATION-RENEWAL.json")))
+  (unless (file-exists? path)
+    (fail 'authorization-required "no Stage A renewal record" path))
+  (define r (call-with-input-file path read-json))
+  (define (flag key)
+    (eq? (hash-ref r key #f) #t))
+  (unless (and (hash? r)
+               (equal? (hash-ref r 'schema #f) renewal-schema)
+               (equal? (hash-ref r 'manifest_sha256 #f) expected-sha)
+               (equal? (hash-ref r 'qualified_implementation_sha256 #f) expected-implementation-sha)
+               (equal? (hash-ref r 'scope #f) "Stage A only")
+               (equal? (hash-ref r 'grant_utc #f) renewed-grant-utc)
+               (equal? (hash-ref r 'expiry_utc #f) renewed-expiry-utc)
+               (= (- (iso-utc->seconds (hash-ref r 'expiry_utc))
+                     (iso-utc->seconds (hash-ref r 'grant_utc)))
+                  86400)
+               (> (iso-utc->seconds (hash-ref r 'expiry_utc)) (current-seconds))
+               (flag 'previous_terms_confirmed)
+               (flag 'overage_disabled)
+               (flag 'additional_charging_disabled)
+               (flag 'no_model_substitution)
+               (flag 'no_paid_fallback)
+               (flag 'subscription_quota_only)
+               (flag 'preserve_prior_consumption)
+               (flag 'conservative_accounting))
+    (fail 'authorization-required "Stage A renewal record is invalid or expired" path))
+  r)
 
 (define git-executable (or (find-executable-path "git") "/usr/bin/git"))
 
@@ -256,7 +307,7 @@
           requested-evidence
           evidence))
   (when (and (hash-ref (hash-ref manifest 'authorization) 'renewal_required #f) (not simulated?))
-    (fail 'authorization-required "manifest v4 is a draft; renewed owner authorization is required"))
+    (load-renewal!))
   (when (and peer
              (not (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$" peer)))
     (fail 'simulation-peer "loopback simulation peer must be a localhost endpoint" peer))
