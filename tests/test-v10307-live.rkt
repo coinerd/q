@@ -15,7 +15,12 @@
                   load-renewal!
                   current-stage-a-renewal-path
                   load-fresh-authorization!
-                  current-stage-a-fresh-auth-path)
+                  current-stage-a-fresh-auth-path
+                  validate-final-manifest!
+                  consume-final-authorization!
+                  current-stage-a-final-auth-path
+                  current-stage-a-final-review-path
+                  current-stage-a-final-consumption-path)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-live-authorization))
 
 (define-runtime-path here ".")
@@ -24,6 +29,7 @@
 (define relative ".planning/v10307-research/STAGE-A-MANIFEST.json")
 (define fresh-sha "f812c6cd61497fb8b8b78243490f8e963fc628f7a325350af307a6630bdd0a1a")
 (define fresh-implementation "2a9f3d00530a8c3c182948b4a2604c458a9bd13e")
+(define final-implementation "8840130425a45fdda419cc6a7bf77cc53e75db03")
 (define (find-planning-file dir rel n)
   (cond
     [(zero? n) #f]
@@ -38,6 +44,15 @@
 (define fresh-auth
   (or (find-planning-file here ".planning/v10307-research/STAGE-A-FRESH-AUTHORIZATION.json" 6)
       (error 'test "fresh authorization not found")))
+(define final-manifest
+  (or (find-planning-file here ".planning/v10307-research/STAGE-A-MANIFEST-FINAL.json" 6)
+      (error 'test "final manifest not found")))
+(define final-auth
+  (or (find-planning-file here ".planning/v10307-research/STAGE-A-FINAL-AUTHORIZATION.json" 6)
+      (error 'test "final authorization not found")))
+
+(define (write-text-file path text)
+  (call-with-output-file path #:exists 'truncate/replace (lambda (o) (display text o))))
 
 (test-case "draft manifest v4 validates against base head"
   (parameterize ([current-stage-a-head base-head])
@@ -118,7 +133,8 @@
                 (hash? (current-live-authorization)))))
 
 (test-case "fresh manifest v5 validates with separate allocation ceilings"
-  (parameterize ([current-stage-a-head base-head])
+  (parameterize ([current-stage-a-head fresh-implementation]
+                 [current-stage-a-fresh-auth-path fresh-auth])
     (define-values (m digest auth backend) (validate-fresh-manifest! fresh-manifest))
     (check-equal? digest fresh-sha)
     (check-equal? (hash-ref m 'schema) "q-v10307-stage-a-manifest-v5")
@@ -142,13 +158,17 @@
                            (write-json bad o)
                            (newline o)))
   (check-not-equal? (manifest-sha256 tmp) fresh-sha)
-  (check-exn exn:fail? (lambda () (validate-fresh-manifest! tmp)))
+  (check-exn exn:fail?
+             (lambda ()
+               (parameterize ([current-stage-a-fresh-auth-path fresh-auth]
+                              [current-stage-a-head fresh-implementation])
+                 (validate-fresh-manifest! tmp))))
   (delete-file tmp))
 
 (test-case "valid fresh authorization satisfies the 24-hour gate"
   (parameterize ([current-stage-a-fresh-auth-path fresh-auth]
                  [current-stage-a-head fresh-implementation])
-    (define r (load-fresh-authorization!))
+    (define r (load-fresh-authorization! #:manifest fresh-manifest))
     (check-equal? (hash-ref r 'manifest_sha256) fresh-sha)
     (check-equal? (hash-ref r 'qualified_implementation_sha256) fresh-implementation)
     (check-true (hash-ref r 'separate_new_allocation))
@@ -172,5 +192,73 @@
                (lambda ()
                  (parameterize ([current-stage-a-fresh-auth-path tmp]
                                 [current-stage-a-head fresh-implementation])
-                   (load-fresh-authorization!))))
+                   (load-fresh-authorization! #:manifest fresh-manifest))))
     (delete-file tmp)))
+
+(test-case "final reviewed authorization validates and binds the manifest"
+  (define digest (manifest-sha256 final-manifest))
+  (define review-path (make-temporary-file "v10307-final-review-~a.md"))
+  (write-text-file review-path (format "Decision: APPROVED\nbound manifest ~a\n" digest))
+  (define auth0 (call-with-input-file final-auth read-json))
+  (define auth
+    (hash-update auth0
+                 'review
+                 (lambda (rv) (hash-set rv 'review_sha256 (manifest-sha256 review-path)))))
+  (define auth-path (make-temporary-file "v10307-final-auth-~a.json"))
+  (call-with-output-file auth-path
+                         #:exists 'truncate/replace
+                         (lambda (o)
+                           (write-json auth o)
+                           (newline o)))
+  (define consumption (make-temporary-file "v10307-final-consume-~a.json"))
+  (delete-file consumption)
+  (dynamic-wind void
+                (lambda ()
+                  (define-values (m sha rec backend)
+                    (parameterize ([current-stage-a-final-auth-path auth-path]
+                                   [current-stage-a-final-review-path review-path]
+                                   [current-stage-a-final-consumption-path consumption]
+                                   [current-stage-a-head final-implementation])
+                      (validate-final-manifest! final-manifest)))
+                  (check-equal? sha digest)
+                  (check-equal? (hash-ref (hash-ref rec 'historical_accounting) 'unresolved_rows) 8)
+                  (check-equal? (hash-ref (hash-ref rec 'historical_accounting) 'encumbered_tokens)
+                                888192)
+                  (check-true (hash-ref (hash-ref m 'prior_consumption) 'new_allocation_separate))
+                  (check-equal? (hash-ref backend 'reasoning_effort) "low")
+                  (parameterize ([current-stage-a-final-auth-path auth-path]
+                                 [current-stage-a-final-consumption-path consumption]
+                                 [current-stage-a-head final-implementation])
+                    (consume-final-authorization! sha)
+                    (check-true (file-exists? consumption))
+                    (check-exn exn:fail? (lambda () (consume-final-authorization! sha)))))
+                (lambda ()
+                  (for ([p (in-list (list review-path auth-path consumption))])
+                    (when (file-exists? p)
+                      (delete-file p))))))
+
+(test-case "final authorization with mismatched review binding fails closed"
+  (define review-path (make-temporary-file "v10307-final-review-~a.md"))
+  (write-text-file review-path "Decision: APPROVED\nbound manifest not-the-manifest\n")
+  (define auth
+    (hash-update (call-with-input-file final-auth read-json)
+                 'review
+                 (lambda (rv) (hash-set rv 'review_sha256 (manifest-sha256 review-path)))))
+  (define auth-path (make-temporary-file "v10307-final-auth-~a.json"))
+  (call-with-output-file auth-path
+                         #:exists 'truncate/replace
+                         (lambda (o)
+                           (write-json auth o)
+                           (newline o)))
+  (dynamic-wind void
+                (lambda ()
+                  (check-exn exn:fail?
+                             (lambda ()
+                               (parameterize ([current-stage-a-final-auth-path auth-path]
+                                              [current-stage-a-final-review-path review-path]
+                                              [current-stage-a-head final-implementation])
+                                 (validate-final-manifest! final-manifest)))))
+                (lambda ()
+                  (for ([p (in-list (list review-path auth-path))])
+                    (when (file-exists? p)
+                      (delete-file p))))))
