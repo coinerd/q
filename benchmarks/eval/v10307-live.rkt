@@ -22,12 +22,15 @@
          (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key))
 (provide run-stage-a!
          validate-manifest!
+         validate-fresh-manifest!
          manifest-sha256
          current-stage-a-head
          current-stage-a-peer
          current-stage-a-evidence
          current-stage-a-renewal-path
-         load-renewal!)
+         load-renewal!
+         current-stage-a-fresh-auth-path
+         load-fresh-authorization!)
 
 (define expected-sha "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a")
 (define expected-base-head "e8afc91c091da6c770c66b52fd678f05b51c3227")
@@ -36,6 +39,15 @@
 (define renewal-schema "q-v10307-stage-a-renewal-v1")
 (define renewed-grant-utc "2026-12-18T07:33:06Z")
 (define renewed-expiry-utc "2026-12-19T07:33:06Z")
+
+;; Fresh, separately accounted campaign allocation authorized against the
+;; reviewed failure-stage implementation. Old v4 constants remain for the
+;; historical driver path and are never reused for the fresh allocation.
+(define fresh-sha "f812c6cd61497fb8b8b78243490f8e963fc628f7a325350af307a6630bdd0a1a")
+(define fresh-authorization-schema "q-v10307-stage-a-fresh-authorization-v1")
+(define fresh-implementation-sha "2a9f3d00530a8c3c182948b4a2604c458a9bd13e")
+(define fresh-grant-utc "2026-12-18T14:59:48Z")
+(define fresh-expiry-utc "2026-12-19T14:59:48Z")
 
 ;; Test seams only. Production always reads git HEAD, the fixed endpoint and
 ;; the fixed evidence class; tests may pin the head and a loopback peer.
@@ -47,6 +59,9 @@
 ;; Test seam for the machine-readable owner renewal record. Production uses
 ;; the fixed relative path; tests may pin a temporary path.
 (define current-stage-a-renewal-path (make-parameter #f))
+;; Test seam for the fresh-campaign authorization record. Production uses the
+;; fixed relative path; tests may pin a temporary path.
+(define current-stage-a-fresh-auth-path (make-parameter #f))
 
 (define (fail code message [detail #f])
   (error 'v10307-live
@@ -99,6 +114,75 @@
                (flag 'preserve_prior_consumption)
                (flag 'conservative_accounting))
     (fail 'authorization-required "Stage A renewal record is invalid or expired" path))
+  r)
+
+;; Fresh allocation gate. The historical renewal gate above is never reused
+;; for this campaign: the fresh record pins a different manifest, a different
+;; reviewed implementation, and a new 24-hour authorization window.
+(define (load-fresh-authorization!)
+  (define path
+    (or (current-stage-a-fresh-auth-path)
+        (build-path (current-directory)
+                    ".planning/v10307-research/STAGE-A-FRESH-AUTHORIZATION.json")))
+  (unless (file-exists? path)
+    (fail 'fresh-authorization-required "no fresh Stage A authorization record" path))
+  (define r (call-with-input-file path read-json))
+  (define (flag key)
+    (eq? (hash-ref r key #f) #t))
+  (define grant-seconds
+    (and (string? (hash-ref r 'grant_utc #f)) (iso-utc->seconds (hash-ref r 'grant_utc))))
+  (define expiry-seconds
+    (and (string? (hash-ref r 'expiry_utc #f)) (iso-utc->seconds (hash-ref r 'expiry_utc))))
+  (define head (or (current-stage-a-head) (string-trim (git-output "rev-parse" "HEAD"))))
+  (define implementation-ok?
+    (or (equal? head fresh-implementation-sha)
+        (zero? (system*/exit-code git-executable
+                                  "merge-base"
+                                  "--is-ancestor"
+                                  fresh-implementation-sha
+                                  "HEAD"))))
+  (define caps (hash-ref r 'net_ceilings #f))
+  (define historical (hash-ref r 'historical_accounting #f))
+  (unless (and (hash? r)
+               (equal? (hash-ref r 'schema #f) fresh-authorization-schema)
+               (equal? (hash-ref r 'manifest_sha256 #f) fresh-sha)
+               (equal? (hash-ref r 'qualified_implementation_sha256 #f) fresh-implementation-sha)
+               implementation-ok?
+               (equal? (hash-ref r 'scope #f) "Stage A only")
+               (eq? (hash-ref r 'fresh_allocation #f) #t)
+               (equal? (hash-ref r 'grant_utc #f) fresh-grant-utc)
+               (equal? (hash-ref r 'expiry_utc #f) fresh-expiry-utc)
+               (= (hash-ref r 'grant_unix #f) grant-seconds)
+               (= (hash-ref r 'expiry_unix #f) expiry-seconds)
+               (= (hash-ref r 'duration_seconds #f) 86400)
+               (= (- expiry-seconds grant-seconds) 86400)
+               (> expiry-seconds (current-seconds))
+               (flag 'previous_terms_confirmed)
+               (flag 'overage_disabled)
+               (flag 'additional_charging_disabled)
+               (flag 'no_model_substitution)
+               (flag 'no_paid_fallback)
+               (flag 'subscription_quota_only)
+               (flag 'preserve_prior_consumption)
+               (flag 'separate_new_allocation)
+               (flag 'conservative_accounting)
+               (flag 'no_supplementary_diagnostic_requests)
+               (flag 'no_replacement_runs)
+               (hash? caps)
+               (= (hash-ref caps 'runs #f) 4)
+               (= (hash-ref caps 'total_tokens #f) 400000)
+               (= (hash-ref caps 'physical_provider_requests #f) 60)
+               (= (hash-ref caps 'cumulative_model_time_ms #f) 240000)
+               (= (hash-ref caps 'total_elapsed_ms #f) 1800000)
+               (= (hash-ref caps 'per_run_tokens #f) 100000)
+               (= (hash-ref caps 'per_run_requests #f) 15)
+               (hash? historical)
+               (eq? (hash-ref historical 'preserve_all_seven_unresolved_rows #f) #t)
+               (= (hash-ref historical 'preserve_encumbered_tokens #f) 777168)
+               (= (hash-ref historical 'preserve_measured_tokens #f) 988)
+               (eq? (hash-ref historical 'do_not_erase_or_reinterpret #f) #t)
+               (eq? (hash-ref historical 'no_fabricated_settlement #f) #t))
+    (fail 'fresh-authorization-required "fresh Stage A authorization is invalid or expired" path))
   r)
 
 (define git-executable (or (find-executable-path "git") "/usr/bin/git"))
@@ -201,6 +285,93 @@
     (fail 'evidence-policy "evidence policy mismatch"))
   (values manifest sha auth backend))
 
+;; Fresh, separately accounted campaign allocation. This path deliberately
+;; duplicates the shared backend/run checks instead of relaxing the v4 gate.
+(define (validate-fresh-manifest!
+         [path (build-path (current-directory) ".planning/v10307-research/STAGE-A-MANIFEST-v5.json")])
+  (define sha (manifest-sha256 path))
+  (unless (string=? sha fresh-sha)
+    (fail 'fresh-manifest-hash "fresh manifest SHA256 mismatch" sha))
+  (define manifest (call-with-input-file path read-json))
+  (unless (equal? (hash-ref manifest 'schema #f) "q-v10307-stage-a-manifest-v5")
+    (fail 'fresh-manifest-schema "unexpected fresh manifest schema" (hash-ref manifest 'schema #f)))
+  (unless (equal? (hash-ref manifest 'base_head #f) expected-base-head)
+    (fail 'manifest-base-head "unexpected manifest base head" (hash-ref manifest 'base_head #f)))
+  (verify-head-lineage! manifest)
+  (define auth (hash-ref manifest 'authorization #f))
+  (define terms (and auth (hash-ref auth 'billing_terms #f)))
+  (unless (and (hash? auth)
+               (string? (hash-ref auth 'grant_record #f))
+               (equal? (hash-ref auth 'granted_utc #f) fresh-grant-utc)
+               (equal? (hash-ref auth 'expiry_utc #f) fresh-expiry-utc)
+               (equal? (hash-ref auth 'scope #f) "Stage A only")
+               (eq? (hash-ref auth 'fresh_allocation #f) #t)
+               (equal? (hash-ref auth 'qualified_implementation_sha256 #f) fresh-implementation-sha)
+               (string? (hash-ref auth 'zai_written_confirmation #f))
+               (hash? terms)
+               (equal? (hash-ref terms 'route #f) "zai-coding-plan")
+               (equal? (hash-ref terms 'stage_a_model #f) "glm-5.3-flash")
+               (equal? (hash-ref terms 'overage_confirmation_utc #f) "2026-12-17T21:29:41Z")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "disabled")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "no charging")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "no paid fallback"))
+    (fail 'fresh-authorization-terms "fresh manifest authorization terms are insufficient"))
+  (define backend (hash-ref manifest 'backend #f))
+  (unless (and (hash? backend)
+               (equal? (hash-ref backend 'endpoint #f) endpoint)
+               (equal? (hash-ref backend 'model #f) "glm-5.3-flash")
+               (equal? (hash-ref backend 'provider_name #f) "openai-compatible")
+               (equal? (hash-ref backend 'thinking #f) (hasheq 'type "enabled"))
+               (equal? (hash-ref backend 'reasoning_effort #f) "low")
+               (eq? (hash-ref backend 'fallback #f) #f))
+    (fail 'backend-pin "manifest backend pin mismatch"))
+  (define runs (hash-ref manifest 'runs #f))
+  (unless (and (list? runs)
+               (= 4 (length runs))
+               (equal? (map (lambda (r) (string->symbol (format "~a" (hash-ref r 'arm #f)))) runs)
+                       '(B T T B))
+               (for/and ([r (in-list runs)])
+                 (and (equal? (hash-ref r 'comparison #f) "C1")
+                      (equal? (hash-ref r 'workload #f) "W-BF")
+                      (eq? (hash-ref r 'interrupted #f) #t))))
+    (fail 'runs "Stage A run manifest mismatch"))
+  (define caps (hash-ref manifest 'ceilings #f))
+  (unless (and (hash? caps)
+               (equal? (hash-ref caps 'runs #f) 4)
+               (equal? (hash-ref caps 'total_tokens #f) 400000)
+               (equal? (hash-ref caps 'physical_provider_requests #f) 60)
+               (equal? (hash-ref caps 'cumulative_model_time_ms #f) 240000)
+               (equal? (hash-ref caps 'total_elapsed_ms #f) 1800000)
+               (equal? (hash-ref caps 'per_run_tokens #f) 100000)
+               (equal? (hash-ref caps 'per_run_requests #f) 15))
+    (fail 'fresh-ceilings "fresh Stage A ceilings mismatch"))
+  (define accounting (hash-ref manifest 'accounting #f))
+  (unless (and (hash? accounting)
+               (eq? (hash-ref accounting 'include_failed_attempts #f) #t)
+               (eq? (hash-ref accounting 'quota_only #f) #t)
+               (eq? (hash-ref accounting 'monetary_calculation #f) #f)
+               (eq? (hash-ref accounting 'paid_fallback #f) #f)
+               (eq? (hash-ref accounting 'extra_usage_purchase #f) #f)
+               (eq? (hash-ref accounting 'model_substitution #f) #f)
+               (eq? (hash-ref accounting 'prior_consumption_separately #f) #t)
+               (eq? (hash-ref accounting 'fresh_allocation_separately #f) #t))
+    (fail 'accounting "fresh accounting policy mismatch"))
+  (define prior (hash-ref manifest 'prior_consumption #f))
+  (unless (and (hash? prior)
+               (eq? (hash-ref prior 'separate_accounting #f) #t)
+               (eq? (hash-ref prior 'new_allocation_separate #f) #t)
+               (eq? (hash-ref prior 'reconciliation_required_before_dispatch #f) #t)
+               (equal? (hash-ref prior 'physical_requests #f) 13)
+               (equal? (hash-ref prior 'credentialed_requests #f) 12)
+               (equal? (hash-ref prior 'observed_tokens #f) 988)
+               (equal? (hash-ref prior 'unresolved_harness_rows #f) 7)
+               (equal? (hash-ref prior 'unresolved_encumbered_tokens #f) 777168))
+    (fail 'prior-consumption "historical consumption is not separately preserved"))
+  (unless (equal? (hash-ref (hash-ref manifest 'evidence_policy #f) 'allowed_live_class #f)
+                  "controlled-real-model")
+    (fail 'evidence-policy "evidence policy mismatch"))
+  (values manifest sha auth backend))
+
 (define (find-provider-config cfg model)
   (define providers (hash-ref cfg 'providers #f))
   (unless (hash? providers)
@@ -292,7 +463,11 @@
                       #:manifest [manifest-path
                                   (build-path (current-directory)
                                               ".planning/v10307-research/STAGE-A-MANIFEST.json")])
-  (define-values (manifest sha auth backend) (validate-manifest! manifest-path))
+  (define fresh? (string=? (manifest-sha256 manifest-path) fresh-sha))
+  (define-values (manifest sha auth backend)
+    (if fresh?
+        (validate-fresh-manifest! manifest-path)
+        (validate-manifest! manifest-path)))
   (define caps (hash-ref manifest 'ceilings))
   (define model (hash-ref backend 'model))
   (define peer (current-stage-a-peer))
@@ -306,7 +481,11 @@
           "evidence override contradicts the dispatch transport"
           requested-evidence
           evidence))
-  (when (and (hash-ref (hash-ref manifest 'authorization) 'renewal_required #f) (not simulated?))
+  (when (and fresh? (not simulated?))
+    (load-fresh-authorization!))
+  (when (and (not fresh?)
+             (not simulated?)
+             (hash-ref (hash-ref manifest 'authorization) 'renewal_required #f))
     (load-renewal!))
   (when (and peer
              (not (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$" peer)))
@@ -411,13 +590,18 @@
 (module+ main
   (require racket/cmdline)
   (define workspace #f)
+  (define manifest-path #f)
   (command-line
    #:program "q v1.03.07 Stage A controlled live driver"
    #:once-each [("--workspace") dir "Isolated Stage A workspace root" (set! workspace dir)]
+   [("--manifest") path "Manifest to execute" (set! manifest-path path)]
    #:args ()
    (unless workspace
      (fail 'workspace "Stage A requires an isolated --workspace"))
-   (define report (run-stage-a! #:workspace workspace))
+   (define report
+     (if manifest-path
+         (run-stage-a! #:workspace workspace #:manifest manifest-path)
+         (run-stage-a! #:workspace workspace)))
    (define out (build-path workspace "stage-a-report.json"))
    (call-with-output-file out
                           #:exists 'truncate/replace
