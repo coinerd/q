@@ -741,7 +741,6 @@
                      [(equal? h "") (read-bytes n in)]
                      [(not h) (void)]
                      [else (loop n)]))
-                 (sleep 0.05)
                  (display "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n" out)
                  (fprintf out
                           "data: ~a\n\n"
