@@ -20,7 +20,11 @@
          (only-in "../../util/message/message.rkt" message-content)
          (only-in "../../util/content/content-parts.rkt" text-part-text))
 (provide run-c1-pair
-         failure-outcome)
+         failure-outcome
+         current-suppress-checkpoint?)
+
+;; Test seam only: production never suppresses an observed checkpoint.
+(define current-suppress-checkpoint? (make-parameter #f))
 
 (define parser
   (string-append
@@ -269,6 +273,8 @@
             (define cp (project-checkpoint-from-events events sid (string-append "task:" sid) sid))
             (set! expected (text-part-text (car (message-content (checkpoint->message cp)))))
             (require-proof (string-contains? expected "parse.rkt") 'artifact-knowledge))
+          (when (current-suppress-checkpoint?)
+            (set! arrived? #f))
           (set! restored? #t)]))
      (define (request req)
        (unless schemas
@@ -285,9 +291,13 @@
                (when (and (equal? (hash-ref m 'role) "system")
                           (string-contains? text "# Active task checkpoint"))
                  (require-proof (and expected (string-contains? text expected)) 'matching-checkpoint)
-                 (set! arrived? #t)))))
+                 (unless (current-suppress-checkpoint?)
+                   (set! arrived? #t))))))
+         ;; Missing prior task history is always invalid. Whether the C1
+         ;; checkpoint arrived is classified at the end of the arm so a
+         ;; missing capability exercise gets its own outcome class.
          (when wire?
-           (require-proof (and history? (eq? enabled? arrived?)) 'resumed-context))
+           (require-proof history? 'resumed-context))
          (set! resumed-requests (add1 resumed-requests)))
        (when wire?
          (require-proof (and (null? retries)

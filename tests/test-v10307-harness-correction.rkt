@@ -10,7 +10,7 @@
          json
          "../benchmarks/eval/campaign-accounting.rkt"
          "../benchmarks/eval/c1-restart.rkt"
-         (only-in "../benchmarks/eval/c1-restart.rkt" failure-outcome)
+         (only-in "../benchmarks/eval/c1-restart.rkt" failure-outcome current-suppress-checkpoint?)
          (only-in "../benchmarks/eval/v10307-live.rkt"
                   run-stage-a!
                   current-stage-a-head
@@ -128,6 +128,44 @@
         (lambda ()
           (run-c1-pair d #:loopback-port port #:progress-interrupt? #t #:outcome-box outcome-box)))
        (check-equal? (unbox outcome-box) 'tool-policy-refusal)))))
+
+(test-case "missing C1 exercise is classified, never a pass"
+  (with-campaign-directory
+   (lambda (d)
+     (define cust (make-custodian))
+     (parameterize ([current-custodian cust])
+       (define listener (tcp-listen 0 16 #t "127.0.0.1"))
+       (define-values (_ port _a _b) (tcp-addresses listener #t))
+       (define peer (format "http://127.0.0.1:~a/api/coding/paas/v4" port))
+       (define settings (hasheq 'thinking (hasheq 'type "enabled") 'reasoning-effort "low"))
+       (define actions
+         (append*
+          (make-list 2 (list (put "parse.rkt" parse-src) 'stop (put "render.rkt" render-src) 'stop))))
+       (serve! listener actions void)
+       (define outcome-box (box #f))
+       (check-exn exn:fail?
+                  (lambda ()
+                    (parameterize ([current-suppress-checkpoint? #t]
+                                   [current-live-authorization (hasheq 'endpoint
+                                                                       peer
+                                                                       'model
+                                                                       "glm-5.3-flash"
+                                                                       'api-key
+                                                                       "loopback"
+                                                                       'simulation?
+                                                                       #t
+                                                                       'thinking-field
+                                                                       (hasheq 'type "enabled")
+                                                                       'reasoning-effort-field
+                                                                       "low"
+                                                                       'manifest-sha256
+                                                                       "diag")])
+                      (run-c1-pair d
+                                   #:endpoint peer
+                                   #:arms '(B T)
+                                   #:settings settings
+                                   #:outcome-box outcome-box))))
+       (check-equal? (unbox outcome-box) 'missing-capability-exercise)))))
 
 (test-case "failure classification names every explicit non-pass outcome"
   (check-equal? (failure-outcome "missing-capability-exercise") 'missing-capability-exercise)
