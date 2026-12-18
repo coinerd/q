@@ -110,7 +110,7 @@
                                                'attempts
                                                (lambda (rs)
                                                  (for/list ([r (in-list rs)])
-                                                   (hash-update r 'start-ms add1)))))))])
+                                                   (hash-update r 'logical add1)))))))])
        (define listener (tcp-listen 0 4 #t "127.0.0.1"))
        (define-values (_ port _a _b) (tcp-addresses listener #t))
        (serve-incomplete! listener)

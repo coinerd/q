@@ -42,7 +42,10 @@
          current-live-authorization
          current-campaign-limits
          current-campaign-record-hook
-         current-campaign-settlement-hook)
+         current-campaign-settlement-hook
+         current-campaign-monotonic-ms
+         current-campaign-wall-ms
+         current-campaign-timeout-hook)
 
 ;; v1.03.07 controlled live driver. A live endpoint is reachable only when
 ;; this parameter holds a validated, manifest-derived authorization. It is
@@ -117,6 +120,11 @@
 ;; Test seam for interrupted settlement: invoked inside the failure handler
 ;; before the forced durable record. Production never binds it.
 (define current-campaign-settlement-hook (make-parameter #f))
+;; Deterministic clock seams and a read-only timeout observation hook. Tests
+;; use the clocks to control deadlines; production leaves all three defaults.
+(define current-campaign-monotonic-ms (make-parameter current-inexact-monotonic-milliseconds))
+(define current-campaign-wall-ms (make-parameter current-inexact-milliseconds))
+(define current-campaign-timeout-hook (make-parameter #f))
 
 (define model "glm-5.3-flash")
 (define prices (hash model (cons 10 40)))
@@ -172,10 +180,13 @@
        [(string-contains? m "inconsistent usage") "usage-contradictory"]
        [(string-contains? m "uncertain usage") "usage-uncertain"]
        [(string-contains? m "stale ticket") "settlement-stale"]
+       [(string-contains? m "settlement target ambiguous") "settlement-ambiguous"]
+       [(string-contains? m "settlement target missing") "settlement-missing"]
+       [(string-contains? m "settlement target already settled") "settlement-settled"]
        [(string-contains? m "time budget") "time-expired"]
        [else "unclassified"])]))
 (define (now)
-  (inexact->exact (floor (current-inexact-milliseconds))))
+  (inexact->exact (floor ((current-campaign-wall-ms)))))
 (define (locked root f)
   (parameterize ([current-supplemental-authority-root root])
     (define path (build-path (root!) "campaign.json"))
@@ -276,8 +287,7 @@
                       (limit-value limits 'cumulative-model-time-ms)))
   (when (and (limit-value limits 'total-elapsed-ms) (limit-value limits 'elapsed-start-ms))
     (enforce-ceiling! 'total-elapsed-ms
-                      (- (current-inexact-monotonic-milliseconds)
-                         (limit-value limits 'elapsed-start-ms))
+                      (- ((current-campaign-monotonic-ms)) (limit-value limits 'elapsed-start-ms))
                       (limit-value limits 'total-elapsed-ms))))
 (define (usage-pair usage)
   (define (field keys)
@@ -309,19 +319,22 @@
              (not (equal? (hash-ref usage 'total_tokens) (apply + pair))))
     (error 'campaign "inconsistent usage"))
   ;; Documented Z.ai detail fields are inclusive subsets, never extra
-  ;; charges. They are validated but never added to the reported pair.
+  ;; charges. Absent fields are optional; a present field is always validated.
+  ;; Explicit false/null/malformed values are never mistaken for absence.
   (define (detail key allowed-keys name cap)
-    (define d (hash-ref usage key #f))
-    (and d
-         (let ()
-           (unless (and (hash? d)
-                        (for/and ([k (in-hash-keys d)])
-                          (memq k allowed-keys)))
-             (error 'campaign "unsupported usage metadata"))
-           (define n (hash-ref d name #f))
-           (unless (and (exact-nonnegative-integer? n) (<= n cap))
-             (error 'campaign "uncertain usage details"))
-           n)))
+    (if (not (hash-has-key? usage key))
+        #f
+        (let ([d (hash-ref usage key)])
+          (unless (and (hash? d)
+                       (for/and ([k (in-hash-keys d)])
+                         (memq k allowed-keys)))
+            (error 'campaign "unsupported usage metadata"))
+          (unless (hash-has-key? d name)
+            (error 'campaign "uncertain usage details"))
+          (define n (hash-ref d name))
+          (unless (and (exact-nonnegative-integer? n) (<= n cap))
+            (error 'campaign "uncertain usage details"))
+          n)))
   (define cached (detail 'prompt_tokens_details '(cached_tokens) 'cached_tokens (car pair)))
   (define reasoning
     (detail 'completion_tokens_details '(reasoning_tokens) 'reasoning_tokens (cadr pair)))
@@ -404,7 +417,7 @@
     (error 'campaign "unknown arm"))
   (define name (symbol->string arm))
   (define wanted (or expected (if (eq? arm 'B) "ready" "B-done")))
-  (define start (current-inexact-monotonic-milliseconds))
+  (define start ((current-campaign-monotonic-ms)))
   (define claimed
     (transition! root
                  (lambda (s)
@@ -417,26 +430,44 @@
   (define (remaining)
     (define limits (current-campaign-limits))
     (define t (now))
-    (define mono (current-inexact-monotonic-milliseconds))
+    (define mono ((current-campaign-monotonic-ms)))
+    (define state (campaign-state root))
     (define elapsed (- t (hash-ref claimed 'arm-start)))
     (define arm-ms (min 600000 (limit-value limits 'arm-time-ms 600000)))
     (define campaign-ms (min 1200000 (limit-value limits 'campaign-time-ms 1200000)))
+    ;; A manifest budget is a deadline, not only a post-hoc ceiling. Convert
+    ;; every applicable budget into the time left before dispatch so the
+    ;; effective timeout never outlives any of them.
+    (define model-ceiling (limit-value limits 'cumulative-model-time-ms))
+    (define model-used (+ (limit-value limits 'prior-model-time-ms 0) (attempt-wall-ms state)))
+    (define model-budget
+      (if model-ceiling
+          (begin
+            (enforce-ceiling! 'cumulative-model-time-ms model-used model-ceiling)
+            (- model-ceiling model-used))
+          +inf.0))
+    (define elapsed-ceiling (limit-value limits 'total-elapsed-ms))
+    (define elapsed-used
+      (and (limit-value limits 'elapsed-start-ms) (- mono (limit-value limits 'elapsed-start-ms))))
+    (define elapsed-budget
+      (if (and elapsed-ceiling elapsed-used)
+          (begin
+            (enforce-ceiling! 'total-elapsed-ms elapsed-used elapsed-ceiling)
+            (- elapsed-ceiling elapsed-used))
+          +inf.0))
     (define ms
       (min (- arm-ms elapsed)
            (- arm-ms (- mono start))
-           (- campaign-ms (- t (hash-ref claimed 'start)))))
+           (- campaign-ms (- t (hash-ref claimed 'start)))
+           model-budget
+           elapsed-budget))
     (unless (and (>= elapsed 0) (> ms 0))
-      (error 'campaign "deadline"))
-    (when (limit-value limits 'cumulative-model-time-ms)
-      (enforce-ceiling! 'cumulative-model-time-ms
-                        (+ (limit-value limits 'prior-model-time-ms 0)
-                           (attempt-wall-ms (campaign-state root)))
-                        (limit-value limits 'cumulative-model-time-ms)))
-    (when (and (limit-value limits 'total-elapsed-ms) (limit-value limits 'elapsed-start-ms))
-      (enforce-ceiling! 'total-elapsed-ms
-                        (- mono (limit-value limits 'elapsed-start-ms))
-                        (limit-value limits 'total-elapsed-ms)))
-    (/ ms 1000))
+      (error 'campaign "time budget exhausted"))
+    (define seconds (/ ms 1000))
+    (define hook (current-campaign-timeout-hook))
+    (when (procedure? hook)
+      (hook seconds))
+    seconds)
   (define (idle! state)
     (unless (and (equal? (hash-ref state 'phase) name)
                  (zero? (hash-ref (campaign-totals state) 'unresolved)))
@@ -533,7 +564,7 @@
     (define attempt #f)
     (define settled? (box #f))
     (define (offset-ms)
-      (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) start))))
+      (inexact->exact (floor (- ((current-campaign-monotonic-ms)) start))))
     (define outbound-id #f)
     ;; Redacted observation of the exact outbound body validated by permit!.
     ;; This is not a claim about the remote provider's internal effective
@@ -554,6 +585,9 @@
           ;; previous request used zero tokens. No duplicate ordinals.
           (when (and size (not (equal? totals (campaign-totals s name))))
             (error 'campaign "stale preview"))
+          ;; The logical ordinal is computed from the committed state, never
+          ;; from a stale preview. It is the immutable settlement identity.
+          (define logical (add1 (hash-ref (campaign-totals s name) 'provider-quota)))
           (set!
            attempt
            (if size
@@ -562,7 +596,7 @@
                 'wire-bytes
                 size
                 'logical
-                (add1 (hash-ref totals 'provider-quota))
+                logical
                 'worker
                 0
                 'start-ms
@@ -574,7 +608,7 @@
                   [(not live?) "openai-compatible:loopback-coding-v4:glm-5.3-flash:stream:default"]
                   [simulation? "openai-compatible:loopback-simulation:glm-5.3-flash:stream:low"]
                   [else "openai-compatible:zai-coding-plan:glm-5.3-flash:stream:low"]))
-               row))
+               (hash-set row 'logical logical)))
           (define next (hash-update s 'attempts (lambda (rows) (append rows (list attempt)))))
           (check! next name)
           next)))
@@ -642,25 +676,31 @@
                    (lambda (s)
                      (unless (or force? (equal? ticket s))
                        (error 'campaign "stale ticket"))
-                     (define rows (hash-ref s 'attempts))
-                     (define target (or attempt (last rows)))
-                     (define (same-row? r)
-                       (and (equal? (hash-ref r 'arm #f) (hash-ref target 'arm #f))
-                            (equal? (hash-ref r 'purpose #f) (hash-ref target 'purpose #f))
-                            (equal? (hash-ref r 'reserved #f) (hash-ref target 'reserved #f))
-                            (equal? (hash-ref r 'start-ms #f) (hash-ref target 'start-ms #f))
-                            (equal? (hash-ref r 'wire-bytes #f) (hash-ref target 'wire-bytes #f))))
-                     (define index
-                       (let loop ([rs rows]
-                                  [i 0]
-                                  [found #f])
-                         (cond
-                           [(null? rs) found]
-                           [(same-row? (car rs)) (loop (cdr rs) (add1 i) i)]
-                           [else (loop (cdr rs) (add1 i) found)])))
-                     (unless index
+                     (unless attempt
                        (error 'campaign "settlement target missing"))
-                     (define base (list-ref rows index))
+                     (define target-arm (hash-ref attempt 'arm))
+                     (define target-logical (hash-ref attempt 'logical #f))
+                     (unless (exact-positive-integer? target-logical)
+                       (error 'campaign "settlement target missing"))
+                     (define rows (hash-ref s 'attempts))
+                     (define candidates
+                       (for/list ([r (in-list rows)]
+                                  [i (in-naturals)]
+                                  #:when (and (equal? (hash-ref r 'arm #f) target-arm)
+                                              (equal? (hash-ref r 'logical #f) target-logical)))
+                         (cons i r)))
+                     (when (null? candidates)
+                       (error 'campaign "settlement target missing"))
+                     (when (> (length candidates) 1)
+                       (error 'campaign "settlement target ambiguous"))
+                     (define index (car (car candidates)))
+                     (define base (cdr (car candidates)))
+                     ;; Never overwrite usage, identity or end-ms evidence that
+                     ;; an earlier settlement already established.
+                     (when (or (hash-ref base 'actual #f)
+                               (hash-ref base 'identity-disposition #f)
+                               (hash-ref base 'end-ms #f))
+                       (error 'campaign "settlement target already settled"))
                      (define row
                        (if wire?
                            (hash-set* base 'actual actual 'end-ms (offset-ms))
@@ -690,15 +730,18 @@
     ;; re-raised; a bounded redacted stage token records why settlement ran.
     (define (settle-failure! e disposition stage)
       (define settled-cleanly? #t)
+      (define reported-stage stage)
       (when (and ticket (not (unbox settled?)))
         (define hook (current-campaign-settlement-hook))
         (when (procedure? hook)
           (hook (lambda (change) (transition! root change))))
-        (with-handlers ([exn:fail? (lambda (_) (set! settled-cleanly? #f))])
+        (with-handlers ([exn:fail? (lambda (se)
+                                     (set! settled-cleanly? #f)
+                                     (set! reported-stage (transport-failure-stage se)))])
           (record! "invalid" #f disposition #f stage #:force? #t)))
       (raise (if settled-cleanly?
                  e
-                 (exn:fail (format "~a [settlement-unavailable: ~a]" (exn-message e) stage)
+                 (exn:fail (format "~a [settlement-unavailable: ~a]" (exn-message e) reported-stage)
                            (exn-continuation-marks e)))))
     (define (settle-transport-failure! e)
       (settle-failure! e "infrastructure-failure" (transport-failure-stage e)))
