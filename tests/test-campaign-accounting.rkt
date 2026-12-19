@@ -75,7 +75,11 @@
 
 ;; Physical HTTP, but only to an ephemeral local fixture. No credential lookup,
 ;; nonlocal address, provider or historical campaign configuration.
-(define (exercise-stream d trace [fault #f])
+(define (exercise-stream d
+                         trace
+                         [fault #f]
+                         #:max-tokens [max-tokens 20]
+                         #:capture-error? [capture-error? #f])
   (define cust (make-custodian))
   (define cancel? (memq fault '(setup lazy)))
   (define owner (box #f))
@@ -118,7 +122,11 @@
                         "data: ~a\n\n"
                         (if (symbol? event)
                             "[DONE]"
-                            (jsexpr->string event))))
+                            (jsexpr->string event)))
+               ;; Cooperatively yield between frames so a large fragmented
+               ;; stream cannot starve the parser thread into its idle window.
+               (flush-output out)
+               (sync/timeout 0.0001 never-evt))
              (flush-output out)])
           (when cancel?
             (when (eof-object? (read-byte in))
@@ -129,7 +137,8 @@
          (make-openai-compatible-provider
           (hash 'api-key "dummy" 'base-url endpoint 'model "wrong-default")
           #:strict-stream? #t))
-       (define req (make-model-request '() '() (hasheq 'model "glm-5.3-flash" 'max-tokens 20)))
+       (define req
+         (make-model-request '() '() (hasheq 'model "glm-5.3-flash" 'max-tokens max-tokens)))
        (define (start)
          (set-box! owner (current-thread))
          (define next (provider-stream adapter req))
@@ -140,15 +149,18 @@
              next))
        (define result
          (with-handlers ([exn:break? (lambda (_) 'cancelled)]
-                         [exn:fail? (lambda (_) #f)])
+                         [exn:fail? (lambda (e)
+                                      (if capture-error?
+                                          (list #f (exn-message e))
+                                          #f))])
            (call-with-campaign-arm
             d
             'B
             (lambda (dispatch)
               (set-box! owner (current-thread))
               (if wire?
-                  (dispatch 'retry 'remaining 20 req #:stream-endpoint endpoint)
-                  (dispatch 'retry 100 20 start #:stream-endpoint endpoint))))))
+                  (dispatch 'retry 'remaining max-tokens req #:stream-endpoint endpoint)
+                  (dispatch 'retry 100 max-tokens start #:stream-endpoint endpoint))))))
        (when cancel?
          (check-equal? result 'cancelled)
          (check-not-false (sync/timeout 2 closed)))
@@ -156,11 +168,11 @@
        (match-define (list (list ticket) body) (unbox captured))
        (check-equal? (hash-ref ticket 'reserved)
                      (if wire?
-                         '(110000 20)
-                         '(100 20)))
+                         (list 110000 max-tokens)
+                         (list 100 max-tokens)))
        (check-false (hash-ref ticket 'actual))
        (check-equal? (hash-ref body 'model) "glm-5.3-flash")
-       (check-equal? (hash-ref body 'max_tokens) 20)
+       (check-equal? (hash-ref body 'max_tokens) max-tokens)
        (check-true (hash-ref body 'stream))
        (check-true (hash-ref (hash-ref body 'stream_options) 'include_usage))
        (check-false (hash-has-key? body 'reasoning))
@@ -912,3 +924,86 @@
   (check-true (string-contains? settled "settlement-unavailable: settlement-settled"))
   (check-equal? (hash-ref (first rs3) 'actual) '(7 7))
   (check-equal? (hash-ref (first rs3) 'end-ms) 0))
+
+;; Fragmented streams are legitimate. The bound is derived from the request's
+;; output-token cap: one payload frame per token plus fixed framing frames.
+(define (fragmented-trace payload-frames #:reason [reason "stop"])
+  (define first-frame (hasheq 'model "glm-5.3-flash" 'id "private-response" 'usage 'null))
+  (define payload
+    (for/list ([i (in-range payload-frames)])
+      (hasheq 'choices (list (hasheq 'delta (hasheq 'content "x"))))))
+  (define stop (hasheq 'choices (list (hasheq 'finish_reason reason))))
+  (define usage-frame
+    (hasheq 'usage (hasheq 'prompt_tokens 40 'completion_tokens 12 'total_tokens 52)))
+  (append (list first-frame) payload (list stop usage-frame 'done)))
+
+(test-case "valid fragmented streams of 63 through 1024 frames settle with zero unresolved"
+  (for ([frames '(63 64 255 1024)])
+    (fixture (lambda (d)
+               (define result (exercise-stream d (fragmented-trace frames) #:max-tokens 1024))
+               (check-equal? (length result) (+ frames 3))
+               (define row (first (rows d)))
+               (check-equal? (hash-ref row 'actual) '(40 12))
+               (check-equal? (hash-ref row 'identity-disposition) "match")
+               (define totals (campaign-totals (campaign-state d)))
+               (check-equal? (hash-ref totals 'unresolved) 0)
+               (check-equal? (hash-ref totals 'input-tokens) 40)
+               (check-equal? (hash-ref totals 'output-tokens) 12)))))
+
+(test-case "frame bound derives from output cap and emits a redacted frame-count diagnostic"
+  (fixture (lambda (d)
+             (define captured
+               (exercise-stream d (fragmented-trace 25) #:max-tokens 20 #:capture-error? #t))
+             (check-false (first captured))
+             (check-true (string-contains? (second captured) "ambiguous stream: frame-count")
+                         (second captured))
+             (define row (first (rows d)))
+             (check-equal? (hash-ref row 'failure-stage) "stream-ambiguous")
+             (check-false (hash-ref row 'actual))
+             (define totals (campaign-totals (campaign-state d)))
+             (check-equal? (hash-ref totals 'unresolved) 1)
+             (check-equal? (hash-ref totals 'unresolved-output) 20))))
+
+(test-case "each stream-ambiguous predicate produces a distinct redacted diagnostic"
+  (define first-frame (hasheq 'model "glm-5.3-flash" 'id "private-response" 'usage 'null))
+  (define stop (hasheq 'choices (list (hasheq 'finish_reason "stop"))))
+  (define bad-stop (hasheq 'choices (list (hasheq 'finish_reason "length"))))
+  (define delta (hasheq 'choices (list (hasheq 'delta (hasheq 'content "x")))))
+  (define usage-frame
+    (hasheq 'usage (hasheq 'prompt_tokens 40 'completion_tokens 12 'total_tokens 52)))
+  (define cases
+    (list (cons "duplicate-usage" (list first-frame stop usage-frame usage-frame 'done))
+          (cons "early-usage" (list first-frame usage-frame stop usage-frame 'done))
+          (cons "post-finish-delta" (list first-frame stop delta usage-frame 'done))
+          (cons "finish-reason" (list first-frame bad-stop usage-frame 'done))))
+  (define stages '())
+  (for ([entry (in-list cases)])
+    (define token (car entry))
+    (define trace (cdr entry))
+    (define-values (message stage)
+      (fixture (lambda (d)
+                 (define captured (exercise-stream d trace #:capture-error? #t))
+                 (check-false (first captured))
+                 (values (second captured) (hash-ref (first (rows d)) 'failure-stage)))))
+    (check-true (string-contains? message (format "ambiguous stream: ~a" token)) message)
+    (set! stages (cons stage stages)))
+  (check-equal? (remove-duplicates stages) '("stream-ambiguous")))
+
+(test-case "reconciliation keeps unresolved reservations and excludes settled superseded reservations"
+  (fixture (lambda (d)
+             (define usage (hasheq 'prompt_tokens 40 'completion_tokens 10 'total_tokens 50))
+             (with-handlers ([exn:fail? void])
+               (call-with-campaign-arm d
+                                       'B
+                                       (lambda (dispatch)
+                                         (dispatch 'task 100 10 (lambda () (values 'ok usage)))
+                                         (dispatch 'task 100 10 (lambda () (error 'probe "boom"))))))
+             (define totals (campaign-totals (campaign-state d)))
+             (check-equal? (hash-ref totals 'provider-quota) 2)
+             (check-equal? (hash-ref totals 'observed-input) 40)
+             (check-equal? (hash-ref totals 'observed-output) 10)
+             (check-equal? (hash-ref totals 'unresolved-input) 100)
+             (check-equal? (hash-ref totals 'unresolved-output) 10)
+             (check-equal? (hash-ref totals 'input-tokens) 140)
+             (check-equal? (hash-ref totals 'output-tokens) 20)
+             (check-equal? (hash-ref totals 'unresolved) 1))))

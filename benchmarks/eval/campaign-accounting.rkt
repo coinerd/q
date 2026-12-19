@@ -345,17 +345,38 @@
       (error 'campaign "inconsistent usage")))
   pair)
 
-;; Strict, bounded loopback fixture only. One physical adapter invocation,
-;; including lazy reads, under the same reservation and deadline. Correlate
-;; sparse wire assertions in memory; no native ids enter the journal.
+;; Strict, bounded stream consumer. One physical adapter invocation, including
+;; lazy reads, stays under the same reservation and deadline. Correlate sparse
+;; wire assertions in memory; no native ids enter the journal.
+;;
+;; Fragmentation is legitimate: a provider may emit one output token per frame.
+;; The frame bound is therefore derived from the authorized per-send output cap
+;; (one payload frame per token) plus four fixed control frames: initial
+;; identity, finish reason, terminal usage, and end-of-stream sentinel. Payload
+;; characters are bounded by the existing 10 MiB response-body limit in
+;; llm/stream.rkt, so a chatty peer cannot grow memory without bound.
+(define stream-fixed-frames 4)
+(define max-stream-payload-chars (* 10 1024 1024))
+
+(define (stream-chunk-payload-chars c)
+  (+ (string-length (or (stream-chunk-delta-text c) ""))
+     (string-length (or (stream-chunk-delta-thinking c) ""))))
+
 (define (consume-stream next endpoint cap reject! [outbound-id #f])
   (define ids (make-hasheq))
   (when outbound-id
     (hash-set! ids 'q-request-id outbound-id))
   (define matched? #f)
+  ;; Fixed, redacted diagnostic tokens. Every one keeps the shared
+  ;; "ambiguous stream" prefix so transport classification stays stable, but
+  ;; each predicate is independently identifiable in a failure record.
+  (define (ambiguous! token)
+    (error 'campaign (format "ambiguous stream: ~a" token)))
   (let loop ([chunks '()]
              [finished? #f]
-             [usage #f])
+             [usage #f]
+             [frames 0]
+             [payload-chars 0])
     (define c (next))
     (cond
       [(not c)
@@ -390,25 +411,30 @@
                       (equal? (hash-ref p 'identity-disposition) "match"))
            (reject! "mismatch"))
          (set! matched? #t))
-       ;; R is serial: at most one logical tool per response (possibly
-       ;; fragmented), hence at most 12 operations under the 64-op cap.
+       ;; R is serial: one logical tool call per response, possibly fragmented.
        (define delta (stream-chunk-delta-tool-call c))
        (when (and outbound-id delta (not (equal? (hash-ref delta 'index #f) 0)))
          (error 'campaign "unexpected tool batch"))
        (define final? (stream-chunk-done? c))
        (define u (stream-chunk-usage c))
-       (when (or usage
-                 (>= (length chunks) 64)
-                 (and final? (not (member (stream-chunk-finish-reason c) '("stop" "tool_calls"))))
-                 (and u (not (or final? finished?)))
-                 (and finished?
-                      (or (not u)
-                          final?
-                          (stream-chunk-delta-text c)
-                          (stream-chunk-delta-thinking c)
-                          (stream-chunk-delta-tool-call c))))
-         (error 'campaign "ambiguous stream"))
-       (loop (cons c chunks) (or finished? final?) u)])))
+       (define next-frames (add1 frames))
+       (define next-chars (+ payload-chars (stream-chunk-payload-chars c)))
+       (cond
+         [(> next-frames (+ stream-fixed-frames cap)) (ambiguous! "frame-count")]
+         [(> next-chars max-stream-payload-chars) (ambiguous! "payload-size")]
+         [usage (ambiguous! "duplicate-usage")]
+         [(and final? (not (member (stream-chunk-finish-reason c) '("stop" "tool_calls"))))
+          (ambiguous! "finish-reason")]
+         [(and u (not (or final? finished?))) (ambiguous! "early-usage")]
+         [(and finished?
+               (or (not u)
+                   final?
+                   (stream-chunk-delta-text c)
+                   (stream-chunk-delta-thinking c)
+                   (stream-chunk-delta-tool-call c)))
+          (ambiguous! "post-finish-delta")]
+         [else (void)])
+       (loop (cons c chunks) (or finished? final?) u next-frames next-chars)])))
 
 ;; Claim once, before setup. A killed or interrupted owner strands its arm;
 ;; a pending physical request holds the entire bound. Never hold a lock over I/O.
