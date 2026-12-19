@@ -23,7 +23,8 @@
                   current-stage-a-final-auth-path
                   current-stage-a-final-review-path
                   current-stage-a-final-consumption-path
-                  current-stage-a-clock)
+                  current-stage-a-clock
+                  provision-campaign!)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-live-authorization))
 
 (define-runtime-path here ".")
@@ -452,3 +453,18 @@
                   (for ([p (in-list (list review-path auth-path))])
                     (when (file-exists? p)
                       (delete-file p))))))
+
+(test-case "campaign provisioning is idempotent across a preflight and a live run"
+  (define root (make-temporary-file "v10307-provision-~a" 'directory))
+  (file-or-directory-permissions root #o700)
+  (dynamic-wind void
+                (lambda ()
+                  (provision-campaign! root "C1-W-BF-AB-1")
+                  (define ledger (build-path root "C1-W-BF-AB-1" "campaign.json"))
+                  (check-true (file-exists? ledger))
+                  (define before (call-with-input-file ledger port->string))
+                  ;; A non-consuming preflight may already have initialized the ledger.
+                  ;; The real run must reload it, not attempt to initialize it again.
+                  (provision-campaign! root "C1-W-BF-AB-1")
+                  (check-equal? (call-with-input-file ledger port->string) before))
+                (lambda () (delete-directory/files root))))
