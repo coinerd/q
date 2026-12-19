@@ -22,6 +22,7 @@
          (only-in "../../util/content/content-parts.rkt" text-part-text))
 (provide run-c1-pair
          failure-outcome
+         c1-progress-interrupt?
          current-suppress-checkpoint?)
 
 ;; Test seam only: production never suppresses an observed checkpoint.
@@ -96,6 +97,10 @@
   (and (pair? outcomes)
        (for/and ([r (in-list outcomes)])
          (hash-ref r 'ok? #f))))
+;; Progress is driven only by verified parser success, never by prompt index.
+(define (c1-progress-interrupt? enabled? parser-passed?)
+  (and enabled? parser-passed?))
+
 (define (failure-outcome message)
   (cond
     [(string-contains? message "missing-capability-exercise") 'missing-capability-exercise]
@@ -330,10 +335,12 @@
                              (for/and ([c checks])
                                (not (eq? (hash-ref c 'result) 'unavailable))))
                         'stage-authority)))
-     ;; Interrupt only after the independent oracle verifies partial progress.
-     ;; The production runner still owns close-session!/open-session restoration.
-     (define (progress? project _session index _final _calls)
-       (and progress-interrupt? (zero? index) (parser-passed? project)))
+     ;; Interrupt on the first independently verified parser-passing partial
+     ;; state, regardless of prompt index. The production runner still owns
+     ;; close-session!/open-session restoration. Index-zero-only interruption
+     ;; made multi-prompt runs skip the required resumption branch entirely.
+     (define (progress? project _session _index _final _calls)
+       (c1-progress-interrupt? progress-interrupt? (parser-passed? project)))
      (define factory
        (make-controlled-provider-factory effective (make-producer request) #:dirs-box dirs))
      (define guard

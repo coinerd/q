@@ -46,7 +46,12 @@
          stage-a-now-seconds
          current-stage-a-credential-loader
          consume-final-authorization!
-         provision-campaign!)
+         provision-campaign!
+         validate-recovery-manifest!
+         run-stage-a-recovery!
+         current-stage-a-recovery-auth-path
+         current-stage-a-recovery-review-path
+         current-stage-a-recovery-consumption-path)
 
 (define expected-sha "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a")
 (define expected-base-head "e8afc91c091da6c770c66b52fd678f05b51c3227")
@@ -76,6 +81,30 @@
 (define max-per-run-tokens 100000)
 (define max-per-run-requests 15)
 
+;; Independently reviewed single-arm recovery of the one invalid fourth run.
+;; These ceilings are a strict subset of the original Stage A ceilings.
+(define recovery-authorization-schema "q-v10307-stage-a-recovery-authorization-v1")
+(define recovery-manifest-schema "q-v10307-stage-a-recovery-manifest-v1")
+(define recovery-grant-relative ".planning/v10307-research/STAGE-A-RECOVERY-AUTHORIZATION.json")
+(define recovery-review-relative ".planning/v10307-research/REVIEW-V1.03.07-RECOVERY.md")
+(define recovery-consumption-relative ".planning/v10307-research/STAGE-A-RECOVERY-CONSUMPTION.json")
+(define recovery-workspace-key "C1-W-BF-BA-2-R")
+(define recovery-caps
+  (hasheq 'runs
+          1
+          'total_tokens
+          100000
+          'physical_provider_requests
+          15
+          'cumulative_model_time_ms
+          60000
+          'total_elapsed_ms
+          600000
+          'per_run_tokens
+          100000
+          'per_run_requests
+          15))
+
 ;; Test seams only. Production always reads git HEAD, the fixed endpoint and
 ;; the fixed evidence class; tests may pin the head and a loopback peer.
 ;; A non-#f peer never loads a credential and can only emit
@@ -94,6 +123,10 @@
 (define current-stage-a-final-auth-path (make-parameter #f))
 (define current-stage-a-final-review-path (make-parameter #f))
 (define current-stage-a-final-consumption-path (make-parameter #f))
+;; Test seams for the single-arm recovery authorization and its review/marker.
+(define current-stage-a-recovery-auth-path (make-parameter #f))
+(define current-stage-a-recovery-review-path (make-parameter #f))
+(define current-stage-a-recovery-consumption-path (make-parameter #f))
 ;; Test seam for authorization expiry checks. Production uses the real clock;
 ;; deterministic tests may pin a time inside the reviewed grant window.
 (define current-stage-a-clock (make-parameter #f))
@@ -127,6 +160,17 @@
 (define (final-consumption-path)
   (or (current-stage-a-final-consumption-path)
       (build-path (current-directory) final-consumption-relative)))
+
+(define (recovery-auth-path)
+  (or (current-stage-a-recovery-auth-path) (build-path (current-directory) recovery-grant-relative)))
+
+(define (recovery-review-path)
+  (or (current-stage-a-recovery-review-path)
+      (build-path (current-directory) recovery-review-relative)))
+
+(define (recovery-consumption-path)
+  (or (current-stage-a-recovery-consumption-path)
+      (build-path (current-directory) recovery-consumption-relative)))
 
 (define (read-record path code)
   (unless (file-exists? path)
@@ -1022,22 +1066,407 @@
           'accounting-integrity
           #t))
 
+;; Single-arm recovery gate. Every campaign-specific digest, timestamp and
+;; accounting value comes from independently reviewed records; this manifest
+;; never authorizes itself.
+(define (check-external-read-only-root! path who)
+  (unless (complete-path? path)
+    (fail who "absolute campaign workspace required" path))
+  (define clean (simplify-path path #f))
+  (when (or (path-within? clean (current-directory)) (path-within? clean q-source-root))
+    (fail who "campaign authority root is inside project/control source" clean))
+  (let checkout-loop ([p clean])
+    (define marker (build-path p ".git"))
+    (when (or (file-exists? marker) (directory-exists? marker) (link-exists? marker))
+      (fail who "campaign workspace is inside a source checkout" clean))
+    (define-values (base _name _dir?) (split-path p))
+    (when (path? base)
+      (checkout-loop base)))
+  clean)
+
+(define (load-recovery-authorization! #:manifest [manifest-path #f])
+  (define path (recovery-auth-path))
+  (define r (read-record path 'recovery-authorization-required))
+  (define grant-seconds
+    (and (string? (hash-ref r 'grant_utc #f)) (iso-utc->seconds (hash-ref r 'grant_utc))))
+  (define expiry-seconds
+    (and (string? (hash-ref r 'expiry_utc #f)) (iso-utc->seconds (hash-ref r 'expiry_utc))))
+  (define manifest-digest (hash-ref r 'manifest_sha256 #f))
+  (define implementation (hash-ref r 'qualified_implementation_sha256 #f))
+  (define head (or (current-stage-a-head) (string-trim (git-output "rev-parse" "HEAD"))))
+  (define implementation-ok?
+    (or (equal? head implementation)
+        (and
+         (git-sha? implementation)
+         (zero?
+          (system*/exit-code git-executable "merge-base" "--is-ancestor" implementation "HEAD")))))
+  (define caps (hash-ref r 'net_ceilings #f))
+  (define review (hash-ref r 'review #f))
+  (define review-relative (and (hash? review) (hash-ref review 'review_record #f)))
+  (define review-path
+    (or (current-stage-a-recovery-review-path)
+        (and (string? review-relative) (build-path (current-directory) review-relative))))
+  (define review-text
+    (and review-path (file-exists? review-path) (call-with-input-file review-path port->string)))
+  (authorization-flags! r
+                        'recovery-authorization-required
+                        '(fresh_allocation separate_new_allocation
+                                           previous_terms_confirmed
+                                           overage_disabled
+                                           additional_charging_disabled
+                                           no_model_substitution
+                                           no_paid_fallback
+                                           subscription_quota_only
+                                           preserve_prior_consumption
+                                           conservative_accounting
+                                           no_supplementary_diagnostic_requests
+                                           no_replacement_runs
+                                           single_arm_recovery_only
+                                           no_repetition_of_retained_runs
+                                           preserve_invalid_attempt))
+  (unless (and (equal? (hash-ref r 'schema #f) recovery-authorization-schema)
+               (equal? (hash-ref r 'source #f) "owner")
+               (equal? (hash-ref r 'owner #f) "coinerd")
+               (equal? (hash-ref r 'scope #f) "Stage A recovery only")
+               grant-seconds
+               expiry-seconds
+               (= (hash-ref r 'grant_unix #f) grant-seconds)
+               (= (hash-ref r 'expiry_unix #f) expiry-seconds)
+               (= (hash-ref r 'duration_seconds #f) 86400)
+               (= (- expiry-seconds grant-seconds) 86400)
+               (> expiry-seconds (stage-a-now-seconds))
+               (sha256-hex? manifest-digest)
+               (or (not manifest-path) (equal? manifest-digest (manifest-sha256 manifest-path)))
+               (git-sha? implementation)
+               implementation-ok?
+               (equal? caps recovery-caps)
+               (list? (hash-ref r 'runs #f))
+               (= 1 (length (hash-ref r 'runs)))
+               (equal? (hash-ref (car (hash-ref r 'runs)) 'arm #f) "B")
+               (= (hash-ref (car (hash-ref r 'runs)) 'replicate #f) 2)
+               (hash? (hash-ref r 'source_campaign #f))
+               (hash? (hash-ref r 'retained_evidence #f))
+               (hash? review)
+               (string? review-relative)
+               (sha256-hex? (hash-ref review 'review_sha256 #f))
+               (equal? (hash-ref review 'review_sha256) (sha256-file review-path))
+               (equal? (hash-ref review 'decision #f) "APPROVED")
+               (string? (hash-ref review 'reviewer #f))
+               (string? review-text)
+               (string-contains? review-text "Decision: APPROVED")
+               (string-contains? review-text manifest-digest))
+    (fail 'recovery-authorization-required
+          "recovery authorization record, review or binding is invalid"
+          path))
+  r)
+
+(define (check-recovery-authorization-unused!)
+  (define path (recovery-consumption-path))
+  (when (file-exists? path)
+    (fail 'recovery-authorization-consumed
+          "single-arm recovery authorization has already been consumed"
+          path)))
+
+(define (consume-recovery-authorization! sha)
+  (check-recovery-authorization-unused!)
+  (define path (recovery-consumption-path))
+  (define parent (or (path-only path) (current-directory)))
+  (make-directory* parent)
+  (call-with-output-file path
+                         #:exists 'error
+                         (lambda (o)
+                           (write-json (hasheq 'authorization_sha256
+                                               (manifest-sha256 (recovery-auth-path))
+                                               'manifest_sha256
+                                               sha
+                                               'consumed_utc
+                                               (format "~a" (current-seconds))
+                                               'single_use
+                                               #t)
+                                       o)
+                           (newline o))))
+
+(define (validate-recovery-manifest!
+         [path
+          (build-path (current-directory)
+                      ".planning/v10307-research/STAGE-A-MANIFEST-RECOVERY.json")])
+  (define auth (load-recovery-authorization! #:manifest path))
+  (define sha (manifest-sha256 path))
+  (define manifest (call-with-input-file path read-json))
+  (define implementation (hash-ref auth 'qualified_implementation_sha256))
+  (define source (hash-ref manifest 'source_campaign #f))
+  (define retained (hash-ref manifest 'retained_evidence #f))
+  (unless (and (equal? (hash-ref manifest 'schema #f) recovery-manifest-schema)
+               (equal? (hash-ref manifest 'base_head #f) expected-base-head)
+               (verify-head-lineage! manifest expected-base-head)
+               (hash? source)
+               (equal? source (hash-ref auth 'source_campaign))
+               (hash? retained)
+               (equal? retained (hash-ref auth 'retained_evidence)))
+    (fail 'recovery-manifest "recovery manifest is not bound to its authorization"))
+  (define grant (hash-ref manifest 'authorization #f))
+  (define terms (and grant (hash-ref grant 'billing_terms #f)))
+  (unless (and (hash? grant)
+               (equal? (hash-ref grant 'grant_record #f) recovery-grant-relative)
+               (equal? (hash-ref grant 'granted_utc #f) (hash-ref auth 'grant_utc))
+               (equal? (hash-ref grant 'expiry_utc #f) (hash-ref auth 'expiry_utc))
+               (equal? (hash-ref grant 'scope #f) "Stage A recovery only")
+               (eq? (hash-ref grant 'fresh_allocation #f) #t)
+               (equal? (hash-ref grant 'qualified_implementation_sha256 #f) implementation)
+               (string? (hash-ref grant 'zai_written_confirmation #f))
+               (hash? terms)
+               (equal? (hash-ref terms 'route #f) "zai-coding-plan")
+               (equal? (hash-ref terms 'stage_a_model #f) "glm-5.3-flash")
+               (equal? (hash-ref terms 'overage_confirmation_utc #f) "2026-12-17T21:29:41Z")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "disabled")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "no charging")
+               (string-contains? (format "~a" (hash-ref terms 'overage #f)) "no paid fallback"))
+    (fail 'recovery-grant "recovery manifest grant mismatch"))
+  (define caps (hash-ref manifest 'ceilings #f))
+  (unless (and (hash? caps) (equal? caps recovery-caps))
+    (fail 'recovery-ceilings "recovery manifest ceilings mismatch"))
+  (define backend (hash-ref manifest 'backend #f))
+  (unless (and (hash? backend)
+               (equal? (hash-ref backend 'endpoint #f) endpoint)
+               (equal? (hash-ref backend 'model #f) "glm-5.3-flash")
+               (equal? (hash-ref backend 'provider_name #f) "openai-compatible")
+               (equal? (hash-ref backend 'thinking #f) (hasheq 'type "enabled"))
+               (equal? (hash-ref backend 'reasoning_effort #f) "low")
+               (eq? (hash-ref backend 'fallback #f) #f))
+    (fail 'recovery-backend "recovery backend pin mismatch"))
+  (define runs (hash-ref manifest 'runs #f))
+  (unless (and (list? runs)
+               (= 1 (length runs))
+               (equal? (hash-ref (car runs) 'arm #f) "B")
+               (= (hash-ref (car runs) 'replicate #f) 2)
+               (equal? (hash-ref (car runs) 'comparison #f) "C1")
+               (equal? (hash-ref (car runs) 'workload #f) "W-BF")
+               (eq? (hash-ref (car runs) 'interrupted #f) #t))
+    (fail 'recovery-runs "recovery run manifest mismatch"))
+  (define accounting (hash-ref manifest 'accounting #f))
+  (unless (and (hash? accounting)
+               (eq? (hash-ref accounting 'include_failed_attempts #f) #t)
+               (eq? (hash-ref accounting 'quota_only #f) #t)
+               (eq? (hash-ref accounting 'monetary_calculation #f) #f)
+               (eq? (hash-ref accounting 'paid_fallback #f) #f)
+               (eq? (hash-ref accounting 'extra_usage_purchase #f) #f)
+               (eq? (hash-ref accounting 'model_substitution #f) #f)
+               (eq? (hash-ref accounting 'prior_consumption_separately #f) #t)
+               (eq? (hash-ref accounting 'invalid_attempt_separately #f) #t)
+               (eq? (hash-ref accounting 'recovery_separately #f) #t))
+    (fail 'recovery-accounting "recovery accounting policy mismatch"))
+  (define policy (hash-ref manifest 'evidence_policy #f))
+  (unless (and (hash? policy)
+               (equal? (hash-ref policy 'allowed_live_class #f) "controlled-real-model")
+               (eq? (hash-ref policy 'combine_with_original #f) #f))
+    (fail 'recovery-evidence-policy "recovery evidence policy mismatch"))
+  ;; Original campaign and evidence are read-only and cross-bound by digest.
+  (define source-root
+    (check-external-read-only-root! (hash-ref source 'workspace #f) 'recovery-source))
+  (define ledgers (hash-ref source 'ledgers #f))
+  (unless (and (hash? ledgers)
+               (= 2 (hash-count ledgers))
+               (for/and ([key (in-list (list "C1-W-BF-AB-1" "C1-W-BF-BA-2"))])
+                 (sha256-hex? (hash-ref ledgers key #f)))
+               (equal? (hash-ref ledgers "C1-W-BF-AB-1")
+                       (sha256-file (build-path source-root "C1-W-BF-AB-1" "campaign.json")))
+               (equal? (hash-ref ledgers "C1-W-BF-BA-2")
+                       (sha256-file (build-path source-root "C1-W-BF-BA-2" "campaign.json")))
+               (sha256-hex? (hash-ref source 'consumed_authorization_sha256 #f))
+               (sha256-hex? (hash-ref source 'execution_report_sha256 #f))
+               (equal? (hash-ref source 'consumed_authorization_sha256)
+                       (sha256-file (hash-ref source 'consumed_authorization_record #f)))
+               (equal? (hash-ref source 'execution_report_sha256)
+                       (sha256-file (hash-ref source 'execution_report_record #f))))
+    (fail 'recovery-source "original campaign provenance is not bound"))
+  (define invalid (hash-ref source 'invalid_run #f))
+  (define bad-state (campaign-state (build-path source-root "C1-W-BF-BA-2")))
+  (define bad-attempts
+    (filter (lambda (r) (equal? "B" (hash-ref r 'arm #f))) (hash-ref bad-state 'attempts '())))
+  (unless (and (hash? invalid)
+               (equal? (hash-ref invalid 'workspace_key #f) "C1-W-BF-BA-2")
+               (equal? (hash-ref invalid 'arm #f) "B")
+               (equal? (hash-ref invalid 'classification #f) "invalid-experimental-execution")
+               (string? (hash-ref invalid 'root_cause #f))
+               (eq? (hash-ref invalid 'do_not_repeat #f) #t)
+               (= (hash-ref invalid 'physical_requests #f) (length bad-attempts))
+               (= (hash-ref invalid 'measured_tokens #f)
+                  (for/sum ([r (in-list bad-attempts)])
+                           (for/sum ([tokens (in-list (hash-ref r 'actual '(0 0)))]) tokens)))
+               (not (hash-ref bad-state 'B #f))
+               (zero? (hash-ref (campaign-totals bad-state "B") 'unresolved)))
+    (fail 'recovery-invalid-run "invalid fourth run is not preserved as invalid"))
+  (define retained-runs (and (hash? retained) (hash-ref retained 'runs #f)))
+  (unless (and (list? retained-runs)
+               (= 3 (length retained-runs))
+               (hash? retained)
+               (equal? (hash-ref retained 'evidence_class #f) "controlled-real-model"))
+    (fail 'recovery-retained "retained evidence run set mismatch"))
+  (for ([r (in-list retained-runs)])
+    (define key (hash-ref r 'workspace_key #f))
+    (define arm-string (hash-ref r 'arm #f))
+    (define arm (string->symbol arm-string))
+    (define state (campaign-state (build-path source-root key)))
+    (define arm-state (hash-ref state arm #f))
+    (define totals (campaign-totals state arm-string))
+    (define attempts
+      (filter (lambda (a) (equal? arm-string (hash-ref a 'arm #f))) (hash-ref state 'attempts '())))
+    (unless (and (member key '("C1-W-BF-AB-1" "C1-W-BF-BA-2"))
+                 (member arm-string '("B" "T"))
+                 (hash? arm-state)
+                 (equal? (hash-ref arm-state 'outcome #f) "verified-task-completion")
+                 (= (hash-ref r 'requests #f) (hash-ref totals 'provider-quota))
+                 (= (hash-ref r 'tokens #f)
+                    (+ (hash-ref totals 'input-tokens) (hash-ref totals 'output-tokens)))
+                 (= (hash-ref r 'reasoning_tokens #f)
+                    (for/sum ([a (in-list attempts)]) (hash-ref a 'reasoning-tokens 0)))
+                 (pair? (hash-ref arm-state 'checks '()))
+                 (for/or ([c (in-list (hash-ref arm-state 'checks '()))])
+                   (equal? (hash-ref c 'reason #f) "recheck"))
+                 (for/and ([a (in-list attempts)])
+                   (and (equal? (hash-ref a 'identity-disposition #f) "match")
+                        (equal? (hash-ref (hash-ref a 'serialized #f) 'model #f) "glm-5.3-flash"))))
+      (fail 'recovery-retained "retained run does not match its sealed ledger" key arm-string)))
+  (values manifest sha auth backend))
+
+(define (run-stage-a-recovery!
+         #:workspace workspace
+         #:manifest [manifest-path
+                     (build-path (current-directory)
+                                 ".planning/v10307-research/STAGE-A-MANIFEST-RECOVERY.json")])
+  (define-values (manifest sha _auth backend) (validate-recovery-manifest! manifest-path))
+  (define caps (hash-ref manifest 'ceilings))
+  (define model (hash-ref backend 'model))
+  (define peer (current-stage-a-peer))
+  (define simulated? (and peer #t))
+  (define evidence (if simulated? 'deterministic-fixture 'controlled-real-model))
+  (when (and (current-stage-a-evidence) (not (eq? (current-stage-a-evidence) evidence)))
+    (fail 'evidence-class
+          "evidence override contradicts the dispatch transport"
+          (current-stage-a-evidence)
+          evidence))
+  (when (and peer
+             (not (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$" peer)))
+    (fail 'simulation-peer "loopback simulation peer must be a localhost endpoint" peer))
+  (define campaign-root (verify-campaign-root! workspace))
+  (define source-root
+    (check-external-read-only-root! (hash-ref (hash-ref manifest 'source_campaign) 'workspace)
+                                    'recovery-source))
+  (when (equal? (simplify-path campaign-root #f) (simplify-path source-root #f))
+    (fail 'recovery-workspace "recovery workspace must not overwrite the original campaign"))
+  (provision-campaign! campaign-root recovery-workspace-key)
+  (define key
+    (if simulated?
+        "loopback"
+        ((or (current-stage-a-credential-loader) load-live-credential!) model)))
+  (check-recovery-authorization-unused!)
+  (unless simulated?
+    (consume-recovery-authorization! sha))
+  (define live-auth
+    (hasheq 'endpoint
+            (or peer endpoint)
+            'model
+            model
+            'api-key
+            key
+            'simulation?
+            simulated?
+            'thinking-field
+            (hash-ref backend 'thinking)
+            'reasoning-effort-field
+            (hash-ref backend 'reasoning_effort)
+            'manifest-sha256
+            sha))
+  (define started (current-inexact-monotonic-milliseconds))
+  (define state #f)
+  (define record #f)
+  (with-handlers ([exn:fail? (lambda (e)
+                               (fail 'stage-aborted
+                                     (format "Recovery aborted after ~a runs: ~a"
+                                             (if record 1 0)
+                                             (exn-message e))))])
+    (parameterize ([current-live-authorization live-auth])
+      (define root (build-path campaign-root recovery-workspace-key))
+      (define sandbox (build-path campaign-root (string-append recovery-workspace-key "-work")))
+      (define outcome-box (box #f))
+      (check-caps! '()
+                   caps
+                   (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) started))))
+      (set! record
+            (parameterize ([current-directory sandbox]
+                           [current-campaign-limits (manifest-limits caps '() started)])
+              (run-c1-pair root
+                           #:endpoint (or peer endpoint)
+                           #:arms '(B)
+                           #:settings (hasheq 'thinking
+                                              (hash-ref backend 'thinking)
+                                              'reasoning-effort
+                                              (hash-ref backend 'reasoning_effort))
+                           #:evidence-class evidence
+                           #:progress-interrupt? #t
+                           #:outcome-box outcome-box)))
+      (for ([r (in-list (hash-ref record 'records '()))]
+            #:unless (equal? (hash-ref r 'outcome #f) "verified-task-completion"))
+        (fail 'outcome "Recovery run did not verify task completion" (hash-ref r 'outcome #f)))
+      (set! state (campaign-state root))))
+  (define source-ledgers (hash-ref (hash-ref manifest 'source_campaign) 'ledgers))
+  (for ([key (in-list (list "C1-W-BF-AB-1" "C1-W-BF-BA-2"))])
+    (unless (equal? (hash-ref source-ledgers key)
+                    (sha256-file (build-path source-root key "campaign.json")))
+      (fail 'source-mutated "original campaign ledger changed during recovery" key)))
+  (define states (list state))
+  (define serialized (verify-serialized! states))
+  (define totals
+    (check-caps! states
+                 caps
+                 (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) started)))))
+  (hasheq 'evidence-class
+          (symbol->string evidence)
+          'manifest-sha256
+          sha
+          'source-campaign
+          (hash-ref manifest 'source_campaign)
+          'retained-evidence
+          (hash-ref manifest 'retained_evidence)
+          'runs
+          (list (hasheq 'workspace-key recovery-workspace-key 'arms '("B") 'result record))
+          'run-count
+          (length (hash-ref record 'records '()))
+          'ceilings
+          caps
+          'totals
+          totals
+          'serialized-observations
+          serialized
+          'elapsed-ms
+          (inexact->exact (floor (- (current-inexact-monotonic-milliseconds) started)))
+          'accounting-integrity
+          #t
+          'combine-with-original
+          #f
+          'limitations
+          "Recovery evidence is reported separately from retained evidence; ABSTAIN is retained."))
+
 (module+ main
   (require racket/cmdline)
   (define workspace #f)
   (define manifest-path #f)
+  (define recovery? #f)
   (command-line
    #:program "q v1.03.07 Stage A controlled live driver"
    #:once-each [("--workspace") dir "Isolated Stage A workspace root" (set! workspace dir)]
    [("--manifest") path "Manifest to execute" (set! manifest-path path)]
+   [("--recovery") "Execute the authorized single-arm recovery" (set! recovery? #t)]
    #:args ()
    (unless workspace
      (fail 'workspace "Stage A requires an isolated --workspace"))
    (define report
-     (if manifest-path
-         (run-stage-a! #:workspace workspace #:manifest manifest-path)
-         (run-stage-a! #:workspace workspace)))
-   (define out (build-path workspace "stage-a-report.json"))
+     (cond
+       [recovery? (run-stage-a-recovery! #:workspace workspace #:manifest manifest-path)]
+       [manifest-path (run-stage-a! #:workspace workspace #:manifest manifest-path)]
+       [else (run-stage-a! #:workspace workspace)]))
+   (define out
+     (build-path workspace (if recovery? "stage-a-recovery-report.json" "stage-a-report.json")))
    (call-with-output-file out
                           #:exists 'truncate/replace
                           (lambda (o)

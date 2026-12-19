@@ -114,6 +114,38 @@
          (check-true (hash-ref r 'restored)))
        (check-equal? (hash-ref (campaign-totals (campaign-state d)) 'unresolved) 0)))))
 
+(test-case "single-arm recovery run validates without a comparison partner"
+  (with-campaign-directory (lambda (d)
+                             (define cust (make-custodian))
+                             (parameterize ([current-custodian cust])
+                               (define listener (tcp-listen 0 16 #t "127.0.0.1"))
+                               (define-values (_ port _a _b) (tcp-addresses listener #t))
+                               (define actions
+                                 (list (put "parse.rkt" parse-src)
+                                       'stop
+                                       (put "render.rkt" render-src)
+                                       'stop
+                                       (list "read" (hasheq 'path "parse.rkt"))
+                                       (put "parse.rkt" parse-src)
+                                       'stop
+                                       (list "read" (hasheq 'path "render.rkt"))
+                                       (put "render.rkt" render-src)
+                                       'stop))
+                               (serve! listener actions void)
+                               (define outcome-box (box #f))
+                               (define result
+                                 (run-c1-pair d
+                                              #:loopback-port port
+                                              #:arms '(B)
+                                              #:progress-interrupt? #t
+                                              #:outcome-box outcome-box))
+                               (check-equal? (length (hash-ref result 'records)) 1)
+                               (for ([r (in-list (hash-ref result 'records))])
+                                 (check-equal? (hash-ref r 'arm) "B")
+                                 (check-equal? (hash-ref r 'outcome) "verified-task-completion")
+                                 (check-true (hash-ref r 'restored)))
+                               (check-false (unbox outcome-box))))))
+
 (test-case "unexpected unavailable tool is a refusal, never a pass"
   (with-campaign-directory
    (lambda (d)
