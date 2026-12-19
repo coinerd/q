@@ -45,7 +45,8 @@
          current-stage-a-clock
          stage-a-now-seconds
          current-stage-a-credential-loader
-         consume-final-authorization!)
+         consume-final-authorization!
+         provision-campaign!)
 
 (define expected-sha "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a")
 (define expected-base-head "e8afc91c091da6c770c66b52fd678f05b51c3227")
@@ -855,7 +856,12 @@
   (file-or-directory-permissions campaign-root #o700)
   (make-directory* sandbox)
   (file-or-directory-permissions sandbox #o700)
-  (initialize-campaign! campaign-root)
+  ;; Provisioning is idempotent: a non-consuming preflight may have already
+  ;; initialized the sealed ledger for this workspace before authorization.
+  ;; Never reinitialize an existing ledger; reload it and fail closed if it is
+  ;; malformed or unreadable.
+  (unless (file-exists? (build-path campaign-root "campaign.json"))
+    (initialize-campaign! campaign-root))
   ;; Reload the sealed ledger now so malformed/permission failures are
   ;; non-consuming prerequisites too.
   (campaign-state campaign-root)
