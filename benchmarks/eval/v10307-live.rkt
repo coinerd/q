@@ -42,6 +42,8 @@
          current-stage-a-final-auth-path
          current-stage-a-final-review-path
          current-stage-a-final-consumption-path
+         current-stage-a-clock
+         stage-a-now-seconds
          current-stage-a-credential-loader
          consume-final-authorization!)
 
@@ -91,6 +93,11 @@
 (define current-stage-a-final-auth-path (make-parameter #f))
 (define current-stage-a-final-review-path (make-parameter #f))
 (define current-stage-a-final-consumption-path (make-parameter #f))
+;; Test seam for authorization expiry checks. Production uses the real clock;
+;; deterministic tests may pin a time inside the reviewed grant window.
+(define current-stage-a-clock (make-parameter #f))
+(define (stage-a-now-seconds)
+  (or (current-stage-a-clock) (current-seconds)))
 ;; Test seam for credential resolution. Production uses load-live-credential!;
 ;; tests may inject a failing loader to prove the marker is not consumed.
 (define current-stage-a-credential-loader (make-parameter #f))
@@ -162,7 +169,7 @@
                (= (- (iso-utc->seconds (hash-ref r 'expiry_utc))
                      (iso-utc->seconds (hash-ref r 'grant_utc)))
                   86400)
-               (> (iso-utc->seconds (hash-ref r 'expiry_utc)) (current-seconds))
+               (> (iso-utc->seconds (hash-ref r 'expiry_utc)) (stage-a-now-seconds))
                (flag 'previous_terms_confirmed)
                (flag 'overage_disabled)
                (flag 'additional_charging_disabled)
@@ -230,7 +237,7 @@
                (equal? (hash-ref r 'expiry_unix #f) expiry-seconds)
                (= (hash-ref r 'duration_seconds #f) 86400)
                (= (- expiry-seconds grant-seconds) 86400)
-               (> expiry-seconds (current-seconds))
+               (> expiry-seconds (stage-a-now-seconds))
                (hash? caps)
                (positive-int? (hash-ref caps 'runs #f))
                (= (hash-ref caps 'runs) 4)
@@ -500,7 +507,7 @@
                (= (hash-ref r 'expiry_unix #f) expiry-seconds)
                (= (hash-ref r 'duration_seconds #f) 86400)
                (= (- expiry-seconds grant-seconds) 86400)
-               (> expiry-seconds (current-seconds))
+               (> expiry-seconds (stage-a-now-seconds))
                (sha256-hex? manifest-digest)
                (or (not manifest-path) (equal? manifest-digest (manifest-sha256 manifest-path)))
                (git-sha? implementation)
@@ -818,16 +825,40 @@
   (define b (explode-path (simplify-path base #f)))
   (and (<= (length b) (length p)) (equal? b (take p (length b)))))
 (define (verify-campaign-root! workspace)
-  (define root
-    (if (complete-path? workspace)
-        workspace
-        (path->complete-path workspace)))
+  (unless (complete-path? workspace)
+    (error 'v10307-live "absolute campaign workspace required" workspace))
+  (define root (simplify-path workspace #f))
   (when (or (path-within? root (current-directory)) (path-within? root q-source-root))
     (error 'v10307-live "campaign authority root is inside project/control source" root))
+  ;; Refuse any git checkout ancestor, including other worktrees, not just the
+  ;; currently executing source root.
+  (let checkout-loop ([p root])
+    (define marker (build-path p ".git"))
+    (when (or (file-exists? marker) (directory-exists? marker) (link-exists? marker))
+      (error 'v10307-live "campaign workspace is inside a source checkout" root))
+    (define-values (base _name _dir?) (split-path p))
+    (when (path? base)
+      (checkout-loop base)))
   (make-directory* root)
   (file-or-directory-permissions root #o700)
   (parameterize ([current-supplemental-authority-root root])
     (root!))
+  root)
+
+;; Provision both campaign roots and their work sandboxes, including the sealed
+;; ledgers, before a live authorization is consumed. A local filesystem or
+;; ledger failure must not burn the single-use marker.
+(define (provision-campaign! root workspace-key)
+  (define campaign-root (build-path root workspace-key))
+  (define sandbox (build-path root (string-append workspace-key "-work")))
+  (make-directory* campaign-root)
+  (file-or-directory-permissions campaign-root #o700)
+  (make-directory* sandbox)
+  (file-or-directory-permissions sandbox #o700)
+  (initialize-campaign! campaign-root)
+  ;; Reload the sealed ledger now so malformed/permission failures are
+  ;; non-consuming prerequisites too.
+  (campaign-state campaign-root)
   (void))
 
 (define (run-stage-a! #:workspace workspace
@@ -869,7 +900,9 @@
     (fail 'simulation-peer "loopback simulation peer must be a localhost endpoint" peer))
   ;; The campaign authority root must be outside project/control source. Check
   ;; this before consuming the allocation, not during campaign initialization.
-  (verify-campaign-root! workspace)
+  (define campaign-root (verify-campaign-root! workspace))
+  (for ([pair (in-list (list (cons "C1-W-BF-AB-1" '(B T)) (cons "C1-W-BF-BA-2" '(T B))))])
+    (provision-campaign! campaign-root (car pair)))
   (define target (or peer endpoint))
   ;; Credential/configuration availability is a non-consuming prerequisite.
   ;; Resolve it before writing the single-use marker so a local setup failure
@@ -916,13 +949,8 @@
       (for ([pair (in-list pairs)])
         (define workspace-key (car pair))
         (define arms (cdr pair))
-        (define root (build-path workspace workspace-key))
-        (define sandbox (build-path workspace (string-append workspace-key "-work")))
-        (make-directory* root)
-        (file-or-directory-permissions root #o700)
-        (make-directory* sandbox)
-        (file-or-directory-permissions sandbox #o700)
-        (initialize-campaign! root)
+        (define root (build-path campaign-root workspace-key))
+        (define sandbox (build-path campaign-root (string-append workspace-key "-work")))
         (define outcome-box (box #f))
         ;; Enforce cumulative ceilings before dispatch, not only after a
         ;; completed pair. The campaign layer clamps every physical send,
@@ -946,7 +974,7 @@
                 (cons (hasheq 'workspace-key
                               workspace-key
                               'arms
-                              arms
+                              (map symbol->string arms)
                               'outcome-box
                               (let ([v (unbox outcome-box)]) (and v (symbol->string v)))
                               'result
@@ -958,6 +986,10 @@
                        (inexact->exact (floor (- (current-inexact-monotonic-milliseconds)
                                                  started))))))))
   (define final-states (reverse states))
+  (define final-records (reverse records))
+  (define run-count
+    (for/sum ([pair (in-list final-records)])
+             (length (hash-ref (hash-ref pair 'result) 'records '()))))
   (define serialized (verify-serialized! final-states))
   (define totals
     (check-caps! final-states
@@ -970,7 +1002,9 @@
           'base-head
           (hash-ref manifest 'base_head)
           'runs
-          (reverse records)
+          final-records
+          'run-count
+          run-count
           'ceilings
           caps
           'totals
@@ -1004,6 +1038,6 @@
                             (write-json report o)
                             (newline o)))
    (displayln (format "Stage A complete: ~a runs, ~a tokens, ~a requests"
-                      (length (hash-ref report 'runs))
+                      (hash-ref report 'run-count)
                       (for/sum ([t (in-list (hash-ref report 'totals))]) (hash-ref t 'tokens))
                       (for/sum ([t (in-list (hash-ref report 'totals))]) (hash-ref t 'requests))))))
