@@ -16,6 +16,7 @@
          (only-in "../benchmarks/mission/missions.rkt" mission-spec-script)
          (only-in "../benchmarks/eval/coding.rkt" current-coding-price-table behavioral-coding-task)
          (only-in "../benchmarks/eval/real-provider.rkt" run-controlled-coding-task)
+         (only-in "../util/version.rkt" q-version)
          "../benchmarks/eval/v10307-campaign.rkt"
          "../benchmarks/eval/v10307-workloads.rkt")
 
@@ -105,7 +106,7 @@
       (for ([key '(interrupted? restarted? accounting-recovered? partial-results-preserved?)])
         (check-true (hash-ref r key) (symbol->string key))))))
 
-(run-tests (test-suite "v1.03.07 campaign"
+(run-tests (test-suite (format "v~a campaign" q-version)
              plan-tests
              paired-tests
              recovery-tests))

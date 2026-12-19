@@ -1,0 +1,6 @@
+W4 offline decision — ACCEPTANCE gate evidence (v1.03.07)
+
+- OFFLINE-EVIDENCE-EVALUATION-V1.03.07.md, W4-DECISION-RECORD-V1.03.07.md and W5-QUALIFICATION-STATUS-V1.03.07.md written and independently reviewed; final exact-artifact review APPROVED.
+- All six comparisons remain ABSTAIN/missing; C1 is insufficient-sample, RWC/C2/C4/C3/native-tool guidance are missing.
+- No effectiveness, productivity, adoption or default-activation claim; G1-G34, #9911 REJECT and #10270 restrictions preserved.
+- W4 issue #10316 closed with board Status Done as administrative acceptance of the offline record only.

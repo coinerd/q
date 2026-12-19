@@ -9,6 +9,7 @@
 (require rackunit
          rackunit/text-ui
          json
+         (only-in "../util/version.rkt" q-version)
          "../benchmarks/eval/v10307-preflight.rkt")
 
 (define gates-tests
@@ -41,6 +42,6 @@
                                                   workload-matrix-frozen?)])
         (check-true (hash-ref checks key) (symbol->string key))))))
 
-(run-tests (test-suite "v1.03.07 qualification"
+(run-tests (test-suite (format "v~a qualification" q-version)
              gates-tests
              checks-tests))
