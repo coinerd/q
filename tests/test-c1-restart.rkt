@@ -18,6 +18,11 @@
                  "(define (render i x) (and (parse x) (format \"~a. ~a\" i (parse x))))"))
 (define (put path content)
   (list "write" (hasheq 'path path 'content content)))
+
+(test-case "progress interruption ignores prompt index"
+  (check-false (c1-progress-interrupt? #t #f))
+  (check-false (c1-progress-interrupt? #f #t))
+  (check-true (c1-progress-interrupt? #t #t)))
 (define (exchange actions verify)
   (define d (make-temporary-file "q-wire~a" 'directory))
   (define protected (build-path d "outside"))

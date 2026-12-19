@@ -203,11 +203,13 @@
     (error 'fixture "invalid loopback schedule"))
   (when (and port target)
     (error 'fixture "ambiguous peer"))
+  ;; Two distinct arms form a normal pair. A single arm is permitted only for
+  ;; independently authorized recovery of one invalid run; recovery never
+  ;; re-runs the retained comparison arms.
   (unless (and (list? arms)
-               (= 2 (length arms))
-               (memq (car arms) '(B T))
-               (memq (cadr arms) '(B T))
-               (not (eq? (car arms) (cadr arms))))
+               (memq (length arms) '(1 2))
+               (andmap (lambda (arm) (memq arm '(B T))) arms)
+               (or (= 1 (length arms)) (not (eq? (car arms) (cadr arms)))))
     (error 'fixture "invalid arm order"))
   (define endpoint (or target (and port (format "http://127.0.0.1:~a/api/coding/paas/v4" port))))
   (define cfg (make-cfg evidence-class))
