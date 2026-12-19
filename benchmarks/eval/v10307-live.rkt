@@ -38,6 +38,7 @@
          current-stage-a-final-auth-path
          current-stage-a-final-review-path
          current-stage-a-final-consumption-path
+         current-stage-a-credential-loader
          consume-final-authorization!)
 
 (define expected-sha "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a")
@@ -86,6 +87,9 @@
 (define current-stage-a-final-auth-path (make-parameter #f))
 (define current-stage-a-final-review-path (make-parameter #f))
 (define current-stage-a-final-consumption-path (make-parameter #f))
+;; Test seam for credential resolution. Production uses load-live-credential!;
+;; tests may inject a failing loader to prove the marker is not consumed.
+(define current-stage-a-credential-loader (make-parameter #f))
 
 (define (fail code message [detail #f])
   (error 'v10307-live
@@ -831,10 +835,6 @@
           evidence))
   (when (and fresh? (not simulated?))
     (load-fresh-authorization!))
-  ;; Live final allocation is single-use. Consume before any network dispatch;
-  ;; simulated fixtures never consume a real authorization.
-  (when (and final? (not simulated?))
-    (consume-final-authorization! sha))
   (when (and (not final?)
              (not fresh?)
              (not simulated?)
@@ -844,10 +844,18 @@
              (not (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$" peer)))
     (fail 'simulation-peer "loopback simulation peer must be a localhost endpoint" peer))
   (define target (or peer endpoint))
+  ;; Credential/configuration availability is a non-consuming prerequisite.
+  ;; Resolve it before writing the single-use marker so a local setup failure
+  ;; cannot burn the allocation. The key is never logged or exported.
   (define key
     (if simulated?
         "loopback"
-        (load-live-credential! model)))
+        ((or (current-stage-a-credential-loader) load-live-credential!) model)))
+  ;; Live final allocation is single-use. Consume only after every
+  ;; non-consuming prerequisite above has succeeded, and before any network
+  ;; dispatch; simulated fixtures never consume a real authorization.
+  (when (and final? (not simulated?))
+    (consume-final-authorization! sha))
   (define live-auth
     (hasheq 'endpoint
             target
