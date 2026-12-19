@@ -17,6 +17,8 @@
                   load-fresh-authorization!
                   current-stage-a-fresh-auth-path
                   validate-final-manifest!
+                  run-stage-a!
+                  current-stage-a-credential-loader
                   consume-final-authorization!
                   current-stage-a-final-auth-path
                   current-stage-a-final-review-path
@@ -236,6 +238,49 @@
                   (for ([p (in-list (list review-path auth-path consumption))])
                     (when (file-exists? p)
                       (delete-file p))))))
+
+(test-case "credential failure before dispatch leaves the final authorization unconsumed"
+  (define digest (manifest-sha256 final-manifest))
+  (define review-path (make-temporary-file "v10307-preflight-review-~a.md"))
+  (write-text-file review-path (format "Decision: APPROVED\nbound manifest ~a\n" digest))
+  (define auth
+    (hash-update (call-with-input-file final-auth read-json)
+                 'review
+                 (lambda (rv) (hash-set rv 'review_sha256 (manifest-sha256 review-path)))))
+  (define auth-path (make-temporary-file "v10307-preflight-auth-~a.json"))
+  (call-with-output-file auth-path
+                         #:exists 'truncate/replace
+                         (lambda (o)
+                           (write-json auth o)
+                           (newline o)))
+  (define consumption (make-temporary-file "v10307-preflight-consume-~a.json"))
+  (delete-file consumption)
+  (define workspace (make-temporary-file "v10307-preflight-ws-~a"))
+  (delete-file workspace)
+  (make-directory workspace)
+  (define loader-calls 0)
+  (dynamic-wind void
+                (lambda ()
+                  (check-exn exn:fail?
+                             (lambda ()
+                               (parameterize ([current-stage-a-final-auth-path auth-path]
+                                              [current-stage-a-final-review-path review-path]
+                                              [current-stage-a-final-consumption-path consumption]
+                                              [current-stage-a-head final-implementation]
+                                              [current-stage-a-credential-loader
+                                               (lambda (model)
+                                                 (set! loader-calls (add1 loader-calls))
+                                                 (error 'credential
+                                                        "unavailable in execution environment"))])
+                                 (run-stage-a! #:workspace workspace #:manifest final-manifest))))
+                  (check-equal? loader-calls 1)
+                  (check-false (file-exists? consumption)))
+                (lambda ()
+                  (for ([p (in-list (list review-path auth-path consumption))])
+                    (when (file-exists? p)
+                      (delete-file p)))
+                  (when (directory-exists? workspace)
+                    (delete-directory workspace)))))
 
 (test-case "final authorization with mismatched review binding fails closed"
   (define review-path (make-temporary-file "v10307-final-review-~a.md"))
