@@ -1,0 +1,7 @@
+W2 durable accounting and authorization isolation — gate evidence (v1.03.07)
+
+- PR #10326 (88401304), #10327 (731e94e5) and #10329 (55c7fc39) merged after exact-head independent review and protected CI.
+- Historical ledger preserved verbatim: 8 unresolved rows / 888,192 encumbered tokens; no erasure, settlement or reinterpretation.
+- Failed final allocation row (97,471 reserved) retained; qualified 23 requests / 25,122 measured tokens; recovery 5 requests / 4,957 measured tokens, isolated with combine-with-original=false.
+- All five single-use markers consumed and closed; no marker reused. Verdict remains ABSTAIN.
+- W2 issue #10314 closed with board Status Done for infrastructure delivery only.

@@ -1,0 +1,128 @@
+{
+ "acceptance-criteria-sha256": "a0e78cd438d31f125c08da80325f86570842e7fb2be5f59ab36c1fe8bb70211a",
+ "baseline": "731e94e501fd36c51580823483841f55c064ad16",
+ "checks": {
+  "gate-honesty": "G1-G34 preserved; frozen historical verdicts and metrics untouched. ABSTAIN retained; W3 deferral, W4 insufficient-sample and isolated recovery evidence are not outcomes. Skipped checks are not passes; protected CI is authoritative for comprehensive regression claims.",
+  "review": "Independent exact-head review APPROVED for closeout and derived-artifact repair at reviewed head fb2a07440aacb892f8e3d4424c04f0cd634d8abe; merge tree equals reviewed tree; protected CI clean at exact head ca708af44cb5b19cf5b933c06293c444707e69fa (release-readiness skipped in CI)."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "731e94e501fd36c51580823483841f55c064ad16",
+   "pr": 10327,
+   "pr-ci": "auth decouple: independent APPROVED and protected CI clean at exact head",
+   "reviewed": "auth-decouple reviewed head"
+  },
+  {
+   "conclusion": "success",
+   "merge": "f06dbb69fc2768649bbddb4b60bffaf93e54d5d1",
+   "pr": 10328,
+   "pr-ci": "stream compatibility repair: independent APPROVED and protected CI clean",
+   "reviewed": "stream-compat reviewed head"
+  },
+  {
+   "conclusion": "success",
+   "merge": "55c7fc3951b15330cfa235c2273225309cfea3cb",
+   "pr": 10329,
+   "pr-ci": "credential preflight: independent APPROVED and protected CI clean",
+   "reviewed": "credential-preflight reviewed head"
+  },
+  {
+   "conclusion": "success",
+   "merge": "654181a10a543b65dd12e66125c49d8b90c2dd7e",
+   "pr": 10330,
+   "pr-ci": "root preflight: independent APPROVED and protected CI clean",
+   "reviewed": "root-preflight reviewed head"
+  },
+  {
+   "conclusion": "success",
+   "merge": "ae664ee6c69921fdfac1493384948aaef5a5808f",
+   "pr": 10331,
+   "pr-ci": "execution-path audit: independent APPROVED and protected CI clean",
+   "reviewed": "execution-audit reviewed head"
+  },
+  {
+   "conclusion": "success",
+   "merge": "cd7e2700c9f72a4bea80867d75deae758cf0c564",
+   "pr": 10332,
+   "pr-ci": "idempotent provisioning: independent APPROVED and protected CI clean",
+   "reviewed": "provision-idempotent reviewed head"
+  },
+  {
+   "conclusion": "success",
+   "merge": "e245bf8e86c6e67f282980ba3367107305ae6787",
+   "pr": 10333,
+   "pr-ci": "18/18 clean; independent APPROVED at exact head",
+   "reviewed": "recovery harness reviewed head"
+  },
+  {
+   "conclusion": "success",
+   "merge": "e06be71ff3d7281f3cdb2327593d06c4b1496ab2",
+   "pr": 10334,
+   "pr-ci": "43 focused tests and protected CI clean after transient mirror rerun; independent APPROVED",
+   "reviewed": "b9d00cd07dac210fe250604b0bd11b520bca8df3"
+  },
+  {
+   "conclusion": "success",
+   "merge": "ca708af44cb5b19cf5b933c06293c444707e69fa",
+   "pr": 10335,
+   "pr-ci": "19/19 then 18/18 clean, mergeable_state clean; independent APPROVED at fb2a07440aacb892f8e3d4424c04f0cd634d8abe",
+   "reviewed": "fb2a07440aacb892f8e3d4424c04f0cd634d8abe"
+  }
+ ],
+ "milestone": 924,
+ "plan": "56d23f12e22d6839c50fe2a4d7fdff0285e762b9f3a34cdd9ce31027d2afe241",
+ "plan-file": ".planning/PLAN-V1.03.07-CLOSEOUT.md (workspace, repo-external)",
+ "recorded-head": "ca708af44cb5b19cf5b933c06293c444707e69fa",
+ "schema": "artifact-provenance-matrix/1",
+ "validation-sha256": "dbc9b8dabac32805907995b567962574e084b51d69d41219800ede4c758c6d71",
+ "version": "1.03.07",
+ "waves": [
+  {
+   "disposition": "Delivered evaluation seams: #10318/#10319 merged, deterministic fixtures and offline harness only; no capability effectiveness claim.",
+   "issue": 10313,
+   "prs": [
+    10318,
+    10319
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Delivered accounting and authorization isolation: #10326/#10327/#10329; historical ledger preserved, ABSTAIN retained, no marker reuse.",
+   "issue": 10314,
+   "prs": [
+    10326,
+    10327,
+    10329
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Deferred by owner direction: no valid paired controlled-real-model evidence (0/4); W3 status Done is administrative deferral only.",
+   "issue": 10315,
+   "prs": [
+    10328,
+    10330,
+    10331,
+    10332,
+    10333,
+    10334
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Accepted with ABSTAIN: offline evidence evaluation, W4 decision record and independent review APPROVED; no effectiveness or adoption claim.",
+   "issue": 10316,
+   "prs": [],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Release-candidate readiness prepared: derived-artifact repair #10335, closeout artifacts and exact-artifact review APPROVED; no default, release-policy or publication change under this scope.",
+   "issue": 10317,
+   "prs": [
+    10335
+   ],
+   "wave": "W5"
+  }
+ ]
+}

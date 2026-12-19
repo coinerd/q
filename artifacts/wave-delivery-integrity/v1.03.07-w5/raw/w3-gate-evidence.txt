@@ -1,0 +1,7 @@
+W3 controlled comparisons — DEFERRED gate evidence (v1.03.07)
+
+- No valid paired controlled-real-model evidence: 0/4 valid pairs; verdict ABSTAIN.
+- Original qualified observations retained separately: AB-1/B, AB-1/T, BA-2/T; BA-2/B classified invalid experimental execution.
+- Recovered BA-2-R/B is an isolated single-arm observation (combine-with-original=false); combining with original evidence requires explicit independent protocol review and has not been done.
+- Stream compatibility (#10328), credential/root preflight (#10329/#10330), execution-path audit (#10331), idempotent provisioning (#10332), recovery harness (#10333) and symbol-key fix (#10334) were merged after exact-head review and protected CI.
+- Owner-directed closeout closed issue #10315 with board Status Done as administrative deferral only; no further provider campaign or experimental repetition performed.

@@ -10,6 +10,7 @@
 (require rackunit
          rackunit/text-ui
          json
+         (only-in "../util/version.rkt" q-version)
          "../benchmarks/eval/v10307-backend.rkt"
          "../benchmarks/eval/real-provider.rkt")
 
@@ -86,7 +87,7 @@
       (check-equal? (hash-ref wire 'reasoning_effort) "low")
       (check-false (hash-has-key? wire 'level)))))
 
-(run-tests (test-suite "v1.03.07 backend"
+(run-tests (test-suite (format "v~a backend" q-version)
              resolution-tests
              verification-tests
              loopback-tests))

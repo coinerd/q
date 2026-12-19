@@ -1,0 +1,6 @@
+W1 evaluation seam and harness qualification — gate evidence (v1.03.07)
+
+- PR #10318 (4a813f7e) and PR #10319 (d43a5d0f) merged after independent APPROVED review and green protected CI at exact head.
+- Delivered: benchmark/eval seam resolution, workload matrix, offline deterministic fixtures and qualification harness.
+- Evidence class: offline deterministic fixture and observational only; no controlled-real-model effectiveness claim.
+- W1 issue #10313 closed with board Status Done as administrative completion of deliverables, not an effectiveness finding.

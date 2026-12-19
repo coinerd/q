@@ -9,6 +9,7 @@
 (require rackunit
          rackunit/text-ui
          racket/file
+         (only-in "../util/version.rkt" q-version)
          "../benchmarks/eval/v10307-workloads.rkt"
          "../benchmarks/eval/activation-probe.rkt")
 
@@ -66,6 +67,6 @@
       (check-exn exn:fail?
                  (lambda () (workload-exercise-evidence (comparison-by-id 'C1) (hash) (hash)))))))
 
-(run-tests (test-suite "v1.03.07 workloads"
+(run-tests (test-suite (format "v~a workloads" q-version)
              structure-tests
              oracle-tests))
