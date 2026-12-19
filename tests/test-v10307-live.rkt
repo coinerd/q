@@ -22,7 +22,8 @@
                   consume-final-authorization!
                   current-stage-a-final-auth-path
                   current-stage-a-final-review-path
-                  current-stage-a-final-consumption-path)
+                  current-stage-a-final-consumption-path
+                  current-stage-a-clock)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-live-authorization))
 
 (define-runtime-path here ".")
@@ -52,6 +53,10 @@
 (define final-auth
   (or (find-planning-file here ".planning/v10307-research/STAGE-A-FINAL-AUTHORIZATION.json" 6)
       (error 'test "final authorization not found")))
+
+;; Pin all authorization-expiry checks to a time inside every reviewed grant
+;; window so legacy deterministic tests do not decay with wall-clock time.
+(current-stage-a-clock 1797609588)
 
 (define (write-text-file path text)
   (call-with-output-file path #:exists 'truncate/replace (lambda (o) (display text o))))
@@ -280,7 +285,59 @@
                     (when (file-exists? p)
                       (delete-file p)))
                   (when (directory-exists? workspace)
-                    (delete-directory workspace)))))
+                    (delete-directory/files workspace)))))
+
+(test-case "campaign ledgers are provisioned before the final authorization is consumed"
+  (define digest (manifest-sha256 final-manifest))
+  (define review-path (make-temporary-file "v10307-ledger-review-~a.md"))
+  (write-text-file review-path (format "Decision: APPROVED\nbound manifest ~a\n" digest))
+  (define auth
+    (hash-update (call-with-input-file final-auth read-json)
+                 'review
+                 (lambda (rv) (hash-set rv 'review_sha256 (manifest-sha256 review-path)))))
+  (define auth-path (make-temporary-file "v10307-ledger-auth-~a.json"))
+  (call-with-output-file auth-path
+                         #:exists 'truncate/replace
+                         (lambda (o)
+                           (write-json auth o)
+                           (newline o)))
+  (define consumption (make-temporary-file "v10307-ledger-consume-~a.json"))
+  (delete-file consumption)
+  (define workspace (make-temporary-file "v10307-ledger-ws-~a"))
+  (delete-file workspace)
+  (make-directory workspace)
+  (define observed-ledgers '())
+  (dynamic-wind
+   void
+   (lambda ()
+     (check-exn exn:fail?
+                (lambda ()
+                  (parameterize ([current-stage-a-final-auth-path auth-path]
+                                 [current-stage-a-final-review-path review-path]
+                                 [current-stage-a-final-consumption-path consumption]
+                                 [current-stage-a-head final-implementation]
+                                 [current-stage-a-credential-loader
+                                  (lambda (model)
+                                    ;; At credential time both sealed ledgers must already
+                                    ;; exist with private permissions, before consumption.
+                                    (set! observed-ledgers
+                                          (for/list ([key (in-list '("C1-W-BF-AB-1" "C1-W-BF-BA-2"))])
+                                            (define ledger (build-path workspace key "campaign.json"))
+                                            (and (file-exists? ledger)
+                                                 (= #o600
+                                                    (bitwise-and
+                                                     #o7777
+                                                     (file-or-directory-permissions ledger 'bits))))))
+                                    (error 'credential "stop before dispatch"))])
+                    (run-stage-a! #:workspace workspace #:manifest final-manifest))))
+     (check-equal? observed-ledgers (list #t #t))
+     (check-false (file-exists? consumption)))
+   (lambda ()
+     (for ([p (in-list (list review-path auth-path consumption))])
+       (when (file-exists? p)
+         (delete-file p)))
+     (when (directory-exists? workspace)
+       (delete-directory/files workspace)))))
 
 (test-case "inside-source campaign workspace leaves the final authorization unconsumed"
   (define digest (manifest-sha256 final-manifest))
@@ -322,6 +379,53 @@
                   (for ([p (in-list (list review-path auth-path consumption))])
                     (when (file-exists? p)
                       (delete-file p))))))
+
+(test-case "non-absolute and checkout-nested workspaces leave the final authorization unconsumed"
+  (define digest (manifest-sha256 final-manifest))
+  (define review-path (make-temporary-file "v10307-checkout-review-~a.md"))
+  (write-text-file review-path (format "Decision: APPROVED\nbound manifest ~a\n" digest))
+  (define auth
+    (hash-update (call-with-input-file final-auth read-json)
+                 'review
+                 (lambda (rv) (hash-set rv 'review_sha256 (manifest-sha256 review-path)))))
+  (define auth-path (make-temporary-file "v10307-checkout-auth-~a.json"))
+  (call-with-output-file auth-path
+                         #:exists 'truncate/replace
+                         (lambda (o)
+                           (write-json auth o)
+                           (newline o)))
+  (define consumption (make-temporary-file "v10307-checkout-consume-~a.json"))
+  (delete-file consumption)
+  (define fake-checkout (make-temporary-file "v10307-checkout-~a" 'directory))
+  (file-or-directory-permissions fake-checkout #o700)
+  (call-with-output-file (build-path fake-checkout ".git")
+                         #:exists 'truncate/replace
+                         (lambda (o) (display "gitdir: nowhere\n" o)))
+  (define relative-workspace "relative-stage-a-workspace")
+  (when (directory-exists? relative-workspace)
+    (delete-directory/files relative-workspace))
+  (define checkout-workspace (build-path fake-checkout "stage-a"))
+  (define loader-calls 0)
+  (for ([workspace (in-list (list relative-workspace checkout-workspace))])
+    (check-exn exn:fail?
+               (lambda ()
+                 (parameterize ([current-stage-a-final-auth-path auth-path]
+                                [current-stage-a-final-review-path review-path]
+                                [current-stage-a-final-consumption-path consumption]
+                                [current-stage-a-head final-implementation]
+                                [current-stage-a-credential-loader (lambda (model)
+                                                                     (set! loader-calls
+                                                                           (add1 loader-calls))
+                                                                     "unused")])
+                   (run-stage-a! #:workspace workspace #:manifest final-manifest))))
+    (check-false (file-exists? consumption)))
+  (check-equal? loader-calls 0)
+  (check-false (directory-exists? relative-workspace))
+  (check-false (directory-exists? checkout-workspace))
+  (for ([p (in-list (list review-path auth-path consumption))])
+    (when (file-exists? p)
+      (delete-file p)))
+  (delete-directory/files fake-checkout))
 
 (test-case "final authorization with mismatched review binding fails closed"
   (define review-path (make-temporary-file "v10307-final-review-~a.md"))
