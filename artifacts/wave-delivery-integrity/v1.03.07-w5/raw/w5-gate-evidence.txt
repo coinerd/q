@@ -1,0 +1,8 @@
+W5 release-candidate readiness — gate evidence (v1.03.07)
+
+- Derived-artifact drift repaired in PR #10335 (fb2a0744) through canonical generators only; no source/default/protocol/accounting/release-policy change.
+- Exact-head independent review returned APPROVED; protected CI 19/19 then 18/18 completed, 0 failed, mergeable_state clean, release-readiness skipped.
+- release-prep --verify-derived OK and tier-ownership-matrix check green (1225 rows) at final head ca708af44cb5b19cf5b933c06293c444707e69fa.
+- Local Racket 9.3 qualification environment resolves raco fmt: preflight-derived --check 7/7 PASS; protected CI remains authoritative for full regression claims.
+- Local release_preflight readiness remains skipped without .gate-evidence/; local ./qt default and lint-all were not completed and are not claimed as passes.
+- v1.03.07 is an evidence/qualification label, not a released version; canonical release-derived version remains v1.03.06 until authorized publication.

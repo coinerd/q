@@ -216,8 +216,8 @@ Dry mode (prints every stage and its sources, makes **no** writes):
 racket scripts/release-closeout.rkt v1.00.01 --dry-run
 ```
 
-(The flags are order-independent; both `v1.03.06 --dry-run` and
-`--dry-run v1.03.06` behave identically.)
+(The flags are order-independent; both `v1.03.07 --dry-run` and
+`--dry-run v1.03.07` behave identically.)
 
 ### Stages and what each verifies
 

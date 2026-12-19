@@ -595,7 +595,7 @@
                "stream timeout should be shorter than read timeout")))
 
 ;; ============================================================
-;; v1.03.07 W1: opt-in thinking serialization (feature-off identity)
+;; W1 opt-in thinking serialization (feature-off identity)
 ;; ============================================================
 
 (define-test-suite
