@@ -10,6 +10,7 @@
          racket/list
          racket/port
          racket/path
+         racket/runtime-path
          racket/system
          racket/string
          (only-in "../../util/json/checksum.rkt" sha256-file)
@@ -21,7 +22,10 @@
                   initialize-campaign!
                   campaign-state
                   campaign-totals)
-         (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key))
+         (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key)
+         (only-in "../../extensions/gsd/supplemental-evidence-store.rkt" root!)
+         (only-in "../../extensions/gsd/supplemental-evidence-authority.rkt"
+                  current-supplemental-authority-root))
 (provide run-stage-a!
          validate-manifest!
          validate-fresh-manifest!
@@ -806,6 +810,26 @@
     (fail 'serialized-identity "outbound identity/thinking mismatch"))
   observations)
 
+;; Non-consuming campaign-root preflight. The private authority store refuses
+;; roots inside project/control source; check that before consuming an allocation.
+(define-runtime-path q-source-root "../..")
+(define (path-within? path base)
+  (define p (explode-path (simplify-path path #f)))
+  (define b (explode-path (simplify-path base #f)))
+  (and (<= (length b) (length p)) (equal? b (take p (length b)))))
+(define (verify-campaign-root! workspace)
+  (define root
+    (if (complete-path? workspace)
+        workspace
+        (path->complete-path workspace)))
+  (when (or (path-within? root (current-directory)) (path-within? root q-source-root))
+    (error 'v10307-live "campaign authority root is inside project/control source" root))
+  (make-directory* root)
+  (file-or-directory-permissions root #o700)
+  (parameterize ([current-supplemental-authority-root root])
+    (root!))
+  (void))
+
 (define (run-stage-a! #:workspace workspace
                       #:manifest [manifest-path
                                   (build-path (current-directory)
@@ -843,6 +867,9 @@
   (when (and peer
              (not (regexp-match? #px"^http://127[.]0[.]0[.]1:[0-9]{1,5}/api/coding/paas/v4$" peer)))
     (fail 'simulation-peer "loopback simulation peer must be a localhost endpoint" peer))
+  ;; The campaign authority root must be outside project/control source. Check
+  ;; this before consuming the allocation, not during campaign initialization.
+  (verify-campaign-root! workspace)
   (define target (or peer endpoint))
   ;; Credential/configuration availability is a non-consuming prerequisite.
   ;; Resolve it before writing the single-use marker so a local setup failure

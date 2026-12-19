@@ -282,6 +282,47 @@
                   (when (directory-exists? workspace)
                     (delete-directory workspace)))))
 
+(test-case "inside-source campaign workspace leaves the final authorization unconsumed"
+  (define digest (manifest-sha256 final-manifest))
+  (define review-path (make-temporary-file "v10307-root-review-~a.md"))
+  (write-text-file review-path (format "Decision: APPROVED\nbound manifest ~a\n" digest))
+  (define auth
+    (hash-update (call-with-input-file final-auth read-json)
+                 'review
+                 (lambda (rv) (hash-set rv 'review_sha256 (manifest-sha256 review-path)))))
+  (define auth-path (make-temporary-file "v10307-root-auth-~a.json"))
+  (call-with-output-file auth-path
+                         #:exists 'truncate/replace
+                         (lambda (o)
+                           (write-json auth o)
+                           (newline o)))
+  (define consumption (make-temporary-file "v10307-root-consume-~a.json"))
+  (delete-file consumption)
+  (define workspace (build-path here "root-preflight-inside-source"))
+  (when (directory-exists? workspace)
+    (delete-directory workspace))
+  (define loader-calls 0)
+  (dynamic-wind void
+                (lambda ()
+                  (check-exn exn:fail?
+                             (lambda ()
+                               (parameterize ([current-stage-a-final-auth-path auth-path]
+                                              [current-stage-a-final-review-path review-path]
+                                              [current-stage-a-final-consumption-path consumption]
+                                              [current-stage-a-head final-implementation]
+                                              [current-stage-a-credential-loader
+                                               (lambda (model)
+                                                 (set! loader-calls (add1 loader-calls))
+                                                 "unused")])
+                                 (run-stage-a! #:workspace workspace #:manifest final-manifest))))
+                  (check-equal? loader-calls 0)
+                  (check-false (file-exists? consumption))
+                  (check-false (directory-exists? workspace)))
+                (lambda ()
+                  (for ([p (in-list (list review-path auth-path consumption))])
+                    (when (file-exists? p)
+                      (delete-file p))))))
+
 (test-case "final authorization with mismatched review binding fails closed"
   (define review-path (make-temporary-file "v10307-final-review-~a.md"))
   (write-text-file review-path "Decision: APPROVED\nbound manifest not-the-manifest\n")
