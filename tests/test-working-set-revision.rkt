@@ -172,6 +172,35 @@
                          (check-equal? (working-set-resolve-messages ws msgs id) '())
                          (check-equal? (working-set-entry-count ws) 0))))
 
+    (test-case "invalidate-revisions! returns only stale entries"
+      (with-temp-files
+       (hash "a.rkt" "alpha" "b.rkt" "beta")
+       (lambda (root)
+         (define p-a (build-path root "a.rkt"))
+         (define p-b (build-path root "b.rkt"))
+         (define ws (make-working-set))
+         (working-set-add! ws (path->string p-a) "m1" 10)
+         (working-set-add! ws (path->string p-b) "m2" 10)
+         (call-with-output-file p-a #:exists 'truncate (lambda (o) (display "edited" o)))
+         (define stale (working-set-invalidate-revisions! ws))
+         (check-equal? (map ws-entry-path stale) (list (path->string p-a)))
+         (check-equal? (working-set-entry-count ws) 1)
+         (check-equal? (ws-entry-path (car (working-set-entries ws))) (path->string p-b)))))
+
+    (test-case "missing file at add time remains in-session valid but is not restorable"
+      (with-temp-files
+       (hash)
+       (lambda (root)
+         (define missing (build-path root "missing.rkt"))
+         (define ws (make-working-set))
+         (working-set-add! ws (path->string missing) "m1" 10)
+         (check-equal? (working-set-invalidate-revisions! ws) '())
+         (check-equal? (working-set-entry-count ws) 1)
+         (define snap (working-set-snapshot ws #:include-revisions? #t #:workspace-root root))
+         (define restored (make-working-set))
+         (restore-from-snapshot! restored snap #:revision-aware? #t #:workspace-root root)
+         (check-equal? (working-set-entry-count restored) 0))))
+
     (test-case "per-prompt reset and supported ceilings unchanged"
       (define ws (make-working-set #:max-entries 16 #:max-tokens 8000))
       (for ([i (in-range 20)])

@@ -35,8 +35,9 @@
 ;; ────────────────────────────────────────────────────────────
 
 ;; A working set entry tracks a file read that's still "active".
-;; v1.03.08 W3: `revision` is a sha256 digest of the file content at snapshot
-;; time; it is an auto field so existing positional constructors stay valid.
+;; v1.03.08 W3: a revision is a sha256 digest of the file content at snapshot
+;; time, kept in a weak side table (`ws-entry-revisions`) so the public
+;; five-field ws-entry shape and SDK projection stay unchanged.
 (struct ws-entry (path message-id token-estimate timestamp budget-action) #:transparent)
 (define ws-entry-revisions (make-weak-hasheq))
 (define (ws-entry-revision e)
