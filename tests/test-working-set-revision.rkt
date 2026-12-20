@@ -145,7 +145,7 @@
          (check-equal? (working-set-entry-count restored) 1)
          (check-equal? (map ws-entry-path (working-set-entries restored)) '("b.rkt")))))))
 
-;; v1.03.08 W3: in-session snapshot revision field and invalidation.
+;; W3: in-session snapshot revision field and invalidation.
 (define w3-suite
   (test-suite "working-set ws-entry revision invalidation"
     (test-case "ws-entry snapshots a string sha256 revision"

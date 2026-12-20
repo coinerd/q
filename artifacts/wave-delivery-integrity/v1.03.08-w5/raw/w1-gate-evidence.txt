@@ -1,0 +1,6 @@
+W1 authoritative benchmark baseline and attribution — gate evidence (v1.03.08)
+
+- Issue #10337 / PR #10342, reviewed head 58e30f644367e4495fd460256d5d668366c4ac8c, merged as 06e3b3c401e0b167a58fd7a15bd0d46f0bbee3f8.
+- benchmarks/mission/runner.rkt now reports both legacy q-local-overhead-ms and the preview-excluded q-local-excl-preview-ms headline.
+- Benchmark preview serialization was attributed separately from implementation work; an authoritative three-round matched baseline was recorded at the exact head.
+- Frozen acceptance criteria were not redefined; all baseline workloads reported ok. Offline observations only, with no provider or productivity claim.

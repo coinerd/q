@@ -1,4 +1,4 @@
-<!-- verified-against: 1.03.07 -->
+<!-- verified-against: 1.03.08 -->
 # Q Event Taxonomy Reference
 
 Complete reference for all event types in .00.17.

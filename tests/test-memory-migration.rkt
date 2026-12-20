@@ -36,7 +36,7 @@
                "2025-01-01T00:00:00Z"
                updated))
 
-;; v1.03.08 W4: the test-only migration utility was removed from production.
+;; W4: the test-only migration utility was removed from production.
 ;; These local fixtures preserve the original export/import/migrate behavior
 ;; coverage without keeping a production module that had no production callers.
 (define (export-memory-items source-backend

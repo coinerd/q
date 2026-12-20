@@ -1,0 +1,107 @@
+{
+ "acceptance-criteria-sha256": "ffc8685e0fe9ea1aa4749fb11f0e46f341ac2fc15aa3dcea65170aee4d85b5cc",
+ "baseline": "122a46c7d1f02cc9af4878b11b7b61c7f1702873",
+ "checks": {
+  "gate-honesty": "G1-G34, #10270, ABSTAIN, 0/4 paired controlled evidence, isolated recovery evidence and frozen metrics preserved. W6 scaling claims are offline-only; protected CI is authoritative for comprehensive regression claims.",
+  "review": "Independent exact-head review APPROVED for W1-W6; W6 reviewed head 2c3a9915d81902e9b0cf490d21724c7c083f9d7c with merge tree 50f58e351d176d8fcf834a89907b877e9c03f618 equal to reviewed tree; protected PR CI 19/19 and integrated push CI 18/18 completed, 0 failed; final RC qualification recorded in .planning/PLAN-V1.03.08-RELEASE.md."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "06e3b3c401e0b167a58fd7a15bd0d46f0bbee3f8",
+   "pr": 10342,
+   "pr-ci": "exact-head review APPROVED; green at merge",
+   "reviewed": "58e30f644367e4495fd460256d5d668366c4ac8c"
+  },
+  {
+   "conclusion": "success",
+   "merge": "1bf5d18eca880e608fa2259b3ef37625c8c8c2aa",
+   "pr": 10343,
+   "pr-ci": "18/18 completed, 0 failed; exact-head review APPROVED",
+   "reviewed": "bb82e184c86022010728765fec4b42eb1812d3fc"
+  },
+  {
+   "conclusion": "success",
+   "merge": "7cdc723c3215e8411397df3b9c2413abd7fe969c",
+   "pr": 10344,
+   "pr-ci": "18/18 completed, 0 failed after exact-head re-review",
+   "reviewed": "962d6e897ef0a1ff40275943c53ef897f18bf134"
+  },
+  {
+   "conclusion": "success",
+   "merge": "85ce750e5267d10bb65415320b2fa48b45eab8c9",
+   "pr": 10345,
+   "pr-ci": "18/18 completed, 0 failed after infrastructure-only rerun",
+   "reviewed": "2aa507038610048d922502006c8acd039e7cc9dd"
+  },
+  {
+   "conclusion": "success",
+   "merge": "85ce750e5267d10bb65415320b2fa48b45eab8c9",
+   "pr": 10341,
+   "pr-ci": "administrative acceptance; no source PR",
+   "reviewed": "85ce750e5267d10bb65415320b2fa48b45eab8c9"
+  },
+  {
+   "conclusion": "success",
+   "merge": "f678da0a12bc75633031b54e2a744b0b4463c253",
+   "pr": 10347,
+   "pr-ci": "19/19 PR CI and 18/18 integrated push CI completed, 0 failed after infra-only reruns",
+   "reviewed": "2c3a9915d81902e9b0cf490d21724c7c083f9d7c"
+  }
+ ],
+ "milestone": 925,
+ "plan": "af66e5141824b33c2b10b49dd69043c512f875d772084a2e2d4771e2b8d0a532",
+ "plan-file": ".planning/PLAN-V1.03.08.md + .planning/PLAN-V1.03.08-PERF.md (workspace, repo-external; combined digest)",
+ "recorded-head": "f678da0a12bc75633031b54e2a744b0b4463c253",
+ "schema": "artifact-provenance-matrix/1",
+ "validation-sha256": "c1787c5a1da7874bfea166205ca30c977383b74e20e14b46e5ce2f9ac07a7015",
+ "version": "1.03.08",
+ "waves": [
+  {
+   "disposition": "Delivered authoritative matched baseline and preview attribution; 3 interleaved rounds, all workloads ok; no productivity claim.",
+   "issue": 10337,
+   "prs": [
+    10342
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Delivered context/iteration hot-path reductions with event/provider-byte differential pins; test-only arity and README pin repaired with fresh review.",
+   "issue": 10338,
+   "prs": [
+    10343
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Delivered SHA-256 working-set revision invalidation via weak side table; five-field ws-entry, ceilings and feature-off behavior preserved.",
+   "issue": 10339,
+   "prs": [
+    10344
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Delivered single fail-closed v103 guard, test-only migration module removal with coverage preserved, canonical regeneration tooling and decorated-title lookup fix; no release-policy change.",
+   "issue": 10340,
+   "prs": [
+    10345
+   ],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Administrative integrated acceptance closed with derived preflight 7/7 and a preserved negative control; no source change.",
+   "issue": 10341,
+   "prs": [],
+   "wave": "W5"
+  },
+  {
+   "disposition": "Delivered measured offline long-session scaling optimization: 14.23x offline 200-turn q-local-excl-preview improvement, 2.21x total 100->200 runtime scaling and 1.07x median turn-gap growth; no real-model claim; ADR-0015 refined without replacing service callbacks.",
+   "issue": 10346,
+   "prs": [
+    10347
+   ],
+   "wave": "W6"
+  }
+ ]
+}

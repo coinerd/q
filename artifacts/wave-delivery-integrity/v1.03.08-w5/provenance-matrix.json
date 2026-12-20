@@ -1,0 +1,46 @@
+{
+ "artifacts": [
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.08-w5/raw/w1-gate-evidence.txt",
+   "sha256": "197c0bb7f3515cecc67f4c720e2475b411a6b8b7e36ceee69fc6068fc64cfc37"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.08-w5/raw/w2-gate-evidence.txt",
+   "sha256": "9d7c973b39b3c8a304ca4d242c9d537e9c358085d2c7ad55f4db6e7d6c5ad2b3"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.08-w5/raw/w3-gate-evidence.txt",
+   "sha256": "4dcb215af1a494ccbc49345490e7d15c7c91098feea3d232370519188e920462"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.08-w5/raw/w4-gate-evidence.txt",
+   "sha256": "63051ea05881e77a1a18508a34ac075561a1f533581f396cd6bf438701ea1fc4"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.08-w5/raw/w5-gate-evidence.txt",
+   "sha256": "7565b3144c7ba76f021dc7e449b84f88820d46624a2c78d540733e8804d8d33a"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.08-w5/raw/w6-gate-evidence.txt",
+   "sha256": "2055708ae13af3a0ba73d1c4b5ba95777928af8b33b0d76c620add66ede5b89b"
+  }
+ ],
+ "baseline": "f678da0a12bc75633031b54e2a744b0b4463c253",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; byte-identity required",
+  "gate-honesty": "ABSTAIN and 0/4 retained; offline-only W6 scaling claims; protected CI authoritative",
+  "provenance-heads": "evidence/CI survey head is an ancestor of the final head; W6 reviewed tree 50f58e351d176d8fcf834a89907b877e9c03f618 equals W6 merge tree; protected CI clean at exact W1-W6 head; final RC qualification recorded in .planning/PLAN-V1.03.08-RELEASE.md",
+  "sha256sums-binding": "per-line digest comparison plus directory coverage"
+ },
+ "generator": {
+  "path": "artifacts/wave-delivery-integrity/v1.03.08-w5/raw/matrix-gen.py",
+  "sha256": "a9c1ed3722f95d02db8b47d208301524c95f63c049a81c434846f022a04d4f02"
+ },
+ "issue": 10341,
+ "merge": "f678da0a12bc75633031b54e2a744b0b4463c253",
+ "milestone": 925,
+ "recorded-head": "f678da0a12bc75633031b54e2a744b0b4463c253",
+ "reviewed-head": "f678da0a12bc75633031b54e2a744b0b4463c253",
+ "version": "1.03.08",
+ "wave": "W5"
+}

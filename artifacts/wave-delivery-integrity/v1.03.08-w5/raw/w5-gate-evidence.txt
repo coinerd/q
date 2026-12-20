@@ -1,0 +1,7 @@
+W5 integrated acceptance — gate evidence (v1.03.08)
+
+- Issue #10341 was administratively closed; baseline v1.03.07 was 122a46c7d1f02cc9af4878b11b7b61c7f1702873 and the final W1-W4 tree was 85ce750e5267d10bb65415320b2fa48b45eab8c9.
+- Each W1-W4 merge tree equalled its reviewed exact head tree; no force-push occurred and W3/W4 merge commits were re-reviewed non-destructively.
+- scripts/regenerate-derived.rkt completed canonical regeneration and preflight-derived --check reported 7 check(s), 0 failed.
+- A disposable negative control proved release-prep.rkt --verify-derived fails on a stale quick-admission pin; the control worktree was removed and the final tree was untouched.
+- milestone-gate.rkt 925 failed as expected because no v1.03.08 release existed; ABSTAIN, frozen metrics and historical dispositions were preserved.

@@ -1,0 +1,6 @@
+W3 working-set revision invalidation — gate evidence (v1.03.08)
+
+- Issue #10339 / PR #10344, final reviewed head 962d6e897ef0a1ff40275943c53ef897f18bf134, merged as 7cdc723c3215e8411397df3b9c2413abd7fe969c.
+- SHA-256 revision invalidation is stored in a weak side table; the five-field ws-entry SDK shape, 16-entry / 8,000-token ceiling and feature-off behavior are preserved.
+- A lint failure for a hardcoded absolute test path was corrected inside the PR and the merged head was re-reviewed; protected CI was 18/18 completed with 0 failed.
+- Focused test-working-set-revision.rkt passed 13 tests after the fix; derived admission pins were regenerated canonically.

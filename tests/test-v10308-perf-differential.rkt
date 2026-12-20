@@ -1,6 +1,6 @@
 #lang racket
 
-;; Differential correctness gate for the v1.03.08 long-session performance
+;; Differential correctness gate for the long-session performance
 ;; follow-up. These expectations were captured from the unmodified baseline
 ;; and must remain byte-identical after ordering/partitioning/telemetry
 ;; optimizations.
