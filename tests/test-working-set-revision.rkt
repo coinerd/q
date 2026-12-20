@@ -17,7 +17,12 @@
                   working-set-add!
                   working-set-entries
                   working-set-entry-count
-                  ws-entry-path))
+                  working-set-token-count
+                  working-set-reset!
+                  working-set-resolve-messages
+                  working-set-invalidate-revisions!
+                  ws-entry-path
+                  ws-entry-revision))
 
 (define (with-temp-files files thunk)
   (define root (make-temporary-file "wsrev~a" 'directory))
@@ -140,4 +145,41 @@
          (check-equal? (working-set-entry-count restored) 1)
          (check-equal? (map ws-entry-path (working-set-entries restored)) '("b.rkt")))))))
 
+;; v1.03.08 W3: in-session snapshot revision field and invalidation.
+(define w3-suite
+  (test-suite "working-set ws-entry revision invalidation"
+    (test-case "ws-entry snapshots a string sha256 revision"
+      (with-temp-files (hash "a.rkt" "alpha")
+                       (lambda (root)
+                         (define ws (make-working-set))
+                         (working-set-add! ws (path->string (build-path root "a.rkt")) "m1" 10)
+                         (define rev (ws-entry-revision (car (working-set-entries ws))))
+                         (check-true (string? rev))
+                         (check-equal? (string-length rev) 64))))
+
+    (test-case "in-session edit invalidates on resolve; unchanged does not"
+      (with-temp-files (hash "a.rkt" "alpha")
+                       (lambda (root)
+                         (define p (path->string (build-path root "a.rkt")))
+                         (define ws (make-working-set))
+                         (working-set-add! ws p "m1" 10)
+                         (define msgs (list (hasheq 'id "m1")))
+                         (define (id m)
+                           (hash-ref m 'id))
+                         (check-equal? (working-set-resolve-messages ws msgs id) msgs)
+                         (check-equal? (working-set-entry-count ws) 1)
+                         (call-with-output-file p #:exists 'truncate (lambda (o) (display "beta" o)))
+                         (check-equal? (working-set-resolve-messages ws msgs id) '())
+                         (check-equal? (working-set-entry-count ws) 0))))
+
+    (test-case "per-prompt reset and supported ceilings unchanged"
+      (define ws (make-working-set #:max-entries 16 #:max-tokens 8000))
+      (for ([i (in-range 20)])
+        (working-set-add! ws (format "/virtual/~a.rkt" i) (format "m~a" i) 400))
+      (check-equal? (working-set-entry-count ws) 16)
+      (check-equal? (working-set-token-count ws) 6400)
+      (working-set-reset! ws)
+      (check-equal? (working-set-entry-count ws) 0))))
+
 (run-tests revision-suite)
+(run-tests w3-suite)

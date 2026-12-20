@@ -15,7 +15,9 @@
 ;;   reset → clear all entries (new user message)
 
 (require racket/contract
+         racket/file
          racket/list
+         (only-in "../util/sha256.rkt" sha256-bytes bytes->hex-string)
          (only-in "../util/error/errors.rkt" raise-session-error)
          (only-in "../util/tool/tool-types.rkt"
                   tool-call?
@@ -32,8 +34,43 @@
 ;; Data structures
 ;; ────────────────────────────────────────────────────────────
 
-;; A working set entry tracks a file read that's still "active"
+;; A working set entry tracks a file read that's still "active".
+;; v1.03.08 W3: `revision` is a sha256 digest of the file content at snapshot
+;; time; it is an auto field so existing positional constructors stay valid.
 (struct ws-entry (path message-id token-estimate timestamp budget-action) #:transparent)
+(define ws-entry-revisions (make-weak-hasheq))
+(define (ws-entry-revision e)
+  (hash-ref ws-entry-revisions e #f))
+
+;; v1.03.08 W3: content digest used for stale working-set invalidation.
+;; Missing or unreadable files produce #f on both sides and never invalidate.
+(define (file-revision path)
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (and path (file-exists? path) (bytes->hex-string (sha256-bytes (file->bytes path))))))
+
+(define (revision-still-valid? entry)
+  (define current (file-revision (ws-entry-path entry)))
+  (define stored (ws-entry-revision entry))
+  (cond
+    [(not current) (not stored)]
+    [(not stored) #f]
+    [else (equal? current stored)]))
+
+;; Drop entries whose file changed since the read was snapshotted.
+;; Returns the invalidated entries for telemetry; reset semantics are untouched.
+(define (working-set-invalidate-revisions! ws)
+  (define entries (working-set-entries ws))
+  (define-values (kept invalidated)
+    (for/fold ([kept '()]
+               [invalidated '()])
+              ([e (in-list entries)])
+      (if (revision-still-valid? e)
+          (values (cons e kept) invalidated)
+          (values kept (cons e invalidated)))))
+  (define ordered-kept (reverse kept))
+  (unless (= (length ordered-kept) (length entries))
+    (set-working-set-entries! ws ordered-kept))
+  (reverse invalidated))
 
 ;; Default budget-action values
 (define WS-ACTION-KEPT 'kept)
@@ -94,6 +131,7 @@
 (define (working-set-add! ws path message-id token-estimate)
   (define now (current-seconds))
   (define new-entry (ws-entry path message-id token-estimate now 'kept))
+  (hash-set! ws-entry-revisions new-entry (file-revision path))
   (define existing (working-set-entries ws))
   ;; Check if this supersedes an existing entry
   (define superseded
@@ -256,6 +294,8 @@
 ;; Returns messages in the same order as ws entries (newest first).
 ;; Missing messages are silently skipped.
 (define (working-set-resolve-messages ws messages msg-id-fn)
+  ;; v1.03.08 W3: never resolve a snapshot whose file has changed since read.
+  (working-set-invalidate-revisions! ws)
   (define msg-by-id
     (for/hash ([m (in-list messages)])
       (values (msg-id-fn m) m)))
@@ -311,6 +351,7 @@
             (unless (number? tokens)
               (raise-argument-error 'ws-context "number" tokens))
             (define new-entry (ws-entry path msg-id tokens (current-seconds) 'kept))
+            (hash-set! ws-entry-revisions new-entry (file-revision path))
             (define existing-superseded
               (for/list ([e (in-list entries)]
                          #:when (equal? (ws-entry-path e) path))
@@ -363,6 +404,8 @@
           [working-set-enforce-context-share!
            (-> working-set? exact-nonnegative-integer? (listof ws-entry?))]
           [working-set-resolve-messages (-> working-set? list? procedure? list?)]
+          [working-set-invalidate-revisions! (-> working-set? (listof ws-entry?))]
+          [file-revision (-> (or/c string? path?) (or/c string? #f))]
           [ws-entry
            (-> string? any/c exact-nonnegative-integer? exact-nonnegative-integer? symbol? ws-entry?)]
           [ws-entry? (-> any/c boolean?)]
@@ -370,6 +413,7 @@
           [ws-entry-message-id (-> ws-entry? any/c)]
           [ws-entry-token-estimate (-> ws-entry? exact-nonnegative-integer?)]
           [ws-entry-timestamp (-> ws-entry? exact-nonnegative-integer?)]
+          [ws-entry-revision (-> ws-entry? (or/c string? #f))]
           [ws-entry->text (-> ws-entry? string?)]
           [working-set-selective-remove! (-> working-set? procedure? void?)]
           [working-set-add!
