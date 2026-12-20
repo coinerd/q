@@ -1,0 +1,7 @@
+W4 v103 guard consolidation and tooling — gate evidence (v1.03.08)
+
+- Issue #10340 / PR #10345, final reviewed head 2aa507038610048d922502006c8acd039e7cc9dd, merged as 85ce750e5267d10bb65415320b2fa48b45eab8c9.
+- A single fail-closed v103 guard replaced scattered checks; explicit task-ledger override remains available via #:project-explicit #t.
+- The test-only runtime/memory/migration.rkt module was removed with coverage preserved in tests/test-memory-migration.rkt and @covers retargeted.
+- scripts/regenerate-derived.rkt and docs/reports/v1.03.08-environment-preflight.md were added; decorated milestone-title lookup was corrected with no release-policy change.
+- Protected CI was 18/18 completed with 0 failed after an infrastructure-only setup-racket ETIMEDOUT rerun; preflight-derived reported 7/7.

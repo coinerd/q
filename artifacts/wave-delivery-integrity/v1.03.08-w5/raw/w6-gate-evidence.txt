@@ -1,0 +1,9 @@
+W6 long-session scaling optimization — gate evidence (v1.03.08)
+
+- Issue #10346 / PR #10347, final reviewed head 2c3a9915d81902e9b0cf490d21724c7c083f9d7c, merged as f678da0a12bc75633031b54e2a744b0b4463c253 with merge tree 50f58e351d176d8fcf834a89907b877e9c03f618.
+- Errortrace profiles before optimization attributed dominant turns-200 cost to any-wrap/traverse of message lists typed as Any at Typed Racket boundaries.
+- A differential correctness suite was added before ordering/partitioning changes; provider bytes, pinned messages, compaction, hooks, reflection and session semantics were pinned.
+- Opaque Message predicates at immutable exported boundaries plus set-to-hash and redundant-work reductions gave a 14.23x offline 200-turn q-local-excl-preview improvement (43,901.7 ms to 3,085.5 ms).
+- Frozen thresholds pass: 200-turn q-local-excl-preview p50 <= 15,452.85 ms; 100->200 turn-gap growth 1.07x <= 2x; 10-turn ceilings unchanged.
+- Exact-head review review-w6c APPROVED after symbolic test fixtures were replaced with real messages; protected PR CI was 19/19 and integrated push CI 18/18 with 0 failed after infra-only reruns.
+- All claims are offline only; no real-model productivity or token-savings claim is made. ADR-0015 was refined without replacing the callback pattern for opaque services.

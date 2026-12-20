@@ -1,0 +1,6 @@
+W2 context/iteration hot-path work — gate evidence (v1.03.08)
+
+- Issue #10338 / PR #10343, reviewed head bb82e184c86022010728765fec4b42eb1812d3fc, merged as 1bf5d18eca880e608fa2259b3ef37625c8c8c2aa.
+- Avoidable per-turn context/iteration work was removed; the test-only arity defect was corrected with define-values for the three values returned by assemble-context/pure.
+- README derived test-line pin was synchronized; exact-head independent re-review APPROVED and protected CI was 18/18 completed with 0 failed.
+- Event payload, provider-byte and message-ordering behavior stayed within the W1 baseline record.

@@ -1,3 +1,107 @@
+## v1.03.08 — 2026-12-20
+
+Released 2026-12-20.
+
+> **Offline long-session scaling, revision invalidation and development-tooling
+> consolidation** (milestone #925). This release implements the authorized
+> v1.03.08 W1–W6 work on top of published v1.03.07. It delivers measured offline
+> context/iteration hot-path improvements, SHA-256 working-set revision
+> invalidation, one fail-closed v103 feature guard, canonical derived-artifact
+> regeneration and release-closeout tooling, and a Typed Racket message-boundary
+> optimization. It is **not** activated capability evidence: no provider
+campaign, capability promotion, `v1.activation.*` default change, retention
+activation, release-policy change or productivity/token-savings claim is made.
+> G1–G34, #10270, sandbox/approval boundaries, ABSTAIN verdicts, historical
+dispositions, frozen metrics and `combine-with-original=false` are preserved.
+> **Not activated**: any capability-effectiveness claim, any activation default,
+> any live provider experiment or any reinterpretation of historical evidence.
+
+### User-Visible Changes
+
+- **Measured offline 200-turn scaling improvement.** W6 profiled the qualified
+  v1.03.07 tree before changing code and identified Typed Racket chaperoning of
+  message lists typed as `Any` as the dominant production cost. Narrow opaque
+  `Message` predicates at immutable, exported message-list boundaries, together
+  with set-to-hash membership and redundant-work elimination in context assembly,
+  reduced the matched, interleaved offline 200-turn `q-local-excl-preview` median
+  from 43,901.7 ms to 3,085.5 ms (**14.23× faster**). This is an offline
+  measurement only; it is not a real-model productivity or token-saving result.
+- **Scaling reported without conflating two denominators.** From 100 to 200
+  turns, total offline `q-local-excl-preview` runtime grows **2.21×**
+  (1,395.9 → 3,085.5 ms), while the median *turn-gap* grows only **1.07×**
+  (25.3 → 27.1 ms) in interleaved opt runs. Both figures are reported as
+  measured; neither is generalized beyond the offline benchmark.
+- **Working-set revision invalidation.** W3 added SHA-256 revision invalidation
+  through a weak side table, preserving the five-field `ws-entry` SDK shape,
+  the 16-entry / 8,000-token ceiling and feature-off behavior. Provider payload
+  bytes, pinned messages, compaction semantics and tool-call relationships are
+  unchanged.
+- **Architectural simplification and tooling.** W4 consolidated v103 feature
+  gating into one fail-closed guard with an explicit task-ledger override,
+  removed the test-only migration module with coverage preserved, added a single
+  canonical derived-regeneration script and an environment-preflight report, and
+  corrected decorated milestone-title lookup without changing release policy.
+- **Benchmark attribution and hot-path repairs.** W1 corrected preview
+  attribution and recorded an authoritative three-round baseline. W2 removed
+  avoidable per-turn context/iteration work, with differential output pins for
+  event payloads, provider bytes and message ordering.
+- **Differential correctness gates and a reviewed boundary exception.** W6
+  added a differential correctness suite before reordering/partitioning work and
+  refined ADR-0015: callbacks remain mandatory for opaque services and nested
+  opaque values, while a shallow opaque predicate is allowed for immutable
+  exported records when `(Listof Any)` causes measured deep-wrap cost.
+
+### Verification and Limitations
+
+- Each wave had an independent exact-head review and protected CI; W3/W4/W6
+  were re-reviewed at non-destructively merged exact heads. Merge trees equalled
+  reviewed trees. The W6 exact head `2c3a9915d81902e9b0cf490d21724c7c083f9d7c`
+  was APPROVED and protected CI was green; the integrated implementation head
+  `f678da0a12bc75633031b54e2a744b0b4463c253` had green push CI.
+- Frozen W2 thresholds pass: 200-turn `q-local-excl-preview` p50 is below
+  15,452.85 ms and 100→200 turn-gap growth is below 2×; 10-turn ceilings are
+  unchanged. Findings are offline-only and do not support a real-model
+  effectiveness, adoption or savings conclusion.
+- Iteration state, budget, context-fit and provider-hash differential tests,
+  37 focused files / 440 assertions, lint suites, canonical derived regeneration
+  and `preflight-derived --check` 7/7 were verified locally. Protected CI is
+  authoritative for comprehensive regression claims.
+- No controlled-real-model campaign was run. ABSTAIN, 0/4 valid paired
+  controlled evidence and isolated recovery evidence remain as recorded.
+
+### Breaking / Behavior Changes
+
+- None. No session format, CLI/TUI/RPC contract, sandbox/approval boundary,
+  activation default or release policy changed. G1–G34 and all frozen
+  historical verdicts and metrics are preserved.
+
+### Migration Notes
+
+- None. No configuration migration, required setup change, session rewrite or
+  ledger rewrite. Existing deployments continue with v1.03.07 behavior.
+
+### Testing
+
+- Independent exact-head reviews APPROVED for W1–W6; protected CI green on the
+  reviewed heads and on the integrated implementation head (infrastructure-only
+  network failures were rerun without source change).
+- Focused Racket 9.3 suites: 37 files / 440 tests passed; `module+ main` tests
+  for loop-state and step-interpreter run directly; `lint-tests`,
+  `lint-format`, metrics lint and canonical derived preflight passed.
+- Differential suites pin context assembly events, provider bytes, message
+  ordering, tool-call cleanup and provider-hash cache stability. Frozen scaling
+  thresholds are verified against matched, interleaved, three-round offline
+  benchmarks.
+
+### Operational / Release
+
+- Milestone #925 tracks W1–W6 and is closed only after publication of this
+  release. All six issues are administratively closed with their recorded
+  dispositions; that is not an effectiveness or adoption finding.
+- No provider campaign, capability promotion, default activation, retention
+  activation, marker reuse, release-policy change or evidence pooling was
+  performed. Verify with `bin/q --version` after installation.
+
 ## v1.03.07 — 2026-12-19
 
 Released 2026-12-19.
