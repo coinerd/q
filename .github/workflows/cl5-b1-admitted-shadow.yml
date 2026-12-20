@@ -161,7 +161,7 @@ jobs:
           echo "$WORKLOAD_SHA256  docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json" | sha256sum -c -
           echo "$SELECTION_FILE_SHA256  docs/reports/CL5-B1-ADMITTED-SHADOW-SELECTION.json" | sha256sum -c -
           echo 'f2e69c664e5ffe984efc252e2ab69c257450a7d243fd8844aa117c1705688d23  scripts/cl5/contract-escalation.rkt' | sha256sum -c -
-          echo '4efd74111941ad627f84d851585450a065e320e2e9c76365a0a24ef73e43b0e3  tests/.quick-admission.rktd' | sha256sum -c -
+          echo 'b93d5e1cffc6c645c8c89c380209f28e8d6fcff869b5ce0609dded1f9595ab06  tests/.quick-admission.rktd' | sha256sum -c -
           racket scripts/cl5/selector-origin-selection.rkt \
             --workload docs/reports/CL5-B1-ADMITTED-SHADOW-WORKLOAD.json \
             --root cl5-pin --revision "$PINNED_SHA" \

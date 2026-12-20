@@ -28,6 +28,7 @@
                   working-set-add!
                   working-set-entry-count
                   working-set-token-count
+                  file-revision
                   ws-entry?
                   ws-entry-path
                   ws-entry-message-id
@@ -146,16 +147,9 @@
 ;; Revision-aware invalidation (v1.03.06 W2, opt-in)
 ;; ============================================================
 
-;; A bounded content-revision token for a file. FNV-1a over the file bytes,
-;; rendered as hex. This is an equality token for staleness detection, not a
-;; cryptographic digest; it is deliberately dependency-free. Returns #f for
-;; missing or unreadable files so restore can drop stale references safely.
-(define (file-revision path)
-  (with-handlers ([exn:fail? (lambda (_) #f)])
-    (and (file-exists? path)
-         (let ([h (for/fold ([acc #xCBF29CE484222325]) ([b (in-bytes (file->bytes path))])
-                    (bitwise-and (* (bitwise-xor acc b) #x100000001B3) #xFFFFFFFFFFFFFFFF))])
-           (format "~x" h)))))
+;; v1.03.08 W3: `file-revision` now comes from runtime/working-set.rkt and uses
+;; sha256 bytes rendered as hex. This removes the duplicate FNV-1a token and
+;; gives snapshot/restore and in-session invalidation the same revision basis.
 
 (define (resolve-snapshot-path path workspace-root)
   (if (and workspace-root (relative-path? path))
