@@ -297,12 +297,21 @@
 (define (working-set-resolve-messages ws messages msg-id-fn)
   ;; v1.03.08 W3: never resolve a snapshot whose file has changed since read.
   (working-set-invalidate-revisions! ws)
-  (define msg-by-id
-    (for/hash ([m (in-list messages)])
-      (values (msg-id-fn m) m)))
+  ;; Only the bounded working-set ids are needed. Building a hash over the
+  ;; full history on every turn allocated O(history) entries to look up at
+  ;; most 16 ids; collect just those ids in one pass and return them in the
+  ;; original working-set entry order.
+  (define wanted (make-hash))
+  (for ([e (in-list (working-set-entries ws))])
+    (hash-set! wanted (ws-entry-message-id e) #t))
+  (define found (make-hash))
+  (for ([m (in-list messages)])
+    (define id (msg-id-fn m))
+    (when (hash-ref wanted id #f)
+      (hash-set! found id m)))
   (for/list ([e (in-list (working-set-entries ws))]
-             #:when (hash-has-key? msg-by-id (ws-entry-message-id e)))
-    (hash-ref msg-by-id (ws-entry-message-id e))))
+             #:when (hash-has-key? found (ws-entry-message-id e)))
+    (hash-ref found (ws-entry-message-id e))))
 
 ;; ────────────────────────────────────────────────────────────
 ;; Closure factory (v0.29.4 W2)

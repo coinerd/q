@@ -45,12 +45,12 @@
        [else
         (define kept-removable (fit-messages-from-recent removable remaining-budget))
         (define kept-ids
-          (for/set ([m (in-list kept-removable)])
-            (message-id m)))
+          (for/hash ([m (in-list kept-removable)])
+            (values (message-id m) #t)))
         (ensure-user-messages-pinned
          (for/list ([m (in-list messages)]
                     #:when (or (memq (message-kind m) '(system-instruction compaction-summary))
                                (eq? (message-role m) 'user)
-                               (set-member? kept-ids (message-id m))))
+                               (hash-ref kept-ids (message-id m) #f)))
            m)
          messages)])]))

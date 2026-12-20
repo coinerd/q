@@ -11,6 +11,11 @@
          (struct-out conclusion-budget-config)
          make-conclusion-budget-config)
 
+;; W6: use an opaque message predicate for the result messages field so the
+;; TR boundary checks each element shallowly instead of deep-traversing every
+;; message as Any on every assembled context.
+(require/typed "../../util/message/message.rkt" [#:opaque Message message?])
+
 ;; Note: 0 is valid for max-catalog-* (disables catalog)
 (struct context-assembly-config
         ([recent-tokens : Positive-Integer] [max-catalog-entries : Nonnegative-Integer]
@@ -51,11 +56,11 @@
 
 ;; Result struct — full diagnostics for observability
 (struct context-result
-        ([messages : (Listof Any)] [total-tokens : Nonnegative-Integer]
-                                   [pinned-count : Nonnegative-Integer]
-                                   [recent-count : Nonnegative-Integer]
-                                   [excluded-count : Nonnegative-Integer]
-                                   [over-budget? : Boolean]
-                                   [catalog : (Listof Any)]
-                                   [summary : (Option Any)])
+        ([messages : (Listof Message)] [total-tokens : Nonnegative-Integer]
+                                       [pinned-count : Nonnegative-Integer]
+                                       [recent-count : Nonnegative-Integer]
+                                       [excluded-count : Nonnegative-Integer]
+                                       [over-budget? : Boolean]
+                                       [catalog : (Listof Any)]
+                                       [summary : (Option Any)])
   #:transparent)

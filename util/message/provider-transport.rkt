@@ -74,7 +74,19 @@
                   "")]
     [else (format "~a" parts)]))
 
+;; Provider payload conversion is pure over immutable message structs. Cache
+;; the result weakly so long sessions do not re-serialize the same retained
+;; messages on every provider turn.
+
+(define provider-hash-cache (make-weak-hasheq))
+
 (define (message->provider-hashes msg)
+  (or (hash-ref provider-hash-cache msg #f)
+      (let ([hashes (message->provider-hashes/uncached msg)])
+        (hash-set! provider-hash-cache msg hashes)
+        hashes)))
+
+(define (message->provider-hashes/uncached msg)
   (define role (message-role msg))
   (define parts (message-content msg))
   (cond

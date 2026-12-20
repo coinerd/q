@@ -52,6 +52,11 @@
 ;; ── Opaque types for untyped struct values ────────────────────
 ;; These avoid TR's any-wrap/c failure with opaque structs.
 
+;; W6: the context list is a list of messages, not arbitrary Any. An opaque
+;; predicate avoids TR deep-wrapping every message on every struct-copy and
+;; accessor call along the long-session hot path.
+(require/typed "../../util/message/message.rkt" [#:opaque Message message?])
+
 (require/typed "../event-bus.rkt" [#:opaque EventBus event-bus?])
 
 (require/typed "../../util/tool/tool-registry-struct.rkt" [#:opaque ToolRegistry tool-registry?])
@@ -76,12 +81,12 @@
 
 ;; Infrastructure that doesn't change across iterations.
 (struct loop-infra
-        ([ctx : (Listof Any)] [ext-reg : (U ExtRegistry #f)]
-                              [reg : (U ToolRegistry #f)]
-                              [bus : EventBus]
-                              [session-id : String]
-                              [log-path : Path-String]
-                              [token : (U CancellationToken #f)])
+        ([ctx : (Listof Message)] [ext-reg : (U ExtRegistry #f)]
+                                  [reg : (U ToolRegistry #f)]
+                                  [bus : EventBus]
+                                  [session-id : String]
+                                  [log-path : Path-String]
+                                  [token : (U CancellationToken #f)])
   #:transparent)
 
 ;; Counters and accumulators that evolve across iterations.

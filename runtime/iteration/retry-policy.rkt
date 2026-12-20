@@ -40,7 +40,12 @@
                 ([summary-message : (U String #f)] [removed-count : Integer]
                                                    [kept-messages : (Listof Any)])])
 
-(require/typed "../../util/message/message.rkt" [message-content (-> Any (U String (Listof Any)))])
+;; W6: an opaque Message predicate replaces Any for context lists. The TR
+;; boundary previously deep-traversed every message on every tool turn, which
+;; the profile showed as the dominant any-wrap/traverse cost.
+(require/typed "../../util/message/message.rkt"
+               [#:opaque Message message?]
+               [message-content (-> Message (U String (Listof Any)))])
 (require/typed "../../util/content/content-parts.rkt"
                [text-part? (-> Any Boolean)]
                [text-part-text (-> Any String)])
@@ -59,7 +64,7 @@
 ;; ── Shared token estimation logic ──
 ;; Returns (values estimated budget-threshold max-tokens).
 (: compute-mid-turn-estimate
-   (-> (Listof Any)
+   (-> (Listof Message)
        (HashTable Symbol Any)
        (-> (Listof Any) Nonnegative-Integer)
        (Values Nonnegative-Integer Nonnegative-Integer Nonnegative-Integer)))
@@ -95,7 +100,7 @@
 
 ;; ── Estimate token count for mid-turn context ──
 (: estimate-mid-turn-tokens
-   (->* ((Listof Any) (U String #f) (HashTable Symbol Any))
+   (->* ((Listof Message) (U String #f) (HashTable Symbol Any))
         (#:emit-event (U (-> String Any Any) #f)
                       #:estimate-tokens (-> (Listof Any) Nonnegative-Integer))
         Nonnegative-Integer))
@@ -113,11 +118,11 @@
 
 ;; ── Compact context mid-turn if over budget ──
 (: maybe-compact-mid-turn
-   (->* (Any (Listof Any) (U String #f) (HashTable Symbol Any))
+   (->* (Any (Listof Message) (U String #f) (HashTable Symbol Any))
         (#:emit-event (U (-> String Any Any) #f)
-                      #:compact-proc (U (-> (Listof Any) (Listof Any)) #f)
+                      #:compact-proc (U (-> (Listof Message) (Listof Message)) #f)
                       #:estimate-tokens (-> (Listof Any) Nonnegative-Integer))
-        (Listof Any)))
+        (Listof Message)))
 (define (maybe-compact-mid-turn sess
                                 ctx
                                 session-id
@@ -150,7 +155,7 @@
         (#:emit-event (U (-> String Any Any) #f)
                       #:estimate-tokens (-> (Listof Any) Nonnegative-Integer)
                       #:session (U Any #f)
-                      #:compact-proc (U (-> (Listof Any) (Listof Any)) #f))
+                      #:compact-proc (U (-> (Listof Message) (Listof Message)) #f))
         Any))
 (define (check-mid-turn-budget! ctx
                                 session-id
@@ -159,15 +164,16 @@
                                 #:estimate-tokens [estimate-tokens estimate-context-tokens]
                                 #:session [sess #f]
                                 #:compact-proc [compact-proc #f])
+  (define messages (cast ctx (Listof Message)))
   (if sess
       (maybe-compact-mid-turn sess
-                              ctx
+                              messages
                               session-id
                               config
                               #:emit-event emit-event
                               #:compact-proc compact-proc
                               #:estimate-tokens estimate-tokens)
-      (estimate-mid-turn-tokens ctx
+      (estimate-mid-turn-tokens messages
                                 session-id
                                 config
                                 #:emit-event emit-event

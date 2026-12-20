@@ -66,9 +66,12 @@
 ;; and that every tool_call_id in tool messages has a matching assistant tool_call.
 (define (valid-api-message-sequence? msgs)
   ;; L-03: Pure immutable implementation using for/fold accumulator
-  (define-values (result _seen-ids _prev-role)
+  ;; A mutable hash keeps the same equal?-key membership test as the former
+  ;; immutable set. The generic set operations crossed a contract boundary on
+  ;; every add/member call and dominated long-session validation.
+  (define tool-call-ids (make-hash))
+  (define-values (result _prev-role)
     (for/fold ([valid? #t]
-               [tool-call-ids (set)]
                [prev-role #f])
               ([m (in-list msgs)]
                [i (in-naturals)]
@@ -80,29 +83,27 @@
          (log-warning "INVALID: msg[~a] role=tool follows role=~a (expected assistant or tool)"
                       i
                       prev-role)
-         (values #f tool-call-ids role)]
+         (values #f role)]
         [(equal? role "assistant")
          (define tcs (hash-ref m 'tool_calls #f))
-         (define new-ids
-           (if tcs
-               (for/fold ([s tool-call-ids]) ([tc (in-list tcs)])
-                 (set-add s (hash-ref tc 'id #f)))
-               tool-call-ids))
-         (values #t new-ids role)]
+         (when tcs
+           (for ([tc (in-list tcs)])
+             (hash-set! tool-call-ids (hash-ref tc 'id #f) #t)))
+         (values #t role)]
         [(equal? role "tool")
          (define tcid (hash-ref m 'tool_call_id #f))
          (cond
            [(not tcid)
             (log-warning "INVALID: msg[~a] role=tool has no tool_call_id" i)
-            (values #f tool-call-ids role)]
-           [(not (set-member? tool-call-ids tcid))
+            (values #f role)]
+           [(not (hash-ref tool-call-ids tcid #f))
             (log-warning
              "INVALID: msg[~a] role=tool tool_call_id=~a not found in preceding tool_calls"
              i
              tcid)
-            (values #f tool-call-ids role)]
-           [else (values #t tool-call-ids role)])]
-        [else (values #t tool-call-ids role)])))
+            (values #f role)]
+           [else (values #t role)])]
+        [else (values #t role)])))
   result)
 
 ;; ============================================================
@@ -181,17 +182,18 @@
   ;; Context assembly may drop assistant messages while keeping tool results,
   ;; or drop tool results while keeping assistant tool_calls. Both cases
   ;; cause API errors.
-  (define answered-ids
-    (for/fold ([ids (set)]) ([m (in-list merged)])
-      (if (equal? (hash-ref m 'role #f) "tool")
-          (let ([tcid (hash-ref m 'tool_call_id #f)])
-            (if (and (string? tcid) (> (string-length tcid) 0))
-                (set-add ids tcid)
-                ids))
-          ids)))
+  ;; Mutable hashes replace immutable sets here: both are equal?-keyed
+  ;; membership tests, but sets of provider hashes cross a generic contract
+  ;; boundary that traverses every element on each add/member operation.
+  (define answered-ids (make-hash))
+  (for ([m (in-list merged)])
+    (when (equal? (hash-ref m 'role #f) "tool")
+      (define tcid (hash-ref m 'tool_call_id #f))
+      (when (and (string? tcid) (> (string-length tcid) 0))
+        (hash-set! answered-ids tcid #t))))
   (define merged-clean
     (let loop ([msgs merged]
-               [assistant-ids (set)]
+               [assistant-ids (make-hash)]
                [acc '()])
       (if (null? msgs)
           (reverse acc)
@@ -205,11 +207,11 @@
                   ;; Strip orphaned tool_calls whose id is not in answered-ids
                   (define kept-tcs
                     (for/list ([tc (in-list tcs)]
-                               #:when (set-member? answered-ids (hash-ref tc 'id #f)))
+                               #:when (hash-ref answered-ids (hash-ref tc 'id #f) #f))
                       tc))
-                  (define new-ids
-                    (for/fold ([s assistant-ids]) ([tc (in-list kept-tcs)])
-                      (set-add s (hash-ref tc 'id #f))))
+                  (define new-ids (hash-copy assistant-ids))
+                  (for ([tc (in-list kept-tcs)])
+                    (hash-set! new-ids (hash-ref tc 'id #f) #t))
                   (cond
                     [(null? kept-tcs)
                      ;; All tool_calls were orphaned — strip entire tool_calls field
@@ -227,7 +229,7 @@
                  [else (loop (cdr msgs) assistant-ids (cons m acc))])]
               [(equal? role "tool")
                (define tcid (hash-ref m 'tool_call_id #f))
-               (if (and tcid (set-member? assistant-ids tcid))
+               (if (and tcid (hash-ref assistant-ids tcid #f))
                    (loop (cdr msgs) assistant-ids (cons m acc))
                    (begin
                      (log-warning "BUILD-RAW: dropping orphaned tool msg with tool_call_id=~a" tcid)

@@ -108,16 +108,22 @@
 ;; persisted messages in source order, then add genuinely injected records once.
 (define (provider-ordered-messages source tier-a tier-b tier-c)
   (define selected (deduplicate/messages (append tier-a tier-b tier-c)))
-  (define selected-keys
-    (for/hash ([m (in-list selected)])
-      (values (message-key m) #t)))
-  (define source-keys
-    (for/hash ([m (in-list source)])
-      (values (message-key m) #t)))
-  (define from-source
-    (deduplicate/messages (for/list ([m (in-list source)]
-                                     #:when (hash-ref selected-keys (message-key m) #f))
-                            m)))
+  (define selected-keys (make-hash))
+  (for ([m (in-list selected)])
+    (hash-set! selected-keys (message-key m) #t))
+  ;; One pass over source builds both the membership map needed for injected
+  ;; records and the selected, deduplicated source-order prefix. The previous
+  ;; two independent full-source walks were pure redundant work.
+  (define source-keys (make-hash))
+  (define from-source-seen (make-hash))
+  (define from-source-rev '())
+  (for ([m (in-list source)])
+    (define key (message-key m))
+    (hash-set! source-keys key #t)
+    (when (and (hash-ref selected-keys key #f) (not (hash-ref from-source-seen key #f)))
+      (hash-set! from-source-seen key #t)
+      (set! from-source-rev (cons m from-source-rev))))
+  (define from-source (reverse from-source-rev))
   (define injected
     (for/list ([m (in-list selected)]
                #:unless (hash-ref source-keys (message-key m) #f)

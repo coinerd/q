@@ -721,7 +721,10 @@
                                                         #:timestamp (current-inexact-milliseconds)
                                                         #:entries (working-set-entry-count ws)
                                                         #:tokens (working-set-token-count ws))))
-  ;; Emit context.assembled event
+  ;; Emit context.assembled event. Lengths are computed once: both event
+  ;; payloads need them and each list walk is O(history) on long sessions.
+  (define total-history-len (length ctx-to-use))
+  (define assembled-len (length ctx-assembled))
   (define ctx-token-count-promise
     (delay
       (estimate-context-tokens ctx-assembled)))
@@ -731,8 +734,8 @@
                       #:turn-id ""
                       #:timestamp (current-inexact-milliseconds)
                       #:iteration iteration
-                      #:total-messages (length ctx-to-use)
-                      #:assembled-messages (length ctx-assembled)
+                      #:total-messages total-history-len
+                      #:assembled-messages assembled-len
                       #:token-count (force ctx-token-count-promise)
                       #:working-set-entries (if ws
                                                 (working-set-entry-count ws)
@@ -744,9 +747,12 @@
   (define tier-a-len (length (tiered-context-tier-a tc-struct)))
   (define tier-b-len (length (tiered-context-tier-b tc-struct)))
   (define tier-c-len (length (tiered-context-tier-c tc-struct)))
-  (define assembled-ids
-    (for/set ([m (in-list ctx-assembled)])
-      (message-id m)))
+  ;; A mutable hash has the same equal?-key membership semantics as the
+  ;; former immutable set, without the generic-set contract traversal that
+  ;; dominated long-session telemetry.
+  (define assembled-ids (make-hash))
+  (for ([m (in-list ctx-assembled)])
+    (hash-set! assembled-ids (message-id m) #t))
   ;; v1.03.08 W2: build the excluded-id list and role histogram in one pass
   ;; over `ctx-to-use`; the previous two passes doubled the per-turn O(history)
   ;; scan while producing identical event fields.
@@ -755,7 +761,7 @@
   (define assistant-count 0)
   (define tool-count 0)
   (for ([m (in-list ctx-to-use)]
-        #:unless (set-member? assembled-ids (message-id m)))
+        #:when (not (hash-has-key? assembled-ids (message-id m))))
     (set! excluded-rev (cons (message-id m) excluded-rev))
     (case (message-role m)
       [(user) (set! user-count (add1 user-count))]
@@ -784,7 +790,7 @@
                       #:session-id session-id
                       #:turn-id ""
                       #:timestamp (current-inexact-milliseconds)
-                      #:total-messages (length ctx-to-use)
+                      #:total-messages total-history-len
                       #:tier-a-count tier-a-len
                       #:tier-b-count tier-b-len
                       #:tier-c-count tier-c-len
