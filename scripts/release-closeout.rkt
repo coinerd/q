@@ -193,6 +193,11 @@
 ;; by due date, so a single page can miss the target (BUG-0014: "nine pages of
 ;; closed milestones"); walk pages of 100 until a title match or an empty page.
 (define (find-milestone-number)
+  ;; v1.03.08 W4 (#10340): accept decorated titles such as
+  ;; "v1.03.08 — Runtime Simplification" without changing release policy.
+  ;; The version must be a whole token at the start of the title so v1.03.08
+  ;; cannot match v1.03.080 or an unrelated embedded version.
+  (define title-re (regexp (string-append "^v" (regexp-quote version) "(?:$|[\\s—–-])")))
   (let loop ([page 1])
     (define ms
       (gh-json "api" (format "repos/{owner}/{repo}/milestones?state=all&per_page=100&page=~a" page)))
@@ -200,8 +205,7 @@
       [(not (list? ms)) #f]
       [(null? ms) #f]
       [else
-       (define hits
-         (filter (lambda (m) (equal? (hash-ref m 'title "") (string-append "v" version))) ms))
+       (define hits (filter (lambda (m) (regexp-match? title-re (hash-ref m 'title ""))) ms))
        (or (and (pair? hits) (hash-ref (car hits) 'number #f)) (loop (add1 page)))])))
 
 ;; Closed issues in the milestone: the note sources from the tracker.

@@ -19,7 +19,8 @@
 ;; query helpers consumed by the four feature-gate modules, not public CLI API.
 (provide v103-activation-flag-keys
          v103-activation-setting
-         v103-session-flag)
+         v103-session-flag
+         v103-session-feature-enabled?)
 
 ;; Resolve worker-main.rkt to an absolute path at compile time.
 ;; This ensures the execution plane works regardless of current-directory.
@@ -799,3 +800,16 @@
     [else
      (define settings (and cfg (dict? cfg) (dict-ref cfg 'settings #f)))
      (and settings (v103-activation-setting settings key))]))
+
+;; v1.03.08 W4: the single fail-closed boolean guard shared by all v103
+;; activation seams. `#:project-explicit` preserves the task-ledger store's
+;; historical behavior of projecting a single explicit dict override without
+;; resolving the settings path for non-hash configs.
+(define (v103-session-feature-enabled? cfg key #:project-explicit [project-explicit? #f])
+  (and cfg
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define effective
+           (if (and project-explicit? (not (hash? cfg)) (dict? cfg) (dict-has-key? cfg key))
+               (hasheq key (dict-ref cfg key #f))
+               cfg))
+         (eq? #t (v103-session-flag effective key)))))

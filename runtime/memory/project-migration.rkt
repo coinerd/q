@@ -16,20 +16,51 @@
 ;;   - Quarantine: non-project-scope items are quarantined, not silently promoted.
 ;;   - Fail-closed: invalid backends return #f, never crash the caller.
 ;;
-;; Layering: RUNTIME module. Uses existing migration.rkt for the export/import
-;; plumbing and project-keyed-factory.rkt for the destination backend.
+;; Layering: RUNTIME module. Import/export plumbing is local to this module
+;; (v1.03.08 W4); project-keyed-factory.rkt supplies the destination backend.
 
 (require racket/list
          racket/match
          "types.rkt"
          "protocol.rkt"
-         "migration.rkt"
          "project-keyed-factory.rkt")
 
 (provide migrate-from-old-backend!
          migrate-project-memory!
          migration-report?
          migration-report->string)
+
+;; v1.03.08 W4: local export/import helpers replace the removed
+;; runtime/memory/migration.rkt. Only project migration uses them now.
+(define (export-memory-items source-backend #:include-expired? [include-expired? #f])
+  (if (not (memory-backend? source-backend))
+      (memory-result #f
+                     #f
+                     (make-memory-error 'invalid-backend "Source is not a valid memory backend")
+                     (hasheq))
+      (gen:list-memory source-backend (memory-query #f #f #f #f #f #f 10000 include-expired?))))
+
+(define (import-memory-items! dest-backend items)
+  (cond
+    [(not (memory-backend? dest-backend))
+     (memory-result #f
+                    #f
+                    (make-memory-error 'invalid-backend "Destination is not a valid memory backend")
+                    (hasheq))]
+    [(not (list? items))
+     (memory-result #f #f (make-memory-error 'invalid-items "Items must be a list") (hasheq))]
+    [else
+     (define results
+       (for/list ([item (in-list items)])
+         (gen:store-memory! dest-backend item)))
+     (define succeeded (filter memory-result-ok? results))
+     (memory-result
+      #t
+      (length succeeded)
+      (if (= (length succeeded) (length results))
+          #f
+          (make-memory-error 'partial-import "Some items failed to import"))
+      (hasheq 'imported (length succeeded) 'failed (- (length results) (length succeeded))))]))
 
 ;; ============================================================
 ;; Migration report

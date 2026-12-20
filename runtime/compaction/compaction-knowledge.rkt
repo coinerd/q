@@ -12,7 +12,7 @@
          "../memory/types.rkt"
          (only-in "../memory/hybrid-recall.rkt" parse-iso-8601)
          "../task-memory/workspace-revision.rkt"
-         (only-in "../settings-query.rkt" v103-session-flag))
+         (only-in "../settings-query.rkt" v103-session-feature-enabled?))
 
 (provide entity-preservation-enabled?
          memory-staleness-filter-enabled?
@@ -20,9 +20,7 @@
          filter-stale-memory-items)
 
 (define (flag? cfg key)
-  (and cfg
-       (with-handlers ([exn:fail? (lambda (_) #f)])
-         (eq? #t (v103-session-flag cfg key)))))
+  (v103-session-feature-enabled? cfg key))
 
 (define (entity-preservation-enabled? cfg)
   (flag? cfg 'compaction-entity-preservation-enabled?))
