@@ -140,11 +140,13 @@
 ;; If any are missing, insert them at their correct chronological position
 ;; based on the original message ordering.
 (define (ensure-user-messages-pinned result original)
+  ;; Immutable sets of message ids cross a generic contract boundary on every
+  ;; add/member operation; a hash keeps equal?-key membership without that cost.
   (define result-ids
-    (for/set ([m (in-list result)])
-      (message-id m)))
+    (for/hash ([m (in-list result)])
+      (values (message-id m) #t)))
   (define missing-users
-    (filter (lambda (m) (and (user-message? m) (not (set-member? result-ids (message-id m)))))
+    (filter (lambda (m) (and (user-message? m) (not (hash-ref result-ids (message-id m) #f))))
             original))
   (if (null? missing-users)
       result
@@ -170,8 +172,8 @@
 ;;   assistant->trs: hash mapping assistant-msg-id → list of tool-result-msg-ids
 (define (build-pair-index messages)
   (define msg-ids
-    (for/set ([m (in-list messages)])
-      (message-id m)))
+    (for/hash ([m (in-list messages)])
+      (values (message-id m) #t)))
   (define tr->assistant (make-hash))
   (define assistant->trs (make-hash))
   (for ([m (in-list messages)])
@@ -179,7 +181,7 @@
       ;; Tool result → parent assistant
       [(eq? (message-role m) 'tool)
        (define pid (message-parent-id m))
-       (when (and pid (set-member? msg-ids pid))
+       (when (and pid (hash-ref msg-ids pid #f))
          (hash-set! tr->assistant (message-id m) pid)
          (hash-update! assistant->trs pid (lambda (lst) (cons (message-id m) lst)) '()))]
       ;; Assistant with tool_call parts
@@ -206,7 +208,7 @@
       (values (message-id m) m)))
   (let loop ([remaining (reverse messages)]
              [acc '()]
-             [acc-ids (set)]
+             [acc-ids (make-hash)]
              [used 0])
     (cond
       [(null? remaining) (reverse acc)]
@@ -215,7 +217,7 @@
        (define mid (message-id m))
        (cond
          ;; Already included (as pair dependency)
-         [(set-member? acc-ids mid) (loop (cdr remaining) acc acc-ids used)]
+         [(hash-has-key? acc-ids mid) (loop (cdr remaining) acc acc-ids used)]
          [else
           (define tokens (estimate-fn m))
           ;; Calculate pair tokens
@@ -223,7 +225,7 @@
           ;; Tool result → include parent assistant
           (define required-assistant (hash-ref tr->assistant mid #f))
           (when required-assistant
-            (unless (set-member? acc-ids required-assistant)
+            (unless (hash-has-key? acc-ids required-assistant)
               (define ass-msg (hash-ref id->msg required-assistant #f))
               (when ass-msg
                 (set! pair-tokens (+ pair-tokens (estimate-fn ass-msg))))))
@@ -231,7 +233,7 @@
           (define child-trs (hash-ref assistant->trs mid #f))
           (when child-trs
             (for ([tr-id (in-list child-trs)])
-              (unless (set-member? acc-ids tr-id)
+              (unless (hash-has-key? acc-ids tr-id)
                 (define tr-msg (hash-ref id->msg tr-id #f))
                 (when tr-msg
                   (set! pair-tokens (+ pair-tokens (estimate-fn tr-msg)))))))
@@ -241,15 +243,18 @@
             [else
              ;; Include this message and its required pairs
              (define new-acc (cons m acc))
-             (define new-ids (set-add acc-ids mid))
+             (hash-set! acc-ids mid #t)
+             (define new-ids acc-ids)
              (define new-used (+ used tokens))
              ;; Include parent assistant if needed
              (define-values (final-acc final-ids final-used)
-               (if (and required-assistant (not (set-member? new-ids required-assistant)))
+               (if (and required-assistant (not (hash-has-key? new-ids required-assistant)))
                    (let ([ass-msg (hash-ref id->msg required-assistant #f)])
                      (if ass-msg
                          (values (cons ass-msg new-acc)
-                                 (set-add new-ids required-assistant)
+                                 (begin
+                                   (hash-set! new-ids required-assistant #t)
+                                   new-ids)
                                  (+ new-used (estimate-fn ass-msg)))
                          (values new-acc new-ids new-used)))
                    (values new-acc new-ids new-used)))
@@ -260,12 +265,14 @@
                               [fi final-ids]
                               [fu final-used])
                              ([tr-id (in-list child-trs)])
-                     (if (set-member? fi tr-id)
+                     (if (hash-has-key? fi tr-id)
                          (values fa fi fu)
                          (let ([tr-msg (hash-ref id->msg tr-id #f)])
                            (if tr-msg
                                (values (cons tr-msg fa)
-                                       (set-add fi tr-id)
+                                       (begin
+                                         (hash-set! fi tr-id #t)
+                                         fi)
                                        (+ fu (estimate-fn tr-msg)))
                                (values fa fi fu)))))
                    (values final-acc final-ids final-used)))
@@ -288,16 +295,16 @@
   ;; Phase 2: Importance rescue
   (define importance-budget (inexact->exact (floor (* budget frac))))
   (define fitted-ids
-    (for/set ([m (in-list fitted)])
-      (message-id m)))
-  (define excluded (filter (lambda (m) (not (set-member? fitted-ids (message-id m)))) messages))
+    (for/hash ([m (in-list fitted)])
+      (values (message-id m) #t)))
+  (define excluded (filter (lambda (m) (not (hash-ref fitted-ids (message-id m) #f))) messages))
   (define important-excluded (filter message-elevated-importance? excluded))
   (if (null? important-excluded)
       fitted
       (let* ([rescued (fit-messages-pair-preserving important-excluded importance-budget estimate-fn)]
-             [rescued-ids (for/set ([m (in-list rescued)])
-                            (message-id m))]
+             [rescued-ids (for/hash ([m (in-list rescued)])
+                            (values (message-id m) #t))]
              ;; Remove duplicates from fitted that are also in rescued
-             [fitted-unique (filter (lambda (m) (not (set-member? rescued-ids (message-id m))))
+             [fitted-unique (filter (lambda (m) (not (hash-ref rescued-ids (message-id m) #f)))
                                     fitted)])
         (append rescued fitted-unique))))

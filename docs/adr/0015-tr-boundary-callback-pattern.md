@@ -1,6 +1,14 @@
 # ADR 0015: Typed Racket Boundary — Callback Pattern for Opaque Values
 
-## Status: Accepted
+## Status: Accepted (refined by v1.03.08 W6)
+
+The callback pattern remains mandatory for opaque **services** (event buses, registries,
+timers, cancellation tokens) and for any value whose predicate is not exported or that
+nests opaque values. v1.03.08 W6 adds a narrow, measured exception for immutable, exported
+domain records such as `message`: a shallow `#:opaque Message message?` predicate may be
+used at a TR boundary when the alternative is `(Listof Any)`, which makes TR deep-wrap
+every element with `any-wrap/c` and re-traverse it on every accessor call. See
+"W6 refinement" below.
 
 ## Context
 
@@ -134,6 +142,24 @@ All four public functions in `runtime/iteration/retry-policy.rkt` use this patte
 
 - ADR-0014: Typed Racket Migration Strategy — When and how to use TR in q
 - ADR-0003: Event Bus Architecture — The event bus that triggered the original `any-wrap/c` issue
+
+## W6 refinement: shallow opaque predicates for immutable exported records
+
+Applies only when **all** of the following hold:
+
+1. The value is an exported, transparent, immutable record with a cheap public predicate
+   (`message?`), not a service handle or a closure-bearing object.
+2. The value never nests another opaque service value that needs a callback boundary.
+3. The boundary would otherwise use `(Listof Any)` or `Any` for a large, repeatedly
+   accessed collection, producing measurable `any-wrap/traverse` cost.
+4. A differential correctness test pins the observable payloads, ordering, and session
+   semantics before and after the narrowing.
+
+`#:opaque` is **not** a general replacement for callbacks: the ADR's objections still hold
+for event buses, registries, settings/config handles, cancellation tokens, and nested hash
+payloads containing those values. W6 uses the exception only in
+`agent/iteration/loop-state.rkt`, `runtime/context-assembly/budgeting.rkt`, and
+`runtime/iteration/retry-policy.rkt` for `message` lists.
 
 ## References
 

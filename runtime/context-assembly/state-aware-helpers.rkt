@@ -78,28 +78,21 @@
             (if (text-part? part)
                 (string-append acc (if (string=? acc "") "" " ") (text-part-text part))
                 acc)))
-        ;; v1.02.05 W1: keep only the last N assistant/user message values
-        ;; while scanning. The previous implementation materialised text for
-        ;; every assistant/user message before taking the tail, which made
-        ;; every incremental assembly pay for the whole history. The bounded
-        ;; queue still walks the history (cheap role checks) but only
-        ;; materialises text for the selected tail, preserving the original
-        ;; newest-first join order.
-        ;; acc is oldest-first; append the new message and drop the oldest
-        ;; once the bounded window is full.
-        (define selected-tail
+        ;; Keep the newest N assistant/user messages in a bounded,
+        ;; newest-first list. The previous bounded queue used `append` on
+        ;; every later message, repeatedly copying the window; `cons` preserves
+        ;; the same newest-first order with O(1) per message and materialises
+        ;; text only for the selected tail.
+        (define-values (selected-tail _count)
           (for/fold ([acc '()]
                      [count 0]
-                     #:result acc)
+                     #:result (values acc count))
                     ([m (in-list messages)]
                      #:when (and (message? m) (memq (message-role m) '(assistant user))))
             (if (< count n)
-                (values (append acc (list m)) (add1 count))
-                (values (append (cdr acc) (list m)) count))))
-        ;; The original implementation took the tail from (reverse messages),
-        ;; so the joined text is newest-first. Reverse the oldest-first queue
-        ;; here to preserve that exact provider-visible ordering.
-        (define recent (map recent-message-text (reverse selected-tail)))
+                (values (cons m acc) (add1 count))
+                (values (take (cons m acc) n) count))))
+        (define recent (map recent-message-text selected-tail))
         (define joined (string-join (filter (lambda (s) (> (string-length s) 0)) recent) ". "))
         (if (> (string-length joined) 0)
             (substring joined 0 (min (string-length joined) 200))

@@ -39,6 +39,9 @@
          (only-in "../agent/state.rkt" current-empty-response-retried?)
          (only-in "../runtime/iteration/step-executor.rkt" interpret-step))
 
+(define (test-ctx id)
+  (list (make-message id #f 'user 'text (list (make-text-part id)) #f #f)))
+
 ;; ============================================================
 ;; Helpers
 ;; ============================================================
@@ -100,7 +103,14 @@
       ;; ("tool calls remain pending"). The flag lives on the step-result; the
       ;; step interpreter must propagate it to the loop-result metadata.
       (define bus (make-event-bus))
-      (define infra (loop-infra '(ctx) #f #f bus "test-session" "/tmp/test-log" #f))
+      (define infra
+        (loop-infra (test-ctx "ctx")
+                    #f
+                    #f
+                    bus
+                    "test-session"
+                    "/tmp/test-log"
+                    #f))
       (define counters (make-initial-counters))
       (define snap (iteration-snapshot counters #f #f #f 10 100))
       (define step-res (step-result 'stop 'tool-calls-pending counters (hasheq 'toolLoopLimit #t)))
@@ -115,7 +125,14 @@
 
     (test-case "non-empty response resets the consecutive empty-response nudge budget"
       (define bus (make-event-bus))
-      (define infra (loop-infra '(ctx) #f #f bus "test-session" "/tmp/test-log" #f))
+      (define infra
+        (loop-infra (test-ctx "ctx")
+                    #f
+                    #f
+                    bus
+                    "test-session"
+                    "/tmp/test-log"
+                    #f))
       (define counters (make-initial-counters))
       (define snap (iteration-snapshot counters #f #f #f 10 100))
       (parameterize ([current-empty-response-retried? #t])

@@ -63,7 +63,7 @@
          "../agent/event-emitter.rkt"
          "../agent/event-structs/iteration-events.rkt"
          "../agent/event-structs/session-events.rkt"
-         (only-in "session/session-types.rkt" agent-session-recent-tool-calls)
+         (only-in "session/session-types.rkt" agent-session? agent-session-recent-tool-calls)
          (only-in "session/session-config.rkt"
                   session-config?
                   config-working-set
@@ -129,7 +129,7 @@
                        event-bus?
                        string?
                        exact-nonnegative-integer?)
-                (#:session (or/c any/c #f))
+                (#:session (or/c agent-session? #f))
                 list?)]
           [register-session-extensions!
            (-> tool-registry? (or/c extension-registry? #f) event-bus? string? (listof hash?))]
@@ -138,7 +138,7 @@
                 (#:hook-dispatcher (or/c procedure? #f)
                                    #:state-aware? (or/c boolean? #f)
                                    #:recent-tool-calls list?
-                                   #:session (or/c any/c #f))
+                                   #:session (or/c agent-session? #f))
                 (values list? (or/c hook-result? #f) tiered-context?))]
           ;; v1.00.08 W2 PN-7: per-model cumulative retry ceiling resolution.
           [resolve-retry-ceiling-secs (-> session-config? real?)]))
