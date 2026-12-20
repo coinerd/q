@@ -29,7 +29,7 @@
          "../../util/sha256.rkt"
          "../../util/outcome/outcome-types.rkt"
          "../context-assembly/task-checkpoint.rkt"
-         (only-in "../settings-query.rkt" v103-session-flag)
+         (only-in "../settings-query.rkt" v103-session-feature-enabled?)
          "types.rkt"
          "codec.rkt"
          "replay.rkt"
@@ -61,15 +61,7 @@
 ;; True only when the session config explicitly opts into durable task ledger
 ;; capture. Default #f keeps all pre-W1 sessions byte-identical.
 (define (task-ledger-enabled? cfg)
-  (and cfg
-       (with-handlers ([exn:fail? (lambda (_) #f)])
-         ;; SDK session-config implements gen:dict, not hash?. Project only
-         ;; an explicit C1 override; leave settings/default resolution alone.
-         (define flags
-           (if (and (not (hash? cfg)) (dict? cfg) (dict-has-key? cfg 'task-ledger-enabled?))
-               (hasheq 'task-ledger-enabled? (dict-ref cfg 'task-ledger-enabled?))
-               cfg))
-         (eq? #t (v103-session-flag flags 'task-ledger-enabled?)))))
+  (v103-session-feature-enabled? cfg 'task-ledger-enabled? #:project-explicit #t))
 
 ;; The ledger lives beside <session-dir>/session.jsonl.
 (define (task-ledger-path-for session-dir)

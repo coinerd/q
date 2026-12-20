@@ -15,16 +15,14 @@
                   memory-staleness-filter-enabled?
                   filter-stale-memory-items)
          "authority.rkt"
-         (only-in "../settings-query.rkt" v103-session-flag))
+         (only-in "../settings-query.rkt" v103-session-feature-enabled?))
 
 (provide context-authority-enabled?
          authority-checkpoint-message
          authority-decision-trace)
 
 (define (context-authority-enabled? cfg)
-  (and cfg
-       (with-handlers ([exn:fail? (lambda (_) #f)])
-         (eq? #t (v103-session-flag cfg 'context-selection-authority-enabled?)))))
+  (v103-session-feature-enabled? cfg 'context-selection-authority-enabled?))
 
 ;; Produce the active-task checkpoint message from the single authority's
 ;; decision. The message itself is rendered by the authority's pure

@@ -1,5 +1,5 @@
 #lang racket/base
-;; @covers runtime/memory/migration.rkt
+;; @covers runtime/memory/protocol.rkt, runtime/memory/backends/*
 
 ;; @speed fast
 ;; @suite default
@@ -15,7 +15,7 @@
          "../runtime/memory/protocol.rkt"
          "../runtime/memory/backends/memory-hash.rkt"
          "../runtime/memory/backends/file-jsonl.rkt"
-         "../runtime/memory/migration.rkt"
+         "../runtime/memory/policy.rkt"
          "../runtime/memory/service.rkt")
 
 ;; ---------------------------------------------------------------------------
@@ -35,6 +35,70 @@
                (hasheq 'sensitivity 'public 'confidence 0.9 'expires-at #f 'supersedes supersedes)
                "2025-01-01T00:00:00Z"
                updated))
+
+;; v1.03.08 W4: the test-only migration utility was removed from production.
+;; These local fixtures preserve the original export/import/migrate behavior
+;; coverage without keeping a production module that had no production callers.
+(define (export-memory-items source-backend
+                             #:scope [scope #f]
+                             #:include-expired? [include-expired? #f])
+  (cond
+    [(not (memory-backend? source-backend))
+     (memory-result #f
+                    #f
+                    (make-memory-error 'invalid-backend "Source is not a valid memory backend")
+                    (hasheq))]
+    [else
+     (define query (memory-query #f #f #f #f #f #f 10000 include-expired?))
+     (define result (gen:list-memory source-backend query))
+     (if (memory-result-ok? result)
+         (let ([items (memory-result-value result)])
+           (define filtered
+             (if scope
+                 (filter (lambda (item) (eq? (memory-item-scope item) scope)) items)
+                 items))
+           (memory-result #t filtered #f (hasheq 'exported-count (length filtered))))
+         result)]))
+
+(define (import-memory-items! dest-backend items #:scope-restriction [scope-restriction #f])
+  (cond
+    [(not (memory-backend? dest-backend))
+     (memory-result #f
+                    #f
+                    (make-memory-error 'invalid-backend "Destination is not a valid memory backend")
+                    (hasheq))]
+    [(not (list? items))
+     (memory-result #f #f (make-memory-error 'invalid-items "Items must be a list") (hasheq))]
+    [else
+     (define to-import
+       (if scope-restriction
+           (filter (lambda (item) (eq? (memory-item-scope item) scope-restriction)) items)
+           items))
+     (define results
+       (for/list ([item (in-list to-import)])
+         (gen:store-memory! dest-backend item)))
+     (define succeeded (filter memory-result-ok? results))
+     (define failed (filter (lambda (r) (not (memory-result-ok? r))) results))
+     (memory-result #t
+                    (length succeeded)
+                    (if (null? failed)
+                        #f
+                        (make-memory-error 'partial-import "Some items failed to import"))
+                    (hasheq 'imported (length succeeded) 'failed (length failed)))]))
+
+(define (migrate-memory! source-backend
+                         dest-backend
+                         #:scope [scope #f]
+                         #:scope-restriction [scope-restriction #f]
+                         #:include-expired? [include-expired? #f])
+  (define export-result
+    (export-memory-items source-backend #:scope scope #:include-expired? include-expired?))
+  (cond
+    [(not (memory-result-ok? export-result)) export-result]
+    [else
+     (import-memory-items! dest-backend
+                           (memory-result-value export-result)
+                           #:scope-restriction scope-restriction)]))
 
 ;; ---------------------------------------------------------------------------
 ;; Export tests
