@@ -51,6 +51,8 @@
              provider-input-tokens
              provider-output-tokens
              q-local-overhead-ms
+             provider-preview-ms
+             q-local-excl-preview-ms
              dispatch-latency-mean-ms
              dispatch-latency-p50-ms
              dispatch-latency-max-ms

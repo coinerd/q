@@ -33,6 +33,7 @@
                        [scripted-provider? (-> any/c boolean?)]
                        [provider-call-count (-> scripted-provider? exact-nonnegative-integer?)]
                        [provider-wait-ms (-> scripted-provider? inexact?)]
+                       [provider-preview-ms (-> scripted-provider? inexact?)]
                        [provider-call-records (-> scripted-provider? (listof hash?))]
                        [provider-input-tokens (-> scripted-provider? exact-nonnegative-integer?)]
                        [provider-output-tokens (-> scripted-provider? exact-nonnegative-integer?)]
@@ -94,6 +95,16 @@
 
 (define (bounded-preview v)
   (sanitize-provider-preview (with-output-to-string (lambda () (write v)))))
+
+;; Preview serialization is harness bookkeeping, not provider latency and not
+;; q-local reasoning work. Time it at each call boundary and expose it as a
+;; separate metric so the q-local attribution can be corrected downstream.
+(define (call-previews req response)
+  (define t0 (current-inexact-milliseconds))
+  (define req-preview (bounded-preview req))
+  (define response-preview (bounded-preview response))
+  (define ms (- (current-inexact-milliseconds) t0))
+  (values req-preview response-preview ms))
 
 ;; spec-usage : turn-spec -> usage hash
 (define (spec-usage spec)
@@ -173,7 +184,7 @@
             (+ (unbox (prov-state-out-tok-box st))
                (hash-ref usage 'outputTokens (hash-ref usage 'output_tokens 0)))))
 
-(define (record-call! st t0 t1 request-preview response-preview [child-key #f])
+(define (record-call! st t0 t1 request-preview response-preview [child-key #f] [preview-ms 0.0])
   (set-box! (prov-state-count-box st) (add1 (unbox (prov-state-count-box st))))
   (set-box! (prov-state-records-box st)
             (cons (hasheq 'index
@@ -189,7 +200,9 @@
                           'response-preview
                           response-preview
                           'child-key
-                          child-key)
+                          child-key
+                          'preview-ms
+                          preview-ms)
                   (unbox (prov-state-records-box st)))))
 
 ;; Deterministic scripted failure: rate-limit maps to HTTP 429 (transient,
@@ -308,43 +321,40 @@
     (define-values (entry child-key) (address-request! req))
     (cond
       [(collab-failure-spec? entry)
-       (record-call! st
-                     (current-inexact-milliseconds)
-                     (current-inexact-milliseconds)
-                     (bounded-preview req)
-                     (bounded-preview entry)
-                     child-key)
+       (define t0 (current-inexact-milliseconds))
+       (define t1 t0)
+       (define-values (req-preview entry-preview preview-ms) (call-previews req entry))
+       (record-call! st t0 t1 req-preview entry-preview child-key preview-ms)
        (raise-collab-failure! entry)]
       [else (values entry child-key)]))
   (define impl
-    (make-provider (lambda () name)
-                   (lambda () (hasheq 'streaming #t 'token-counting #t))
-                   (lambda (req)
-                     (define prefix (unbox (prov-state-count-box st)))
-                     (define-values (spec child-key) (serve-request! req))
-                     (define-values (content usage stop) (spec->response spec name prefix))
-                     (record-usage! st usage)
-                     (define t0 (current-inexact-milliseconds))
-                     (define resp (make-model-response content usage name stop))
-                     (define t1 (current-inexact-milliseconds))
-                     (record-call! st t0 t1 (bounded-preview req) (bounded-preview content) child-key)
-                     resp)
-                   (lambda (req)
-                     (define prefix (unbox (prov-state-count-box st)))
-                     (define-values (spec child-key) (serve-request! req))
-                     (define chunks (spec->chunks spec prefix))
-                     (record-usage! st (spec-usage spec))
-                     (define t0 (current-inexact-milliseconds))
-                     (generator ()
-                                (for ([ch (in-list chunks)])
-                                  (yield ch))
-                                (record-call! st
-                                              t0
-                                              (current-inexact-milliseconds)
-                                              (bounded-preview req)
-                                              (bounded-preview chunks)
-                                              child-key)
-                                (yield #f)))))
+    (make-provider
+     (lambda () name)
+     (lambda () (hasheq 'streaming #t 'token-counting #t))
+     (lambda (req)
+       (define prefix (unbox (prov-state-count-box st)))
+       (define-values (spec child-key) (serve-request! req))
+       (define-values (content usage stop) (spec->response spec name prefix))
+       (record-usage! st usage)
+       (define t0 (current-inexact-milliseconds))
+       (define resp (make-model-response content usage name stop))
+       (define t1 (current-inexact-milliseconds))
+       (define-values (req-preview content-preview preview-ms) (call-previews req content))
+       (record-call! st t0 t1 req-preview content-preview child-key preview-ms)
+       resp)
+     (lambda (req)
+       (define prefix (unbox (prov-state-count-box st)))
+       (define-values (spec child-key) (serve-request! req))
+       (define chunks (spec->chunks spec prefix))
+       (record-usage! st (spec-usage spec))
+       (define t0 (current-inexact-milliseconds))
+       (generator ()
+                  (for ([ch (in-list chunks)])
+                    (yield ch))
+                  (define t1 (current-inexact-milliseconds))
+                  (define-values (req-preview chunk-preview preview-ms) (call-previews req chunks))
+                  (record-call! st t0 t1 req-preview chunk-preview child-key preview-ms)
+                  (yield #f)))))
   (scripted-provider impl st))
 
 (define (provider-call-count sp)
@@ -354,6 +364,11 @@
   (exact->inexact (for/sum ([r
                              (in-list (unbox (prov-state-records-box (scripted-provider-state sp))))])
                            (hash-ref r 'wait-ms))))
+
+(define (provider-preview-ms sp)
+  (exact->inexact (for/sum ([r
+                             (in-list (unbox (prov-state-records-box (scripted-provider-state sp))))])
+                           (hash-ref r 'preview-ms 0.0))))
 
 ;; Records newest-first internally; expose oldest-first.
 (define (provider-call-records sp)

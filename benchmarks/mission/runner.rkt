@@ -242,6 +242,12 @@
 (define (provider-wait-total records)
   (for/sum ([r (in-list records)]) (hash-ref r 'wait-ms)))
 
+;; Harness preview serialization is measured at the provider boundary and is
+;; neither provider wait nor q-local reasoning work. Injected accounting
+;; sources that do not report it contribute zero.
+(define (provider-preview-total records)
+  (for/sum ([r (in-list records)]) (hash-ref r 'preview-ms 0.0)))
+
 ;; Tool intervals are matched by tool-call-id, not position: completion
 ;; order differs from start order in parallel batches. The correlated
 ;; completion event carries the authoritative duration-ms.
@@ -547,6 +553,7 @@
   (define intervals (tool-intervals events))
   (define total-wall (- mission-end mission-start))
   (define provider-wait (provider-wait-total provider-records))
+  (define provider-preview (provider-preview-total provider-records))
   (define tool-coverage (interval-coverage-ms intervals))
   (define dispatch-lat (dispatch-latencies tool-starts provider-records))
   (define gaps (turn-gaps provider-records))
@@ -576,6 +583,10 @@
           output-tokens
           'q-local-overhead-ms
           (- total-wall provider-wait tool-coverage)
+          'provider-preview-ms
+          provider-preview
+          'q-local-excl-preview-ms
+          (- total-wall provider-wait tool-coverage provider-preview)
           'dispatch-latency-mean-ms
           (mean dispatch-lat)
           'dispatch-latency-p50-ms
@@ -605,6 +616,9 @@
     (error 'aggregate-workload "no rounds recorded"))
   (define wall-ms-list (map (lambda (h) (hash-ref h 'wall-ms)) rounds))
   (define q-local-list (map (lambda (h) (hash-ref h 'q-local-overhead-ms)) rounds))
+  (define q-local-excl-list
+    (map (lambda (h) (hash-ref h 'q-local-excl-preview-ms (hash-ref h 'q-local-overhead-ms))) rounds))
+  (define provider-preview-list (map (lambda (h) (hash-ref h 'provider-preview-ms 0.0)) rounds))
   (define provider-wait-list (map (lambda (h) (hash-ref h 'provider-wait-ms)) rounds))
   (define tool-cov-list (map (lambda (h) (hash-ref h 'tool-coverage-ms)) rounds))
   (define dispatch-list
@@ -622,6 +636,10 @@
           (percentile wall-ms-list 90)
           'q-local-overhead-ms-p50
           (median q-local-list)
+          'q-local-excl-preview-ms-p50
+          (median q-local-excl-list)
+          'provider-preview-ms-p50
+          (median provider-preview-list)
           'q-local-overhead-ms-p90
           (percentile q-local-list 90)
           'provider-wait-ms-p50
