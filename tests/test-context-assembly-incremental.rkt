@@ -113,7 +113,7 @@
 (module+ test
   (test-case "incremental tiered context equals full build"
     (define-values (_messages _hook base-tc) (assemble-context/pure base-history cfg))
-    (define cache (tiered-context-cache base-history 20 4 '() #f base-tc))
+    (define cache (tiered-context-cache base-history 20 4 '() #f base-tc #f))
     (define extended (extend-tiered-context cache tail-history #:tier-b-count 20 #:tier-c-count 4))
     (check-true (and extended #t))
     (define expected
@@ -161,7 +161,7 @@
     (define ws-cfg (hash->session-config (hash-set cfg-hash 'working-set ws)))
     (define-values (_messages _hook base-tc) (assemble-context/pure source ws-cfg))
     (check-true (and base-tc #t))
-    (define cache (tiered-context-cache source #f 4 (list pinned) #f base-tc))
+    (define cache (tiered-context-cache source #f 4 (list pinned) #f base-tc #f))
     (define extended (extend-tiered-context cache tail))
     (define expected (build-tiered-context history #:working-set-messages (list pinned)))
     (check-equal? (message-ids (tiered-context->message-list extended))

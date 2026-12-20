@@ -60,6 +60,7 @@
                   message?
                   message-id
                   message-content
+                  message-meta
                   message-meta-safe)
          (only-in "../../util/content/content-parts.rkt"
                   make-text-part
@@ -351,7 +352,12 @@
              (if crosses? item crossing))])))
 
 (define (remove-error-corrections ctx)
-  (filter (lambda (m) (not (and (message? m) (hash-ref (message-meta-safe m) 'error-correction #f))))
+  ;; v1.03.08 W2: most messages have no meta hash; avoid constructing an empty
+  ;; hash and hashing into it on every message of every turn.
+  (filter (lambda (m)
+            (not (and (message? m)
+                      (let ([meta (message-meta m)])
+                        (and meta (hash-ref meta 'error-correction #f))))))
           ctx))
 
 (define (inject-error-correction ctx error-class signal iteration)
@@ -399,7 +405,13 @@
                  [last-corrected-error-class corrected]))
   ;; Keep at most one ephemeral correction and remove it immediately when a
   ;; later result in the same batch demonstrates recovery/different behavior.
-  (define cleaned-ctx (remove-error-corrections updated-ctx))
+  ;; A correction only exists in the incoming context when the previous turn
+  ;; injected one and left its class in the counters; skipping the full-context
+  ;; filter otherwise avoids an O(history) scan on every ordinary turn.
+  (define cleaned-ctx
+    (if (loop-counters-last-corrected-error-class counters)
+        (remove-error-corrections updated-ctx)
+        updated-ctx))
   (define reconciled-ctx
     (if corrected
         (inject-error-correction cleaned-ctx

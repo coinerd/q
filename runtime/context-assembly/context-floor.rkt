@@ -35,6 +35,8 @@
          tiered-context-cache-ws-messages
          tiered-context-cache-compaction?
          tiered-context-cache-tc
+         tiered-context-cache-unpinned-prefix
+         unpinned-source-prefix
          same-message-list?
          extend-tiered-context
          build-tiered-context
@@ -259,8 +261,15 @@
 ;; v1.02.04 W2: cache metadata for a tiered context built from `source`.
 ;; `extend-tiered-context` can reuse the expensive partitions when `source` is a
 ;; strict prefix of a later history and all non-history inputs are unchanged.
-(struct tiered-context-cache (source tier-b-count tier-c-count ws-messages compaction? tc)
+(struct tiered-context-cache
+        (source tier-b-count tier-c-count ws-messages compaction? tc unpinned-prefix)
   #:transparent)
+
+;; v1.03.08 W2: session histories are append-only lists of the same immutable
+;; message structs, so `eq?` is the common case and `message-id` equality is the
+;; compatibility fallback for callers that rebuild message structs.
+(define (same-message? a b)
+  (or (eq? a b) (equal? (message-id a) (message-id b))))
 
 (define (same-message-list? a b)
   (and (= (length a) (length b))
@@ -268,7 +277,7 @@
                   [b b])
          (cond
            [(null? a) #t]
-           [(equal? (message-id (car a)) (message-id (car b))) (loop (cdr a) (cdr b))]
+           [(same-message? (car a) (car b)) (loop (cdr a) (cdr b))]
            [else #f]))))
 
 (define (prefix-messages? prefix full)
@@ -277,7 +286,7 @@
     (cond
       [(null? p) #t]
       [(null? f) #f]
-      [(equal? (message-id (car p)) (message-id (car f))) (loop (cdr p) (cdr f))]
+      [(same-message? (car p) (car f)) (loop (cdr p) (cdr f))]
       [else #f])))
 
 (define (tail-after-prefix prefix full)
@@ -286,6 +295,21 @@
     (if (null? p)
         f
         (loop (cdr p) (cdr f)))))
+
+;; Compute the non-pinned part of a cached source once, when the cache is
+;; created, instead of re-filtering the whole prefix on every incremental hit.
+;; `selected-ws` is included because working-set records are pinned in Tier A
+;; but remain regular-pool records in the full builder.
+(define (unpinned-source-prefix source tc selected-ws)
+  (define cached-gsd
+    (remove-duplicates (filter gsd-progress-message? (tiered-context-tier-a tc)) #:key message-id))
+  (define selected-keys
+    (for/hash ([m (in-list
+                   (append (tiered-context-tier-b tc) (tiered-context-tier-c tc) cached-gsd))])
+      (values (message-key m) #t)))
+  (for/list ([m (in-list source)]
+             #:unless (hash-ref selected-keys (message-key m) #f))
+    m))
 
 (define (extend-tiered-context cache
                                tail
@@ -317,13 +341,9 @@
      ;; Working-set records remain in the regular pool in the full builder;
      ;; they are additionally pinned in Tier A. Removing them here would
      ;; change dynamic tier counts and drop provider-visible records.
-     (define selected-keys
-       (for/hash ([m (in-list (append tier-b tier-c cached-gsd))])
-         (values (message-key m) #t)))
      (define unpinned-prefix
-       (for/list ([m (in-list source)]
-                  #:unless (hash-ref selected-keys (message-key m) #f))
-         m))
+       (or (tiered-context-cache-unpinned-prefix cache)
+           (unpinned-source-prefix source tc selected-ws)))
      (define cached-regular (append unpinned-prefix tier-b tier-c))
      (define-values (_tail-compaction tail-regular)
        (partition (lambda (m) (eq? (message-kind m) 'compaction-summary)) tail))

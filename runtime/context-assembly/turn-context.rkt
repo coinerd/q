@@ -54,6 +54,7 @@
                   tiered-context-cache-tier-c-count
                   tiered-context-cache-ws-messages
                   tiered-context-cache-tc
+                  unpinned-source-prefix
                   same-message-list?
                   extend-tiered-context)
          (only-in "../context-assembly/operational-checkpoint.rkt"
@@ -207,12 +208,15 @@
 (define MIN-INCREMENTAL-HISTORY 8)
 
 (define (prefix-messages? prefix full)
+  ;; v1.03.08 W2: append-only histories reuse the same immutable message
+  ;; structs, so `eq?` short-circuits the expensive message-id accessor.
   (let loop ([p prefix]
              [f full])
     (cond
       [(null? p) #t]
       [(null? f) #f]
-      [(equal? (message-id (car p)) (message-id (car f))) (loop (cdr p) (cdr f))]
+      [(or (eq? (car p) (car f)) (equal? (message-id (car p)) (message-id (car f))))
+       (loop (cdr p) (cdr f))]
       [else #f])))
 
 (define (tail-after-prefix prefix full)
@@ -488,13 +492,14 @@
          (prefix-messages?
           (checkpoint-context-cache-source (assembly-context-cache-checkpoint-cache cached))
           history)))
-  (define (make-tc-cache tc ws-to-cache)
+  (define (make-tc-cache tc ws-to-cache [compaction? (has-compaction-summary? history)])
     (tiered-context-cache history
                           tier-b-count
                           tier-c-count
                           ws-to-cache
-                          (has-compaction-summary? history)
-                          tc))
+                          compaction?
+                          tc
+                          (unpinned-source-prefix history tc ws-to-cache)))
   (define (apply-cache! key tc-cache cp-cache)
     (when key
       (hash-set! assembly-caches session (assembly-context-cache key tc-cache cp-cache))))
@@ -576,7 +581,10 @@
                                                      #:base-context extended-tc
                                                      #:effective-ws-box effective-ws-box)
                    extended-tc))
-             (define new-tc-cache (make-tc-cache extended-tc (unbox effective-ws-box)))
+             (define new-tc-cache
+               (make-tc-cache extended-tc
+                              (unbox effective-ws-box)
+                              (tiered-context-cache-compaction? tc-cached)))
              (define new-cp-cache
                (checkpoint-context-cache history config tail-authority tail-repo outcomes pending))
              (apply-cache! cache-key new-tc-cache new-cp-cache)
@@ -739,23 +747,24 @@
   (define assembled-ids
     (for/set ([m (in-list ctx-assembled)])
       (message-id m)))
-  (define excluded-id-list
-    (for/list ([m (in-list ctx-to-use)]
-               #:unless (set-member? assembled-ids (message-id m)))
-      (message-id m)))
+  ;; v1.03.08 W2: build the excluded-id list and role histogram in one pass
+  ;; over `ctx-to-use`; the previous two passes doubled the per-turn O(history)
+  ;; scan while producing identical event fields.
+  (define excluded-rev '())
+  (define user-count 0)
+  (define assistant-count 0)
+  (define tool-count 0)
+  (for ([m (in-list ctx-to-use)]
+        #:unless (set-member? assembled-ids (message-id m)))
+    (set! excluded-rev (cons (message-id m) excluded-rev))
+    (case (message-role m)
+      [(user) (set! user-count (add1 user-count))]
+      [(assistant tool) (set! assistant-count (add1 assistant-count))]
+      [else (set! tool-count (add1 tool-count))]))
+  (define excluded-id-list (reverse excluded-rev))
   ;; P5: Compact excluded-ids summary instead of flat CSV
   ;; Format: "count:by-role:N_USER,N_ASST,N_TOOL;samples:id1,id2,id3,...|idN-2,idN-1,idN"
-  (define role-counts
-    (let ([user-count 0]
-          [assistant-count 0]
-          [tool-count 0])
-      (for ([m (in-list ctx-to-use)]
-            #:unless (set-member? assembled-ids (message-id m)))
-        (case (message-role m)
-          [(user) (set! user-count (add1 user-count))]
-          [(assistant tool) (set! assistant-count (add1 assistant-count))]
-          [else (set! tool-count (add1 tool-count))]))
-      (format "~a,~a,~a" user-count assistant-count tool-count)))
+  (define role-counts (format "~a,~a,~a" user-count assistant-count tool-count))
   (define excluded-ids-str
     (let ([n (length excluded-id-list)])
       (cond
