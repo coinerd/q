@@ -68,16 +68,8 @@
       (check-equal? (loop-counters-last-corrected-error-class c) "file-not-found"))
 
     (test-case "loop-infra accessor round-trip"
-      (define infra
-        (loop-infra (test-ctx "ctx")
-                    #f
-                    #f
-                    (make-event-bus)
-                    "sid-1"
-                    "/tmp/log"
-                    #f))
-      (check-equal? (loop-infra-ctx infra)
-                    (test-ctx "ctx"))
+      (define infra (loop-infra (test-ctx "ctx") #f #f (make-event-bus) "sid-1" "/tmp/log" #f))
+      (check-equal? (loop-infra-ctx infra) (test-ctx "ctx"))
       (check-false (loop-infra-ext-reg infra))
       (check-false (loop-infra-reg infra))
       (check-true (event-bus? (loop-infra-bus infra)))
@@ -91,14 +83,7 @@
       (check-false (loop-counters? 42)))
 
     (test-case "loop-infra is transparent"
-      (define infra
-        (loop-infra (test-ctx "a")
-                    #f
-                    #f
-                    (make-event-bus)
-                    "s"
-                    "/tmp"
-                    #f))
+      (define infra (loop-infra (test-ctx "a") #f #f (make-event-bus) "s" "/tmp" #f))
       (check-true (loop-infra? infra))
       (check-false (loop-infra? 'not-infra)))
 
@@ -109,18 +94,10 @@
       (check-equal? (loop-counters-consecutive-tool-count c2) 0))
 
     (test-case "struct-copy loop-infra"
-      (define infra
-        (loop-infra (test-ctx "ctx")
-                    #f
-                    #f
-                    (make-event-bus)
-                    "sid"
-                    "/log"
-                    #f))
+      (define infra (loop-infra (test-ctx "ctx") #f #f (make-event-bus) "sid" "/log" #f))
       (define infra2 (struct-copy loop-infra infra [session-id "sid-2"]))
       (check-equal? (loop-infra-session-id infra2) "sid-2")
-      (check-equal? (loop-infra-ctx infra2)
-                    (test-ctx "ctx")))))
+      (check-equal? (loop-infra-ctx infra2) (test-ctx "ctx")))))
 
 (module+ main
   (run-tests suite))
