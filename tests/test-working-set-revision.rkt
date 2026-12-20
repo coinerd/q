@@ -204,7 +204,7 @@
     (test-case "per-prompt reset and supported ceilings unchanged"
       (define ws (make-working-set #:max-entries 16 #:max-tokens 8000))
       (for ([i (in-range 20)])
-        (working-set-add! ws (format "/virtual/~a.rkt" i) (format "m~a" i) 400))
+        (working-set-add! ws (format "virtual/~a.rkt" i) (format "m~a" i) 400))
       (check-equal? (working-set-entry-count ws) 16)
       (check-equal? (working-set-token-count ws) 6400)
       (working-set-reset! ws)
