@@ -444,6 +444,9 @@ When q executes shell commands on behalf of an LLM, arguments are quoted via `sh
 
 
 
+
+**v1.03.08** — User-Visible Changes
+
 **v1.03.07** — User-Visible Changes
 
 **v1.03.06** — User-Visible Changes

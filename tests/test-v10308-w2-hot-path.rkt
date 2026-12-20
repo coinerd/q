@@ -4,7 +4,7 @@
 ;; @suite default
 ;; @boundary unit
 
-;; v1.03.08 W2: incremental context assembly must keep the non-pinned source
+;; W2: incremental context assembly must keep the non-pinned source
 ;; prefix available on the cache so growing histories do not rescan the whole
 ;; prefix on every turn.
 
