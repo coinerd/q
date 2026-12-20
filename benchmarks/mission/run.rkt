@@ -37,9 +37,9 @@
       (error 'git-head-safe "git not found"))
     (define-values (p in out err)
       (subprocess #f #f #f git "-C" (path->string dir) "rev-parse" "HEAD"))
-    (define line (read-line out))
+    (define line (read-line in))
     (close-input-port in)
-    (close-input-port out)
+    (close-output-port out)
     (close-input-port err)
     (subprocess-wait p)
     (if (eof-object? line)
@@ -75,17 +75,21 @@
   (displayln (string-append (pad "workload" 20)
                             (pad "wall" 10)
                             (pad "q-local" 10)
+                            (pad "q-no-prev" 12)
+                            (pad "preview" 9)
                             (pad "prov-wait" 11)
                             (pad "tool-cov" 10)
                             (pad "gap" 8)
                             (pad "ok" 5)))
-  (displayln (make-string 74 #\-))
+  (displayln (make-string 95 #\-))
   (for ([name (in-list (all-workload-names))]
         #:when (hash-has-key? aggregates name))
     (define a (hash-ref aggregates name))
     (displayln (string-append (pad (symbol->string name) 20)
                               (pad (format "~ams" (ms (hash-ref a 'wall-ms-p50))) 10)
                               (pad (format "~ams" (ms (hash-ref a 'q-local-overhead-ms-p50))) 10)
+                              (pad (format "~ams" (ms (hash-ref a 'q-local-excl-preview-ms-p50))) 12)
+                              (pad (format "~ams" (ms (hash-ref a 'provider-preview-ms-p50))) 9)
                               (pad (format "~ams" (ms (hash-ref a 'provider-wait-ms-p50))) 11)
                               (pad (format "~ams" (ms (hash-ref a 'tool-coverage-ms-p50))) 10)
                               (pad (format "~ams" (ms (hash-ref a 'turn-gap-p50))) 8)
@@ -101,6 +105,8 @@
   (displayln (format "\n=== compare: ~a vs ~a ===" base-file current-file))
   (define keys
     '(wall-ms-p50 q-local-overhead-ms-p50
+                  q-local-excl-preview-ms-p50
+                  provider-preview-ms-p50
                   provider-wait-ms-p50
                   tool-coverage-ms-p50
                   turn-gap-p50
