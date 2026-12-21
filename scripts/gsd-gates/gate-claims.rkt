@@ -78,6 +78,7 @@
   '(ci_no_runs ci_in_progress
                ci_failure
                ci_cancelled
+               ci_stale
                ci_required_job_missing
                ci_required_job_unexpectedly_skipped
                ci_required_job_non_success
@@ -87,6 +88,7 @@
   '(ci_no_runs ci_in_progress
                ci_failure
                ci_cancelled
+               ci_stale
                ci_required_job_missing
                ci_required_job_unexpectedly_skipped
                ci_required_job_non_success))

@@ -33,7 +33,8 @@
          racket/list
          racket/port
          racket/string
-         json)
+         json
+         (only-in "gsd-gates/gate-evidence.rkt" milestone-title-matches-version?))
 
 ;; ---------------------------------------------------------------- runtime
 
@@ -196,8 +197,10 @@
   ;; v1.03.08 W4 (#10340): accept decorated titles such as
   ;; "v1.03.08 — Runtime Simplification" without changing release policy.
   ;; The version must be a whole token at the start of the title so v1.03.08
-  ;; cannot match v1.03.080 or an unrelated embedded version.
-  (define title-re (regexp (string-append "^v" (regexp-quote version) "(?:$|[\\s—–-])")))
+  ;; cannot match v1.03.080 or an unrelated embedded version. v1.03.09 W4
+  ;; (#10353): the matcher lives in gate-evidence.rkt and uses pregexp,
+  ;; because plain regexp treats \s as a literal 's' and therefore silently
+  ;; missed space-decorated titles.
   (let loop ([page 1])
     (define ms
       (gh-json "api" (format "repos/{owner}/{repo}/milestones?state=all&per_page=100&page=~a" page)))
@@ -205,7 +208,8 @@
       [(not (list? ms)) #f]
       [(null? ms) #f]
       [else
-       (define hits (filter (lambda (m) (regexp-match? title-re (hash-ref m 'title ""))) ms))
+       (define hits
+         (filter (lambda (m) (milestone-title-matches-version? (hash-ref m 'title "") version)) ms))
        (or (and (pair? hits) (hash-ref (car hits) 'number #f)) (loop (add1 page)))])))
 
 ;; Closed issues in the milestone: the note sources from the tracker.

@@ -1,0 +1,79 @@
+{
+  "schema": "q-v10307-stage-a-fresh-authorization-v1",
+  "grant_utc": "2026-12-18T14:59:48Z",
+  "grant_unix": 1797605988,
+  "expiry_utc": "2026-12-19T14:59:48Z",
+  "expiry_unix": 1797692388,
+  "duration_seconds": 86400,
+  "scope": "Stage A only",
+  "fresh_allocation": true,
+  "manifest_sha256": "f812c6cd61497fb8b8b78243490f8e963fc628f7a325350af307a6630bdd0a1a",
+  "qualified_implementation_sha256": "2a9f3d00530a8c3c182948b4a2604c458a9bd13e",
+  "previous_terms_confirmed": true,
+  "overage_disabled": true,
+  "additional_charging_disabled": true,
+  "no_model_substitution": true,
+  "no_paid_fallback": true,
+  "subscription_quota_only": true,
+  "preserve_prior_consumption": true,
+  "separate_new_allocation": true,
+  "conservative_accounting": true,
+  "no_supplementary_diagnostic_requests": true,
+  "no_replacement_runs": true,
+  "runs": [
+    {
+      "seq": 1,
+      "comparison": "C1",
+      "workload": "W-BF",
+      "arm": "B",
+      "replicate": 1
+    },
+    {
+      "seq": 2,
+      "comparison": "C1",
+      "workload": "W-BF",
+      "arm": "T",
+      "replicate": 1
+    },
+    {
+      "seq": 3,
+      "comparison": "C1",
+      "workload": "W-BF",
+      "arm": "T",
+      "replicate": 2
+    },
+    {
+      "seq": 4,
+      "comparison": "C1",
+      "workload": "W-BF",
+      "arm": "B",
+      "replicate": 2
+    }
+  ],
+  "net_ceilings": {
+    "runs": 4,
+    "total_tokens": 400000,
+    "physical_provider_requests": 60,
+    "cumulative_model_time_ms": 240000,
+    "total_elapsed_ms": 1800000,
+    "per_run_tokens": 100000,
+    "per_run_requests": 15
+  },
+  "historical_accounting": {
+    "preserve_all_seven_unresolved_rows": true,
+    "preserve_encumbered_tokens": 777168,
+    "preserve_measured_tokens": 988,
+    "do_not_erase_or_reinterpret": true,
+    "no_fabricated_settlement": true,
+    "preserve_physical_requests": 13,
+    "preserve_credentialed_requests": 12,
+    "preserve_unresolved_rows": 7
+  },
+  "unauthorized": [
+    "Stage B",
+    "Stage C",
+    "capability promotion",
+    "default changes",
+    "publication"
+  ]
+}

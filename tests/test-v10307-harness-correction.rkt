@@ -207,16 +207,12 @@
   (check-equal? (failure-outcome "network error") 'infrastructure-failure)
   (check-equal? (failure-outcome "opaque") 'invalid-experimental-evidence))
 
+;; v1.03.09 W3: the historical manifest is a byte-identical in-checkout fixture.
 (define-runtime-path here ".")
-(define (find-manifest dir n)
-  (cond
-    [(zero? n) #f]
-    [(file-exists? (build-path dir ".planning/v10307-research/STAGE-A-MANIFEST.json"))
-     (build-path dir ".planning/v10307-research/STAGE-A-MANIFEST.json")]
-    [else (find-manifest (simplify-path (build-path dir "..")) (sub1 n))]))
+(define fixture-manifest (build-path here "fixtures" "v10307-stage-a" "STAGE-A-MANIFEST.json"))
 
 (test-case "loopback simulation cannot claim controlled-real-model evidence"
-  (define manifest (or (find-manifest here 6) (error 'test "manifest not found")))
+  (define manifest fixture-manifest)
   (define ws (make-temporary-file "q-stage-a-evidence~a" 'directory))
   (file-or-directory-permissions ws #o700)
   (dynamic-wind
@@ -231,7 +227,7 @@
    (lambda () (delete-directory/files ws))))
 
 (test-case "full live-driver control flow completes on loopback without a real provider"
-  (define manifest (or (find-manifest here 6) (error 'test "manifest not found")))
+  (define manifest fixture-manifest)
   (define ws (make-temporary-file "q-stage-a-sim~a" 'directory))
   (file-or-directory-permissions ws #o700)
   (define cust (make-custodian))

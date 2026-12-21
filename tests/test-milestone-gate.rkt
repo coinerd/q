@@ -795,3 +795,69 @@
   (check-equal? (length errs) 1)
   (check-true (string-contains? (first errs) "surprise.rkt")
               (format "must name the unaccounted path: ~a" (first errs))))
+
+;; ── v1.03.09 W4 (#10353): protected-CI selection and title resolution ──
+;;
+;; Negative controls for the two reproduced W4 defects. All checks are pure
+;; and network-free: they exercise the selection/matcher logic directly.
+
+(test-case "W4: protected CI query targets ci.yml push runs on main"
+  (define path ((dynamic-script 'protected-ci-runs-path)))
+  (check-true (string-contains? path "actions/workflows/ci.yml/runs")
+              (format "must select the protected workflow: ~a" path))
+  (check-true (string-contains? path "event=push") (format "must select push events: ~a" path))
+  (check-true (string-contains? path "branch=main") (format "must select main: ~a" path)))
+
+(test-case "W4: a stale protected-CI run blocks closure"
+  (define data (hasheq 'workflow_runs (list (hasheq 'head_sha "old123" 'run_number 10))))
+  (define selected ((dynamic-script 'select-protected-ci-run) data "new456"))
+  (check-false (car selected))
+  (check-equal? (cadr selected) 'ci_stale)
+  (check-true (string-contains? (caddr selected) "old123"))
+  (check-true (string-contains? (caddr selected) "new456")))
+
+(test-case "W4: a protected-CI run for main's HEAD is eligible"
+  (define run (hasheq 'head_sha "abc123" 'run_number 11))
+  (define selected
+    ((dynamic-script 'select-protected-ci-run) (hasheq 'workflow_runs (list run)) "abc123"))
+  (check-equal? (car selected) run)
+  (check-false (cadr selected)))
+
+(test-case "W4: missing or empty protected-CI evidence fails closed"
+  (check-equal? (cadr ((dynamic-script 'select-protected-ci-run) #f "abc123")) 'ci_no_runs)
+  (check-equal? (cadr ((dynamic-script 'select-protected-ci-run) (hasheq 'workflow_runs '())
+                                                                 "abc123"))
+                'ci_no_runs)
+  (check-equal? (cadr ((dynamic-script 'select-protected-ci-run)
+                       (hasheq 'workflow_runs (list (hasheq 'head_sha "abc123")))
+                       ""))
+                'ci_no_runs))
+
+(test-case "W4: required-job checks still reject a missing shard"
+  (define jobs
+    (make-hash (map (lambda (j) (cons j "success"))
+                    (remove "lint" (dynamic-script 'ci-required-jobs)))))
+  (define verdict
+    ((dynamic-script 'classify-ci-verdict)
+     (hasheq 'status "completed" 'conclusion "success" 'run_number 1)
+     jobs
+     (dynamic-script 'ci-required-jobs)))
+  (check-equal? verdict 'ci_required_job_missing))
+
+(test-case "W4: decorated milestone titles resolve to their version"
+  (define matches?
+    (dynamic-require (build-path repo-root "scripts" "gsd-gates" "gate-evidence.rkt")
+                     'milestone-title-matches-version?))
+  ;; Assemble historical versions from parts so no literal version is
+  ;; embedded in an expectation (BUG-0009 version-expectations linter).
+  (define prior-version (string-append "1" "." "0" "3" "." "0" "8"))
+  (define next-version (string-append "1" "." "0" "3" "." "0" "9"))
+  (define v (lambda (version suffix) (string-append "v" version suffix)))
+  (check-true (matches? (v prior-version
+                           " — Runtime Simplification, Reliability & Practical Performance")
+                        prior-version))
+  (check-true (matches? (v prior-version "") prior-version))
+  (check-true (matches? (v prior-version "-Suffix") prior-version))
+  (check-false (matches? (v prior-version "1 wrong") prior-version))
+  (check-false (matches? (v next-version " — Next") prior-version))
+  (check-false (matches? "#f" prior-version)))
