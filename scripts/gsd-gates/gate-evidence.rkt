@@ -10,6 +10,7 @@
 ;; artifacts (tarball, manifest) against milestone metadata.
 
 (provide extract-version-from-milestone-title
+         milestone-title-matches-version?
          release-has-asset?
          make-release-check-result
          validate-release-data)
@@ -19,6 +20,15 @@
 (define (extract-version-from-milestone-title title)
   (define m (regexp-match #rx"v?([0-9]+\\.[0-9]+\\.[0-9]+)" title))
   (and m (cadr m)))
+
+;; v1.03.09 W4: decorated milestone titles such as
+;; "v1.03.08 — Runtime Simplification, Reliability & Practical Performance"
+;; must resolve to their version. pregexp is required here: \s is a Perl
+;; character-class escape that plain regexp does not recognize (it matched
+;; a literal 's', so space-decorated titles were silently reported missing).
+(define (milestone-title-matches-version? title version)
+  (and (string? title)
+       (regexp-match? (pregexp (string-append "^v" (regexp-quote version) "(?:$|[\\s—–-])")) title)))
 
 ;; Check if release data has an asset with the given name.
 (define (release-has-asset? release-data asset-name)

@@ -1,0 +1,77 @@
+{
+  "schema": "q-v10307-stage-a-final-authorization-v1",
+  "source": "owner",
+  "owner": "coinerd",
+  "scope": "Stage A only",
+  "fresh_allocation": true,
+  "separate_new_allocation": true,
+  "previous_terms_confirmed": true,
+  "overage_disabled": true,
+  "additional_charging_disabled": true,
+  "no_model_substitution": true,
+  "no_paid_fallback": true,
+  "subscription_quota_only": true,
+  "preserve_prior_consumption": true,
+  "conservative_accounting": true,
+  "no_supplementary_diagnostic_requests": true,
+  "no_replacement_runs": true,
+  "grant_utc": "2026-12-18T21:24:14Z",
+  "expiry_utc": "2026-12-19T21:24:14Z",
+  "grant_unix": 1797629054,
+  "expiry_unix": 1797715454,
+  "duration_seconds": 86400,
+  "manifest_sha256": "c24aec0f40f9a3ae4f5e6739632d4b7f5294ae21567baeaa7fab0e4d49cdea70",
+  "qualified_implementation_sha256": "8840130425a45fdda419cc6a7bf77cc53e75db03",
+  "net_ceilings": {
+    "runs": 4,
+    "total_tokens": 400000,
+    "physical_provider_requests": 60,
+    "cumulative_model_time_ms": 240000,
+    "total_elapsed_ms": 1800000,
+    "per_run_tokens": 100000,
+    "per_run_requests": 15
+  },
+  "runs": [
+    {
+      "arm": "B",
+      "comparison": "C1",
+      "workload": "W-BF",
+      "interrupted": true
+    },
+    {
+      "arm": "T",
+      "comparison": "C1",
+      "workload": "W-BF",
+      "interrupted": true
+    },
+    {
+      "arm": "T",
+      "comparison": "C1",
+      "workload": "W-BF",
+      "interrupted": true
+    },
+    {
+      "arm": "B",
+      "comparison": "C1",
+      "workload": "W-BF",
+      "interrupted": true
+    }
+  ],
+  "historical_accounting": {
+    "physical_requests": 13,
+    "credentialed_requests": 12,
+    "observed_tokens": 988,
+    "unresolved_rows": 8,
+    "encumbered_tokens": 888192,
+    "preserve_all_rows": true,
+    "do_not_erase_or_reinterpret": true,
+    "no_fabricated_settlement": true,
+    "note": "Seven prior unresolved rows (777,168 tokens) plus one failed arm-B row (111,024 reserved tokens) remain historical, unmeasured exposure; no erasure, reinterpretation or fabricated settlement."
+  },
+  "review": {
+    "review_record": ".planning/v10307-research/REVIEW-V1.03.07-FINAL-AUTHORIZATION.md",
+    "review_sha256": "7a06a9179859bb54d2118763d7046c0eae0041accd8216914d5f17b0280d64a4",
+    "decision": "APPROVED",
+    "reviewer": "independent-reviewer"
+  }
+}

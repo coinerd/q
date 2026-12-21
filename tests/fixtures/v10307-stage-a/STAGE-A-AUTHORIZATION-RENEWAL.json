@@ -1,0 +1,41 @@
+{
+  "schema": "q-v10307-stage-a-renewal-v1",
+  "grant_utc": "2026-12-18T07:33:06Z",
+  "grant_unix": 1797579186,
+  "expiry_utc": "2026-12-19T07:33:06Z",
+  "expiry_unix": 1797665586,
+  "duration_seconds": 86400,
+  "scope": "Stage A only",
+  "manifest_sha256": "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a",
+  "qualified_implementation_sha256": "aa57f4292608421a10f406b3fdc31747518275ad",
+  "previous_terms_confirmed": true,
+  "overage_disabled": true,
+  "additional_charging_disabled": true,
+  "no_model_substitution": true,
+  "no_paid_fallback": true,
+  "subscription_quota_only": true,
+  "preserve_prior_consumption": true,
+  "conservative_accounting": true,
+  "runs": [
+    { "seq": 1, "comparison": "C1", "workload": "W-BF", "arm": "B", "replicate": 1 },
+    { "seq": 2, "comparison": "C1", "workload": "W-BF", "arm": "T", "replicate": 1 },
+    { "seq": 3, "comparison": "C1", "workload": "W-BF", "arm": "T", "replicate": 2 },
+    { "seq": 4, "comparison": "C1", "workload": "W-BF", "arm": "B", "replicate": 2 }
+  ],
+  "net_ceilings": {
+    "runs": 4,
+    "total_tokens": 399012,
+    "physical_provider_requests": 48,
+    "cumulative_model_time_ms": 240000,
+    "total_elapsed_ms": 1800000,
+    "per_run_tokens": 100000,
+    "per_run_requests": 15
+  },
+  "unauthorized": [
+    "Stage B",
+    "Stage C",
+    "capability promotion",
+    "default changes",
+    "publication"
+  ]
+}

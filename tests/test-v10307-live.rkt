@@ -27,33 +27,21 @@
                   provision-campaign!)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-live-authorization))
 
+;; v1.03.09 W3: historical, expired, redacted Stage A records are shipped as
+;; byte-identical fixtures inside the checkout. No test walks outside the
+;; checkout into .planning/, and no live credential or marker is consumed.
 (define-runtime-path here ".")
+(define fixture-dir (build-path here "fixtures" "v10307-stage-a"))
 (define base-head "e8afc91c091da6c770c66b52fd678f05b51c3227")
 (define sha "f84ce493b94c8443fe65cf111cb20037c34345a1ec1a84cf1c4c7a43752f211a")
-(define relative ".planning/v10307-research/STAGE-A-MANIFEST.json")
 (define fresh-sha "f812c6cd61497fb8b8b78243490f8e963fc628f7a325350af307a6630bdd0a1a")
 (define fresh-implementation "2a9f3d00530a8c3c182948b4a2604c458a9bd13e")
 (define final-implementation "8840130425a45fdda419cc6a7bf77cc53e75db03")
-(define (find-planning-file dir rel n)
-  (cond
-    [(zero? n) #f]
-    [(file-exists? (build-path dir rel)) (build-path dir rel)]
-    [else (find-planning-file (simplify-path (build-path dir "..")) rel (sub1 n))]))
-(define (find-manifest dir n)
-  (find-planning-file dir relative n))
-(define manifest (or (find-manifest here 6) (error 'test "manifest not found")))
-(define fresh-manifest
-  (or (find-planning-file here ".planning/v10307-research/STAGE-A-MANIFEST-v5.json" 6)
-      (error 'test "fresh manifest not found")))
-(define fresh-auth
-  (or (find-planning-file here ".planning/v10307-research/STAGE-A-FRESH-AUTHORIZATION.json" 6)
-      (error 'test "fresh authorization not found")))
-(define final-manifest
-  (or (find-planning-file here ".planning/v10307-research/STAGE-A-MANIFEST-FINAL.json" 6)
-      (error 'test "final manifest not found")))
-(define final-auth
-  (or (find-planning-file here ".planning/v10307-research/STAGE-A-FINAL-AUTHORIZATION.json" 6)
-      (error 'test "final authorization not found")))
+(define manifest (build-path fixture-dir "STAGE-A-MANIFEST.json"))
+(define fresh-manifest (build-path fixture-dir "STAGE-A-MANIFEST-v5.json"))
+(define fresh-auth (build-path fixture-dir "STAGE-A-FRESH-AUTHORIZATION.json"))
+(define final-manifest (build-path fixture-dir "STAGE-A-MANIFEST-FINAL.json"))
+(define final-auth (build-path fixture-dir "STAGE-A-FINAL-AUTHORIZATION.json"))
 
 ;; Pin all authorization-expiry checks to a time inside every reviewed grant
 ;; window so legacy deterministic tests do not decay with wall-clock time.
@@ -85,13 +73,7 @@
                     (check-exn exn:fail? (lambda () (validate-manifest! tmp)))))
                 (lambda () (delete-file tmp))))
 
-(define renewal-relative ".planning/v10307-research/STAGE-A-AUTHORIZATION-RENEWAL.json")
-(define (find-renewal dir n)
-  (cond
-    [(zero? n) #f]
-    [(file-exists? (build-path dir renewal-relative)) (build-path dir renewal-relative)]
-    [else (find-renewal (simplify-path (build-path dir "..")) (sub1 n))]))
-(define renewal (or (find-renewal here 6) (error 'test "renewal record not found")))
+(define renewal (build-path fixture-dir "STAGE-A-AUTHORIZATION-RENEWAL.json"))
 
 (test-case "valid owner renewal satisfies the v4 draft gate"
   (parameterize ([current-stage-a-renewal-path renewal])

@@ -1,0 +1,99 @@
+{
+  "schema": "q-v10307-stage-a-manifest-v4",
+  "version": "v1.03.07",
+  "stage": "A",
+  "revision": "harness-correction-reattempt-draft",
+  "base_head": "e8afc91c091da6c770c66b52fd678f05b51c3227",
+  "status": "draft: requires renewed owner authorization before any live dispatch",
+  "authorization": {
+    "prior_grant_record": ".planning/v10307-research/STAGE-A-AUTHORIZATION-GRANT.md",
+    "prior_granted_utc": "2026-12-17T21:16:46Z",
+    "prior_scope": "stage A only",
+    "prior_expiry": "permanent",
+    "renewal_required": true,
+    "renewal_record": null,
+    "billing_terms": {
+      "route": "zai-coding-plan",
+      "models_covered": ["glm-5.3", "glm-5.4", "glm-5.3-flash"],
+      "stage_a_model": "glm-5.3-flash",
+      "quota": "not fixed; resets on 5-hour and weekly cycles",
+      "overage": "disabled; no charging, no paid fallback, no extra usage purchase",
+      "overage_confirmation_utc": "2026-12-17T21:29:41Z",
+      "confirmed_utc": "2026-12-17T21:29:41Z"
+    },
+    "zai_written_confirmation": "prior owner statement recorded 2026-12-17T21:24:49Z; renewed written authorization required for this draft"
+  },
+  "backend": {
+    "alias": "zai-coding-plan",
+    "provider_name": "openai-compatible",
+    "model": "glm-5.3-flash",
+    "endpoint": "https://api.z.ai/api/coding/paas/v4",
+    "protocol": "openai-chat-completion",
+    "thinking": { "type": "enabled" },
+    "reasoning_effort": "low",
+    "max_tokens": 131072,
+    "fallback": false,
+    "route_resolution": "fail-closed at dispatch; zai-coding-plan is not a literal q config key"
+  },
+  "runs": [
+    { "seq": 1, "comparison": "C1", "workload": "W-BF", "arm": "B", "replicate": 1, "order": "AB", "interrupted": true, "workspace_key": "C1-W-BF-B-1" },
+    { "seq": 2, "comparison": "C1", "workload": "W-BF", "arm": "T", "replicate": 1, "order": "AB", "interrupted": true, "workspace_key": "C1-W-BF-T-1" },
+    { "seq": 3, "comparison": "C1", "workload": "W-BF", "arm": "T", "replicate": 2, "order": "BA", "interrupted": true, "workspace_key": "C1-W-BF-T-2" },
+    { "seq": 4, "comparison": "C1", "workload": "W-BF", "arm": "B", "replicate": 2, "order": "BA", "interrupted": true, "workspace_key": "C1-W-BF-B-2" }
+  ],
+  "ceilings": {
+    "runs": 4,
+    "total_tokens": 399012,
+    "physical_provider_requests": 48,
+    "cumulative_model_time_ms": 240000,
+    "total_elapsed_ms": 1800000,
+    "per_run_tokens": 100000,
+    "per_run_requests": 15
+  },
+  "prior_consumption": {
+    "separate_accounting": true,
+    "physical_requests": 12,
+    "credentialed_requests": 11,
+    "observed_tokens": 988,
+    "unresolved_harness_rows": 6,
+    "unresolved_encumbered_tokens": 666144,
+    "reconciliation_required_before_dispatch": true,
+    "note": "Six durable harness rows have no end-ms, actual usage or identity disposition. Their reserved amounts remain encumbered but are not reported as measured usage."
+  },
+  "accounting": {
+    "include_failed_attempts": true,
+    "quota_only": true,
+    "monetary_calculation": false,
+    "paid_fallback": false,
+    "extra_usage_purchase": false,
+    "model_substitution": false,
+    "prior_consumption_separately": true
+  },
+  "fail_closed_checks": [
+    "renewed owner authorization present and referenced by exact record",
+    "resolved provider identity equals fixed backend",
+    "reached provider endpoint equals api.z.ai coding paas v4",
+    "outbound thinking.type=enabled and reasoning_effort=low",
+    "exercised model equals glm-5.3-flash",
+    "subscription authorization and no-overage bound confirmed",
+    "isolated workspace per run",
+    "partial progress independently verified before interruption",
+    "resume through production session restoration path",
+    "all-attempt token/request/quota/wall ledger complete",
+    "no default promotion, capability activation or publication"
+  ],
+  "evidence_policy": {
+    "allowed_live_class": "controlled-real-model",
+    "if_any_check_fails": "ABSTAIN and controlled-real-model=missing",
+    "no_pooling_with": ["historical-measured", "deterministic-fixture", "observational", "replay-fixture"]
+  },
+  "outcome_classification": [
+    "verified-task-completion",
+    "task-failure",
+    "tool-policy-refusal",
+    "infrastructure-failure",
+    "budget-exhaustion",
+    "missing-capability-exercise",
+    "invalid-experimental-evidence"
+  ]
+}

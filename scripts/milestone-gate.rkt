@@ -66,7 +66,11 @@
          milestone-lifecycle-transition-result
 
          ;; Local functions
-         check-release-traceability)
+         check-release-traceability
+
+         ;; v1.03.09 W4: protected CI selection (pure, testable)
+         protected-ci-runs-path
+         select-protected-ci-run)
 
 (require racket/file
          racket/list
@@ -110,72 +114,107 @@
 
 ;; --- Gate checks ---
 
-(define (check-ci-green)
-  ;; Check latest CI workflow run on main.
-  (define data (gh-api-json "actions/runs?branch=main&per_page=1"))
+;; --- Gate checks ---
+
+;; v1.03.09 W4: bind CI closure evidence to the protected workflow, push
+;; events on main, and main's current commit. A later Nightly or
+;; full-regression run, or a run for an older commit, must not certify CI.
+(define protected-ci-workflow "ci.yml")
+(define protected-ci-event "push")
+
+(define (protected-ci-runs-path)
+  (format "actions/workflows/~a/runs?branch=main&event=~a&per_page=1"
+          protected-ci-workflow
+          protected-ci-event))
+
+;; Pure selection of eligible evidence: (run verdict detail).
+;; A #f run blocks closure with the associated blocking verdict.
+(define (select-protected-ci-run data main-head)
   (cond
-    [(not data) (list #f "Could not query GitHub Actions" #f)]
+    [(not (and (hash? data) (string? main-head) (> (string-length main-head) 0)))
+     (list #f 'ci_no_runs "Protected CI evidence unavailable — blocks closure")]
     [else
      (define runs (hash-ref data 'workflow_runs '()))
      (cond
-       [(null? runs)
-        (list #f
-              "No CI runs found — blocks closure"
-              (make-ci-check-result #f #f "none" "none" 'ci_no_runs #f "No CI runs"))]
+       [(null? runs) (list #f 'ci_no_runs "No protected CI push runs found — blocks closure")]
        [else
         (define run (car runs))
-        (define status (hash-ref run 'status ""))
-        (define conclusion (hash-ref run 'conclusion ""))
-        (define run-number (hash-ref run 'run_number 0))
-        (define run-id (hash-ref run 'id 0))
-        ;; Query jobs for this run
-        (define jobs-data (gh-api-json (format "actions/runs/~a/jobs" run-id)))
-        (define jobs-hash
-          (if (and jobs-data (hash? jobs-data))
-              (for/hash ([job (in-list (hash-ref jobs-data 'jobs '()))])
-                (values (hash-ref job 'name "") (hash-ref job 'conclusion "skipped")))
-              (hash)))
-        ;; Classify verdict
-        (define verdict
-          (classify-ci-verdict (hasheq 'status status 'conclusion conclusion 'run_number run-number)
-                               jobs-hash
-                               ci-required-jobs))
-        (define pass? (equal? verdict 'ci_success))
-        (define detail
-          (case verdict
-            [(ci_success)
-             (format "CI green (run ~a, all ~a required jobs passed)"
-                     run-number
-                     (length ci-required-jobs))]
-            [(ci_in_progress) (format "CI run ~a still ~a — blocks closure" run-number status)]
-            [(ci_failure)
-             (format "CI run ~a failed (conclusion: ~a) — blocks closure" run-number conclusion)]
-            [(ci_cancelled) (format "CI run ~a cancelled — blocks closure" run-number)]
-            [(ci_required_job_missing)
-             (define missing
-               (filter (lambda (job-name) (not (hash-has-key? jobs-hash job-name))) ci-required-jobs))
-             (format "CI run ~a is missing required jobs: ~a" run-number (string-join missing ", "))]
-            [(ci_required_job_unexpectedly_skipped)
-             (define skipped
-               (for/list ([job-name (in-list ci-required-jobs)]
-                          #:when (equal? (hash-ref jobs-hash job-name #f) "skipped"))
-                 job-name))
-             (format "CI run ~a has unexpectedly skipped required jobs: ~a"
-                     run-number
-                     (string-join skipped ", "))]
-            [(ci_required_job_non_success)
-             (define incomplete
-               (for/list ([job-name (in-list ci-required-jobs)]
-                          #:when (and (hash-has-key? jobs-hash job-name)
-                                      (not (equal? (hash-ref jobs-hash job-name #f) "success"))))
-                 job-name))
-             (format "CI run ~a has non-success required jobs: ~a"
-                     run-number
-                     (string-join incomplete ", "))]
-            [else (format "CI run ~a: ~a" run-number verdict)]))
-        (list pass?
-              detail
-              (make-ci-check-result run-id run-number status conclusion verdict pass? detail))])]))
+        (define head-sha (hash-ref run 'head_sha #f))
+        (cond
+          [(not (equal? head-sha main-head))
+           (list #f
+                 'ci_stale
+                 (format "Protected CI run ~a targets ~a, not main ~a — blocks closure"
+                         (hash-ref run 'run_number 0)
+                         (or head-sha "none")
+                         main-head))]
+          [else (list run #f #f)])])]))
+
+(define (check-ci-green)
+  ;; v1.03.09 W4: protected CI only, push on main, current commit only.
+  (define data (gh-api-json (protected-ci-runs-path)))
+  (define main-head-data (gh-api-json "commits/main"))
+  (define main-head (and (hash? main-head-data) (hash-ref main-head-data 'sha #f)))
+  (define selected (select-protected-ci-run data main-head))
+  (cond
+    [(not (car selected))
+     (define verdict (cadr selected))
+     (define detail (caddr selected))
+     (list #f detail (make-ci-check-result #f #f "none" "none" verdict #f detail))]
+    [else
+     (define run (car selected))
+     (define status (hash-ref run 'status ""))
+     (define conclusion (hash-ref run 'conclusion ""))
+     (define run-number (hash-ref run 'run_number 0))
+     (define run-id (hash-ref run 'id 0))
+     ;; Query jobs for this run
+     (define jobs-data (gh-api-json (format "actions/runs/~a/jobs" run-id)))
+     (define jobs-hash
+       (if (and jobs-data (hash? jobs-data))
+           (for/hash ([job (in-list (hash-ref jobs-data 'jobs '()))])
+             (values (hash-ref job 'name "") (hash-ref job 'conclusion "skipped")))
+           (hash)))
+     ;; Classify verdict (required-job checks preserved unchanged)
+     (define verdict
+       (classify-ci-verdict (hasheq 'status status 'conclusion conclusion 'run_number run-number)
+                            jobs-hash
+                            ci-required-jobs))
+     (define pass? (equal? verdict 'ci_success))
+     (define detail
+       (case verdict
+         [(ci_success)
+          (format "CI green (run ~a, all ~a required jobs passed)"
+                  run-number
+                  (length ci-required-jobs))]
+         [(ci_in_progress) (format "CI run ~a still ~a — blocks closure" run-number status)]
+         [(ci_failure)
+          (format "CI run ~a failed (conclusion: ~a) — blocks closure" run-number conclusion)]
+         [(ci_cancelled) (format "CI run ~a cancelled — blocks closure" run-number)]
+         [(ci_required_job_missing)
+          (define missing
+            (filter (lambda (job-name) (not (hash-has-key? jobs-hash job-name))) ci-required-jobs))
+          (format "CI run ~a is missing required jobs: ~a" run-number (string-join missing ", "))]
+         [(ci_required_job_unexpectedly_skipped)
+          (define skipped
+            (for/list ([job-name (in-list ci-required-jobs)]
+                       #:when (equal? (hash-ref jobs-hash job-name #f) "skipped"))
+              job-name))
+          (format "CI run ~a has unexpectedly skipped required jobs: ~a"
+                  run-number
+                  (string-join skipped ", "))]
+         [(ci_required_job_non_success)
+          (define incomplete
+            (for/list ([job-name (in-list ci-required-jobs)]
+                       #:when (and (hash-has-key? jobs-hash job-name)
+                                   (not (equal? (hash-ref jobs-hash job-name #f) "success"))))
+              job-name))
+          (format "CI run ~a has non-success required jobs: ~a"
+                  run-number
+                  (string-join incomplete ", "))]
+         [else (format "CI run ~a: ~a" run-number verdict)]))
+     (list pass?
+           detail
+           (make-ci-check-result run-id run-number status conclusion verdict pass? detail))]))
 
 (define (check-milestone-issues-closed)
   ;; Get milestone issues
