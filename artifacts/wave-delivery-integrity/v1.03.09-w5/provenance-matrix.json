@@ -1,0 +1,42 @@
+{
+ "artifacts": [
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.09-w5/raw/w1-gate-evidence.txt",
+   "sha256": "c1720050542add19f8b7f5d1d5fb483c9ce44af4fee074dcedc274b5909ea310"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.09-w5/raw/w2-gate-evidence.txt",
+   "sha256": "715c69a3acfc33d8f75e4d2bb3821fd0bb1d5ffef1374933cb9978e87b8e42f2"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.09-w5/raw/w3-gate-evidence.txt",
+   "sha256": "8822621958f829766761152b32d221ca9524761f32bdf16ab756bab784a771b1"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.09-w5/raw/w4-gate-evidence.txt",
+   "sha256": "355a88925c1584c9a0daed041425f0f809ba105d1ec60f36f9d4bb29481483c2"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.09-w5/raw/w5-gate-evidence.txt",
+   "sha256": "a986820fce736f30e15b0ad468b6327e6bb7ccc59653e851637244156605a6cb"
+  }
+ ],
+ "baseline": "a970ca16c5e8fde17ea7e78b4132d6fb16224d9d",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; byte-identity required",
+  "gate-honesty": "ABSTAIN, 0/4 paired evidence and frozen metrics retained; no new performance claim; protected CI authoritative",
+  "provenance-heads": "evidence/CI survey head is an ancestor of the final head; reviewed tree d8edc3bf69cd02d489a49652033c1d48d4c3d622 equals merge tree; protected CI clean at exact W1-W5 head; final RC qualification recorded in .planning/PLAN-V1.03.09-RELEASE.md",
+  "sha256sums-binding": "per-line digest comparison plus directory coverage"
+ },
+ "generator": {
+  "path": "artifacts/wave-delivery-integrity/v1.03.09-w5/raw/matrix-gen.py",
+  "sha256": "1f7e8ef5b8fa31f7b372a26a7fe130e62fe22209f1fd44ff0dccbc6271bc4ad7"
+ },
+ "issue": 10354,
+ "merge": "bd7fa120351284002e7b6642b6caebe42df37b4f",
+ "milestone": 926,
+ "recorded-head": "bd7fa120351284002e7b6642b6caebe42df37b4f",
+ "reviewed-head": "e317f0241",
+ "version": "1.03.09",
+ "wave": "W5"
+}

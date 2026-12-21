@@ -1,3 +1,94 @@
+## v1.03.09 — 2026-12-21
+
+Released 2026-12-21.
+
+> **Runtime efficiency and reproducible verification** (milestone #926). This
+> release implements the authorized v1.03.09 W1–W5 work on top of published
+> v1.03.08. It delivers authoritative interleaved benchmarks, an evidence-backed
+> optimization abstention, self-contained Stage A regression fixtures,
+> reproducible clean-checkout verification, fail-closed protected-CI selection,
+> and reliable decorated milestone-title resolution. It makes **no new runtime
+> performance claim** and changes no activation default, capability, release
+> policy or published evidence.
+> **Not activated**: any capability-effectiveness claim, any activation default,
+> any live provider experiment, any marker consumption or any reinterpretation
+> of historical evidence. G1–G34, ADR-0015, #10270, ABSTAIN dispositions, frozen
+> metrics and `combine-with-original=false` are preserved.
+
+### User-Visible Changes
+
+- **Self-contained regression fixtures.** The six v10307 Stage A records that
+  previously lived only in repo-external `.planning/` were added under
+  `tests/fixtures/v10307-stage-a/` with pinned digests. The live and
+  harness-correction suites now resolve fixtures inside the checkout and no
+  longer walk upward into `.planning/`; fail-closed authentication, tamper and
+  expiry negative controls, ABSTAIN verdicts, and `controlled-real-model =
+  missing, never a pass` are retained.
+- **Reproducible clean-checkout verification.** From a clean clone of the exact
+  implementation commit with no `.planning/` ancestry, the affected suites and
+  derived-artifact preflight pass (7/7). The reviewed tree is byte-identical to
+  the merged tree.
+- **Reliable protected-CI selection.** Milestone-gate protected-CI evidence is
+  now selected from `ci.yml` push runs on `main` at the current HEAD. Missing,
+  stale or incomplete evidence fails closed, and `ci_stale` is a blocking
+  verdict; required-job checks are unchanged.
+- **Reliable milestone-title handling.** Decorated titles such as
+  `v1.03.08 — …` resolve to their version through a shared `pregexp` matcher,
+  avoiding the plain-`regexp` `\s` pitfall while still rejecting suffix
+  collisions and `#f`.
+- **Evidence-backed optimization abstention.** Authoritative three-round
+  interleaved benchmarks and the Typed Racket boundary audit found no material
+  narrow production bottleneck that justifies code changes under the safety
+  constraints. ADR-0015 `#:opaque` boundaries remain, and no production runtime
+  source was changed for W1/W2.
+
+### Verification and Limitations
+
+- No new runtime performance claim is made. W1 measured the qualified baseline
+  (p50 wall 288.8 / 1365.3 / 2841.0 / 5978.8 / 13084.4 ms at 10/50/100/200/400
+  turns) and attributed residual 100→400 growth to harness bounded-preview
+  serialization plus proportional production context/message state. Thresholds
+  are frozen in `.planning/v10309-research/BASELINE-V1.03.09.md`.
+- The release gate's `--json` mode and missing-tag traceability path now fail
+  closed instead of crashing; verdict symbols are serialized as strings and a
+  malformed tag object cannot raise a contract violation.
+- Protected CI is authoritative for comprehensive regression claims. Local
+  focused runs, `lint-all` and clean-checkout checks are necessary but not
+  sufficient; no live provider campaign, controlled-real-model evidence or
+  capability-effectiveness finding was produced.
+
+### Breaking / Behavior Changes
+
+- None. No session format, CLI/TUI/RPC contract, sandbox/approval boundary,
+  activation default, Typed Racket boundary or release policy changed.
+
+### Migration Notes
+
+- None. Existing deployments continue with v1.03.08 behavior; no session
+  rewrite, configuration migration or ledger rewrite is required.
+
+### Testing
+
+- Focused suites: `test-v10307-live` (16), `test-v10307-harness-correction` (7),
+  `test-milestone-gate` (83), `test-gsd-milestone-truth` (26),
+  `test-milestone-close-gate` (35), `test-gate-evidence-hardening` (10),
+  `test-milestone-lifecycle` (11) passed. `lint-all` reported 24 passed, 0
+  failed, 2 non-blocking warnings; derived regeneration and
+  `preflight-derived --check` reported 7/7.
+- Independent exact-head review APPROVED at `e317f0241`; PR #10355 had 19/19
+  green checks and merged at `bd7fa120…` with a tree identical to the reviewed
+  tree. Post-merge main had 18/18 completed checks, 0 failed.
+
+### Operational / Release
+
+- Milestone #926 tracks W1–W5 and is closed only after publication of this
+  release. All five issues are administratively closed with their recorded
+  dispositions; that is not an effectiveness or adoption finding.
+- No provider campaign, capability promotion, default activation, marker reuse,
+  release-policy change or evidence pooling was performed.
+
+---
+
 ## v1.03.08 — 2026-12-20
 
 Released 2026-12-20.

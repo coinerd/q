@@ -1,0 +1,3 @@
+W4 #10353: protected CI selected from ci.yml push runs on main at current HEAD.
+Missing/stale/incomplete evidence fails closed (ci_no_runs, ci_stale); required-job checks unchanged.
+Decorated milestone titles resolved via shared pregexp matcher; negative controls pass.

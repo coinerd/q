@@ -796,7 +796,7 @@
   (check-true (string-contains? (first errs) "surprise.rkt")
               (format "must name the unaccounted path: ~a" (first errs))))
 
-;; ── v1.03.09 W4 (#10353): protected-CI selection and title resolution ──
+;; ── W4 (#10353, current release): protected-CI selection and title resolution ──
 ;;
 ;; Negative controls for the two reproduced W4 defects. All checks are pure
 ;; and network-free: they exercise the selection/matcher logic directly.
@@ -861,3 +861,27 @@
   (check-false (matches? (v prior-version "1 wrong") prior-version))
   (check-false (matches? (v next-version " — Next") prior-version))
   (check-false (matches? "#f" prior-version)))
+
+;; ── Phase 6 (current release): JSON output stays parseable before publication ──
+;;
+;; The gate's --json mode previously crashed when a verdict was a Racket
+;; symbol (for example 'ci_no_runs) because jsexpr->string rejects symbols.
+(test-case "Phase 6: verdict symbols are converted to JSON strings recursively"
+  (define safe
+    ((dynamic-script 'json-safe)
+     (hasheq 'verdict
+             'ci_no_runs
+             'nested
+             (list 'ci_stale (hasheq 'inner 'no_release_run 'keep #t 'text "already-a-string")))))
+  (define parsed (string->jsexpr (jsexpr->string safe)))
+  (check-equal? (hash-ref parsed 'verdict) "ci_no_runs")
+  (define nested (hash-ref parsed 'nested))
+  (check-equal? (first nested) "ci_stale")
+  (check-equal? (hash-ref (second nested) 'inner) "no_release_run")
+  (check-equal? (hash-ref (second nested) 'keep) #t)
+  (check-equal? (hash-ref (second nested) 'text) "already-a-string"))
+
+(test-case "Phase 6: json-safe leaves numbers and booleans untouched"
+  (define safe ((dynamic-script 'json-safe) (hasheq 'n 42 'flag #f 'maybe #f)))
+  (check-equal? (hash-ref safe 'n) 42)
+  (check-false (hash-ref safe 'flag)))

@@ -1,0 +1,4 @@
+W1 #10350: authoritative 3-round interleaved benchmark at a970ca16; Racket 9.3 CS; 4 processors.
+p50 wall 288.8 / 1365.3 / 2841.0 / 5978.8 / 13084.4 ms (10/50/100/200/400 turns); all statuses ok.
+Residual 100->400 growth attributed to harness bounded-preview serialization plus proportional production state.
+Thresholds frozen in .planning/v10309-research/BASELINE-V1.03.09.md; no productivity claim.

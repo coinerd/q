@@ -1,0 +1,66 @@
+{
+ "acceptance-criteria-sha256": "f00f2b5cf9bcd3ae25d9a935767fc32a36934b2c47b62d03e37c19ebf4a42dd1",
+ "baseline": "a970ca16c5e8fde17ea7e78b4132d6fb16224d9d",
+ "checks": {
+  "gate-honesty": "G1-G34, ADR-0015, #10270, ABSTAIN dispositions, frozen metrics and combine-with-original=false preserved. No new runtime performance claim; protected CI authoritative.",
+  "review": "Independent exact-head review APPROVED at e317f0241; tree d8edc3bf69cd02d489a49652033c1d48d4c3d622 equals merge tree; PR #10355 19/19 and post-merge main 18/18 completed, 0 failed."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "bd7fa120351284002e7b6642b6caebe42df37b4f",
+   "pr": 10355,
+   "pr-ci": "19/19 completed, 0 failed; merge tree identical to reviewed tree",
+   "reviewed": "e317f0241"
+  }
+ ],
+ "milestone": 926,
+ "plan": "74848cb83597c278adf7052844926edb9cf55eb50afdb3fe2787d6d193aa7841",
+ "plan-file": ".planning/PLAN-V1.03.09.md (workspace, repo-external)",
+ "recorded-head": "bd7fa120351284002e7b6642b6caebe42df37b4f",
+ "schema": "artifact-provenance-matrix/1",
+ "validation-sha256": "7dd17f586550abf69c025859b102c79a12a22c407ee9f6a8c86b8e2b87ad95d7",
+ "version": "1.03.09",
+ "waves": [
+  {
+   "disposition": "Authoritative three-round interleaved baseline; frozen thresholds; no productivity claim.",
+   "issue": 10350,
+   "prs": [
+    10355
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Evidence-backed Typed Racket boundary abstention; ADR-0015 opaque boundaries retained; no production change.",
+   "issue": 10351,
+   "prs": [
+    10355
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Six byte-pinned Stage A fixtures made self-contained; .planning upward searches removed; clean-checkout verified.",
+   "issue": 10352,
+   "prs": [
+    10355
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Protected CI bound to ci.yml push runs at current HEAD with fail-closed ci_no_runs/ci_stale; decorated-title resolution via pregexp.",
+   "issue": 10353,
+   "prs": [
+    10355
+   ],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Integrated qualification, canonical regeneration, differential tests and clean-checkout verification.",
+   "issue": 10354,
+   "prs": [
+    10355
+   ],
+   "wave": "W5"
+  }
+ ]
+}

@@ -1,0 +1,3 @@
+W3 #10352: six byte-pinned Stage A fixtures under tests/fixtures/v10307-stage-a/.
+test-v10307-live (16) and test-v10307-harness-correction (7) pass with .planning absent.
+Fail-closed auth, tamper/expiry controls and ABSTAIN verdicts preserved.
