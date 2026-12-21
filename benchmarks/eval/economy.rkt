@@ -14,7 +14,17 @@
                 "src/calc.rkt"
                 "src/util.rkt"
                 "config/settings.txt"
-                "diagnosis.md"))
+                "diagnosis.md"
+                ;; v1.03.10 W3 (issue #10358): multi-file task products.
+                "src/config.rkt"
+                "src/caller-a.rkt"
+                "src/caller-b.rkt"
+                "src/notes.txt"
+                "src/stats.rkt"
+                "tests/test-stats.rkt"
+                "src/text.rkt"
+                "checks/smoke.rkt"
+                "checks/verify-ports.rkt"))
 (define (make-economy dir)
   (define salt (crypto-random-bytes 32))
   (define groups (make-hash))
@@ -82,7 +92,19 @@
                (set! rows (cons row rows)))))]))))
   (define (report checks retries)
     (define ordered (sort rows < #:key (lambda (r) (hash-ref r 'index))))
-    (define labels '(bug-fix feature refactor diagnose parser renderer read-first))
+    (define labels
+      '(bug-fix feature refactor diagnose parser renderer read-first
+                ;; v1.03.10 W3 (issue #10358): per-subgoal check labels of
+                ;; the three multi-file tasks.
+                interface-change-caller-a
+                interface-change-caller-b
+                interface-change-old-export-removed
+                interface-change-unrelated-preserved
+                test-fix-defect
+                test-fix-preserved
+                partial-recovery-slug
+                partial-recovery-title-case
+                partial-recovery-word-count))
     (define results
       (for/list ([c checks]
                  [_ 32])

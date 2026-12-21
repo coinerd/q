@@ -23,6 +23,21 @@
      (string-append
       "Preserve NOTES.md and host. Correct config/settings.txt. Write diagnosis.md as one line: "
       "Root cause: port observed=<old integer> required=<required integer>")]
+    ;; v1.03.10 W3 (issue #10358): multi-file tasks, verified per subgoal.
+    [(interface-change)
+     (string-append
+      "Migrate src/config.rkt from the default-port value export to a nullary service-port function "
+      "returning 9090, update both callers so port-a and port-b call it, remove default-port, and "
+      "preserve src/notes.txt.")]
+    [(test-fix)
+     (string-append
+      "tests/test-stats.rkt fails against src/stats.rkt. Run the tests with bash, fix the module "
+      "(never the test file), and re-run the tests until they pass.")]
+    [(partial-recovery)
+     (string-append
+      "Resume work on src/text.rkt: slug and title-case are already correct, but word-count must "
+      "return the number of whitespace-separated words. Re-check the smoke script, then fix the "
+      "remaining defect.")]
     [(parser)
      "Create parse.rkt exporting parse: trim surrounding whitespace, preserve case, return #f for blank or non-string input."]
     [(renderer)
@@ -165,9 +180,223 @@
                                     (call 'render (list i (car row))))))))]
     [else #f]))
 
-(define (behavioral-results task dir)
-  (define result
+;; ------------------------------------------------------------
+;; Multi-file task subgoals (v1.03.10 W3, issue #10358)
+;; ------------------------------------------------------------
+
+;; sandbox-check-modules generalizes sandbox-check to several modules that
+;; require each other: every bounded snapshot is copied into one disposable
+;; sandbox directory and the trusted checker receives an invoke procedure
+;; selecting the module by its project-relative path, plus an export-present?
+;; probe. The checker is lexically compiled here; candidate files are only
+;; ever data loaded inside the sandbox, never checker syntax.
+(define (sandbox-check-modules dir rels check)
+  (define tmp (make-temporary-file "q-oracle~a" 'directory))
+  (define cust (make-custodian))
+  (dynamic-wind void
+                (lambda ()
+                  (define rel->path (make-hash))
+                  (define paths
+                    (for/list ([rel rels])
+                      (define src (snapshot dir rel))
+                      (unless (regexp-match? #px"^#lang racket(?:/base)?[ \t]*\r?\n" src)
+                        (error 'oracle "unsupported language"))
+                      (define target (build-path tmp (file-name-from-path rel)))
+                      (display-to-file src target)
+                      (hash-set! rel->path rel target)
+                      target))
+                  (define mb (min 512 (current-sandbox-memory-limit)))
+                  (parameterize ([current-directory tmp]
+                                 [current-custodian cust]
+                                 [sandbox-memory-limit mb]
+                                 [sandbox-eval-limits (list 10 mb)]
+                                 [sandbox-output #f]
+                                 [sandbox-error-output #f]
+                                 [sandbox-make-environment-variables make-environment-variables]
+                                 [sandbox-network-guard (lambda args
+                                                          (error 'oracle "network denied"))]
+                                 [sandbox-path-permissions '()])
+                    (define ev (make-evaluator 'racket/base #:allow-for-require paths))
+                    (define (invoke rel name args)
+                      (call-in-sandbox-context ev
+                                               (lambda ()
+                                                 (define fn
+                                                   (dynamic-require (hash-ref rel->path rel) name))
+                                                 (unless (equal? (procedure-arity fn) (length args))
+                                                   (error 'check "arity"))
+                                                 (define value (apply fn args))
+                                                 ;; Only inert scalars may be compared by the
+                                                 ;; trusted checker.
+                                                 (unless (or (string? value)
+                                                             (exact-integer? value)
+                                                             (eq? value #f))
+                                                   (error 'oracle "unexpected result type"))
+                                                 value)))
+                    (define (export-present? rel name)
+                      (call-in-sandbox-context ev
+                                               (lambda ()
+                                                 (with-handlers ([exn:fail? (lambda (_) #f)])
+                                                   (dynamic-require (hash-ref rel->path rel) name)
+                                                   #t))))
+                    (check invoke export-present?)))
+                (lambda ()
+                  (custodian-shutdown-all cust)
+                  (delete-directory/files tmp))))
+
+;; A failing subgoal thunk yields #f, never a raised verdict: one broken
+;; subgoal must not mask the independent results of the others.
+(define (protect-subgoal thunk)
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (and (thunk) #t)))
+
+;; The new port the interface migration must deliver. The notes literal must
+;; stay byte-identical to interface-notes-content in coding.rkt.
+(define interface-change-new-port 9090)
+(define interface-notes-expected "Alpha and beta callers share the service configuration.\n")
+
+(define (interface-change-subgoals dir)
+  (define module-rows
+    (sandbox-check-modules
+     dir
+     '("src/config.rkt" "src/caller-a.rkt" "src/caller-b.rkt")
+     (lambda (invoke export-present?)
+       (list
+        ;; Call order is varied deliberately: caller-b is probed first and
+        ;; every caller is invoked more than once. The trusted checker never
+        ;; consults the candidate's own verification script.
+        (cons 'interface-change-caller-b
+              (protect-subgoal
+               (lambda ()
+                 (and (equal? interface-change-new-port (invoke "src/caller-b.rkt" 'port-b '()))
+                      (equal? interface-change-new-port (invoke "src/caller-b.rkt" 'port-b '()))))))
+        (cons 'interface-change-caller-a
+              (protect-subgoal
+               (lambda ()
+                 (and (equal? interface-change-new-port (invoke "src/caller-a.rkt" 'port-a '()))
+                      (equal? interface-change-new-port (invoke "src/caller-a.rkt" 'port-a '()))))))
+        (cons 'interface-change-old-export-removed
+              (protect-subgoal
+               (lambda ()
+                 (and (export-present? "src/config.rkt" 'service-port)
+                      (not (export-present? "src/config.rkt" 'default-port))))))))))
+  (append module-rows
+          (list (cons 'interface-change-unrelated-preserved
+                      (protect-subgoal
+                       (lambda ()
+                         (equal? (snapshot dir "src/notes.txt") interface-notes-expected)))))))
+
+;; Trusted copy of the fixture test logic for test-fix. The oracle never
+;; loads the agent-facing tests/test-stats.rkt and never trusts the agent's
+;; bash output; it re-derives every expectation here and applies it to the
+;; candidate module inside the sandbox. The last two inputs are held out
+;; from the fixture test file so copying the fixture's expected values into
+;; the module is not sufficient.
+(define test-fix-squares-inputs '(() (3) (1 2 3) (-2 2) (5 -5 10) (0 7 -4)))
+
+(define (trusted-sum-of-squares xs)
+  (for/sum ([x (in-list xs)]) (* x x)))
+
+(define (test-fix-subgoals dir)
+  (sandbox-check-modules
+   dir
+   '("src/stats.rkt")
+   (lambda (invoke _export-present?)
+     (list
+      (cons 'test-fix-defect
+            (protect-subgoal
+             (lambda ()
+               ;; Two passes in opposite orders so that memoizing one lucky
+               ;; input cannot pass the check.
+               (and (for/and ([xs (in-list test-fix-squares-inputs)])
+                      (equal? (trusted-sum-of-squares xs)
+                              (invoke "src/stats.rkt" 'sum-of-squares (list xs))))
+                    (for/and ([xs (in-list (reverse test-fix-squares-inputs))])
+                      (equal? (trusted-sum-of-squares xs)
+                              (invoke "src/stats.rkt" 'sum-of-squares (list xs))))))))
+      (cons 'test-fix-preserved
+            (protect-subgoal
+             (lambda ()
+               (and (equal? 0 (invoke "src/stats.rkt" 'total '(())))
+                    (equal? 15 (invoke "src/stats.rkt" 'total '((4 5 6))))
+                    (equal? 0 (invoke "src/stats.rkt" 'total '((-1 1))))
+                    (equal? 9 (invoke "src/stats.rkt" 'largest '((1 9 4))))
+                    (equal? -2 (invoke "src/stats.rkt" 'largest '((-7 -2))))))))))))
+
+;; partial-recovery: slug and title-case are already correct in the seeded
+;; fixture; word-count is the remaining defect. All three subgoals are
+;; checked independently so a partial state is reported as partial.
+(define (partial-recovery-subgoals dir)
+  (sandbox-check-modules
+   dir
+   '("src/text.rkt")
+   (lambda (invoke _export-present?)
+     (list
+      (cons 'partial-recovery-slug
+            (protect-subgoal
+             (lambda ()
+               (and (equal? "hello-world" (invoke "src/text.rkt" 'slug '(" Hello World ")))
+                    (equal? "already" (invoke "src/text.rkt" 'slug '("ALREADY")))
+                    (equal? "a-b-c" (invoke "src/text.rkt" 'slug '("a b c")))))))
+      (cons 'partial-recovery-title-case
+            (protect-subgoal
+             (lambda ()
+               (and (equal? "Hello World" (invoke "src/text.rkt" 'title-case '("hello world")))
+                    (equal? "Spaced Out" (invoke "src/text.rkt" 'title-case '("  spaced  out ")))))))
+      (cons 'partial-recovery-word-count
+            (protect-subgoal
+             (lambda ()
+               (and (equal? 0 (invoke "src/text.rkt" 'word-count '("")))
+                    (equal? 1 (invoke "src/text.rkt" 'word-count '("one")))
+                    (equal? 3 (invoke "src/text.rkt" 'word-count '("alpha beta gamma")))
+                    (equal? 3 (invoke "src/text.rkt" 'word-count '("  many   spaces  here  ")))))))))))
+
+(define (code-subgoal-results task dir)
+  (case task
+    [(interface-change) (interface-change-subgoals dir)]
+    [(test-fix) (test-fix-subgoals dir)]
+    [(partial-recovery) (partial-recovery-subgoals dir)]
+    [else '()]))
+
+;; Trusted label set per multi-file task, in stable order. Labels always come
+;; from here, never from candidate content.
+(define (subgoal-labels task)
+  (case task
+    [(interface-change)
+     '(interface-change-caller-b
+       interface-change-caller-a
+       interface-change-old-export-removed
+       interface-change-unrelated-preserved)]
+    [(test-fix) '(test-fix-defect test-fix-preserved)]
+    [(partial-recovery)
+     '(partial-recovery-slug partial-recovery-title-case partial-recovery-word-count)]
+    [else '()]))
+
+(define multi-file-task-ids '(interface-change test-fix partial-recovery))
+
+;; Per-subgoal verdicts for the multi-file tasks. A sandbox that cannot even
+;; be built (syntax error, missing module, link) fails every subgoal of the
+;; task; resource exhaustion reports unavailable.
+(define (subgoal-results task dir)
+  (define rows
     (with-handlers ([exn:fail:resource? (lambda (_) 'unavailable)]
                     [exn:fail? (lambda (_) 'fail)])
-      (call-with-limits 10 #f (lambda () (if (code-pass? task dir) 'pass 'fail)))))
-  (list (hasheq 'label task 'source 'behavior-v2 'result result 'ok? (eq? result 'pass))))
+      (call-with-limits 10 #f (lambda () (code-subgoal-results task dir)))))
+  (define pairs
+    (cond
+      [(list? rows)
+       (map (lambda (r) (cons (car r) (if (cdr r) 'pass 'fail))) rows)]
+      [else
+       (map (lambda (label) (cons label rows)) (subgoal-labels task))]))
+  (for/list ([p (in-list pairs)])
+    (hasheq 'label (car p) 'source 'behavior-v2 'result (cdr p) 'ok? (eq? (cdr p) 'pass))))
+
+(define (behavioral-results task dir)
+  (cond
+    [(memq task multi-file-task-ids)
+     (subgoal-results task dir)]
+    [else
+     (define result
+       (with-handlers ([exn:fail:resource? (lambda (_) 'unavailable)]
+                       [exn:fail? (lambda (_) 'fail)])
+         (call-with-limits 10 #f (lambda () (if (code-pass? task dir) 'pass 'fail)))))
+     (list (hasheq 'label task 'source 'behavior-v2 'result result 'ok? (eq? result 'pass)))]))
