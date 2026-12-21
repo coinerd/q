@@ -256,6 +256,10 @@
  ("runtime/context-assembly/auto-distillation.rkt" (current-llm-distill-fn . SERVICE_HANDLE)
                                                    (current-auto-distillation-enabled? .
                                                                                        CONFIGURATION))
+ ;; Opt-in completion gate; both parameters are static policy knobs, never per-turn state.
+ ("runtime/context-assembly/completion-verification.rkt"
+  (current-completion-verification-enabled . CONFIGURATION)
+  (current-completion-verification-max-attempts . CONFIGURATION))
  ("runtime/context-assembly/config.rkt" (current-ws-evolution-enabled? . CONFIGURATION)
                                         (current-conclusion-token-budget . CONFIGURATION)
                                         (current-graph-conclusion-selection? . CONFIGURATION)
