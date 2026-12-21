@@ -70,7 +70,10 @@
 
          ;; v1.03.09 W4: protected CI selection (pure, testable)
          protected-ci-runs-path
-         select-protected-ci-run)
+         select-protected-ci-run
+
+         ;; v1.03.09 Phase 6: JSON-safe conversion for --json output
+         json-safe)
 
 (require racket/file
          racket/list
@@ -99,9 +102,19 @@
 ;; --- GitHub API helpers ---
 
 (define (gh-api path)
+  ;; Phase 6: resolve GH_PAT without depending on PLTUSERHOME. The harness
+  ;; `racket` wrapper forces PLTUSERHOME=/tmp/rkt93-user, so also check HOME.
+  ;; The token is never printed or embedded in a logged URL.
   (define token
     (with-handlers ([exn:fail? (lambda (_) "")])
-      (string-trim (file->string (build-path (find-system-path 'home-dir) "GH_PAT")))))
+      (define candidates
+        (filter values
+                (list (build-path (find-system-path 'home-dir) "GH_PAT")
+                      (let ([home (getenv "HOME")]) (and home (build-path home "GH_PAT"))))))
+      (or (for/first ([p (in-list candidates)]
+                      #:when (file-exists? p))
+            (string-trim (file->string p)))
+          "")))
   (define cmd
     (format
      "curl -s -H \"Authorization: token ~a\" -H \"Accept: application/vnd.github+json\" \"https://api.github.com/repos/coinerd/q/~a\""
@@ -365,14 +378,25 @@
           [(not ref-data) (list #f (format "Could not query tag ~a" tag) #f)]
           [else
            (define tag-obj (hash-ref ref-data 'object #f))
-           (define tag-type (hash-ref tag-obj 'type #f))
-           (define tag-sha-raw (hash-ref tag-obj 'sha #f))
+           ;; Phase 6: a missing or malformed tag object must fail closed,
+           ;; not raise a contract violation before the release is published.
+           (define tag-type
+             (if (hash? tag-obj)
+                 (hash-ref tag-obj 'type #f)
+                 #f))
+           (define tag-sha-raw
+             (if (hash? tag-obj)
+                 (hash-ref tag-obj 'sha #f)
+                 #f))
            ;; For annotated tags, dereference to get commit SHA
            (define tag-commit-sha
              (if (equal? tag-type "tag")
                  (let ([deref (gh-api-json (format "git/tags/~a" tag-sha-raw))])
                    (if deref
-                       (hash-ref (hash-ref deref 'object #f) 'sha "unknown")
+                       (let ([deref-obj (hash-ref deref 'object #f)])
+                         (if (hash? deref-obj)
+                             (hash-ref deref-obj 'sha "unknown")
+                             "unknown"))
                        "unknown"))
                  (or tag-sha-raw "unknown")))
            (define rel-data (gh-api-json (format "releases/tags/~a" tag)))
@@ -503,6 +527,21 @@
            "move: behavior ~a must name a destination test present in the after inventory and a non-empty required gate + owner"
            (hash-ref m 'behavior_id)))))]))
 
+;; v1.03.09 Phase 6: jsexpr->string rejects symbols as JSON values. Verdicts
+;; such as 'ci_no_runs and 'no_release_run must be serialized as strings so
+;; --json stays parseable before publication.
+(define (json-safe value)
+  (cond
+    [(symbol? value) (symbol->string value)]
+    [(hash? value)
+     (for/hash ([(k v) (in-hash value)])
+       (values k (json-safe v)))]
+    [(list? value) (map json-safe value)]
+    [else value]))
+
+(define (json-print value)
+  (printf "~a~n" (jsexpr->string (json-safe value))))
+
 (define (main)
   (unless milestone-number
     (printf
@@ -564,21 +603,19 @@
                                (>= (length r) 4)
                                (hash? (list-ref r 3))))
          (list-ref r 3)))
-     (printf "~a~n"
-             (jsexpr->string
-              (hasheq 'milestone
-                      milestone-number
-                      'checks
-                      (for/list ([r (in-list results)])
-                        (hasheq 'name (car r) 'pass (cadr r) 'detail (caddr r)))
-                      'release_info
-                      (or release-info (hasheq 'release (hasheq 'exists #f)))
-                      'workflow_info
-                      (or workflow-info (hasheq 'workflow (hasheq 'verdict 'no_release_run)))
-                      'ci_info
-                      (or ci-info (hasheq 'ci (hasheq 'verdict 'ci_no_runs)))
-                      'traceability_info
-                      (or traceability-info (hasheq 'traceability (hasheq 'pass #f))))))]
+     (json-print (hasheq 'milestone
+                         milestone-number
+                         'checks
+                         (for/list ([r (in-list results)])
+                           (hasheq 'name (car r) 'pass (cadr r) 'detail (caddr r)))
+                         'release_info
+                         (or release-info (hasheq 'release (hasheq 'exists #f)))
+                         'workflow_info
+                         (or workflow-info (hasheq 'workflow (hasheq 'verdict 'no_release_run)))
+                         'ci_info
+                         (or ci-info (hasheq 'ci (hasheq 'verdict 'ci_no_runs)))
+                         'traceability_info
+                         (or traceability-info (hasheq 'traceability (hasheq 'pass #f)))))]
     [else
      (printf "=== Milestone #~a Gate Check ===~n~n" milestone-number)
      (for ([r (in-list results)])

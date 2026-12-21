@@ -207,7 +207,7 @@
   (check-equal? (failure-outcome "network error") 'infrastructure-failure)
   (check-equal? (failure-outcome "opaque") 'invalid-experimental-evidence))
 
-;; v1.03.09 W3: the historical manifest is a byte-identical in-checkout fixture.
+;; W3 (current release): the historical manifest is a byte-identical in-checkout fixture.
 (define-runtime-path here ".")
 (define fixture-manifest (build-path here "fixtures" "v10307-stage-a" "STAGE-A-MANIFEST.json"))
 

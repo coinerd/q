@@ -1,4 +1,4 @@
-<!-- verified-against: 1.03.08 --># Extension Development Guide
+<!-- verified-against: 1.03.09 --># Extension Development Guide
 
 This guide walks you through creating, testing, and activating a custom
 extension for q.

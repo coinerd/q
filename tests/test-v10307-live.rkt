@@ -27,7 +27,7 @@
                   provision-campaign!)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-live-authorization))
 
-;; v1.03.09 W3: historical, expired, redacted Stage A records are shipped as
+;; W3 (current release): historical, expired, redacted Stage A records are shipped as
 ;; byte-identical fixtures inside the checkout. No test walks outside the
 ;; checkout into .planning/, and no live credential or marker is consumed.
 (define-runtime-path here ".")
