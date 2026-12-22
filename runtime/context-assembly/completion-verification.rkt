@@ -40,6 +40,21 @@
   (and (exact-nonnegative-integer? attempts)
        (> attempts (current-completion-verification-max-attempts))))
 
+;; Invalid metadata is never normalized into a pass: negative, fractional,
+;; string or otherwise non-integer attempt counts and unknown result values
+;; are all classified as unavailable when the gate is enabled.
+(define (valid-verification-attempts? v)
+  (exact-nonnegative-integer? v))
+
+(define (verification-result-symbol v)
+  (cond
+    [(and (symbol? v) (memq v '(pass fail unavailable))) v]
+    [(and (string? v) (member v '("pass" "fail" "unavailable"))) (string->symbol v)]
+    [else #f]))
+
+(define (invalid-verification-result? v)
+  (and v (not (verification-result-symbol v))))
+
 ;; Evidence is a hash:
 ;;   'claimed?  — the model asserted completion (a claim is never proof)
 ;;   'result    — 'pass | 'fail | 'unavailable | #f (missing)
@@ -50,9 +65,12 @@
 (define (classify-completion-verification evidence)
   (unless (hash? evidence)
     (raise-argument-error 'classify-completion-verification "hash?" evidence))
-  (define result (hash-ref evidence 'result #f))
+  (define raw-result (hash-ref evidence 'result #f))
+  (define result (verification-result-symbol raw-result))
   (define attempts (hash-ref evidence 'attempts 0))
   (cond
+    [(not (valid-verification-attempts? attempts)) 'verification-unavailable]
+    [(invalid-verification-result? raw-result) 'verification-unavailable]
     [(verification-budget-exhausted? attempts) 'verification-unavailable]
     [(eq? result 'pass) 'independently-verified]
     [(eq? result 'fail) 'verification-failed]

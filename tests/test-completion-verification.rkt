@@ -131,5 +131,65 @@
       (check-false (tool-result-is-error? r))
       (check-false (hash-has-key? (result-details r) '_completion-verification)))))
 
+;; Follow-up hardening: invalid verification metadata must never be promoted
+;; to an independent pass when the opt-in gate is enabled.
+(define metadata-hardening-tests
+  (test-suite "completion verification metadata hardening"
+
+    (test-case "malformed or negative attempts never verify a pass"
+      (for ([bad (list -1 -10 1.5 "2" 'two (vector 0) #t)])
+        (check-equal? (classify-completion-verification (hasheq 'result 'pass 'attempts bad))
+                      'verification-unavailable
+                      (format "attempts value: ~a" bad)))
+      ;; A missing attempts key is still the historical default of zero.
+      (check-equal? (classify-completion-verification (hasheq 'result 'pass))
+                    'independently-verified))
+
+    (test-case "invalid result metadata never verifies"
+      (for ([bad (list 'approved "PASS" 42 #t (list 'pass))])
+        (check-equal? (classify-completion-verification (hasheq 'result bad 'attempts 0))
+                      'verification-unavailable
+                      (format "result value: ~a" bad)))
+      ;; The trusted runtime may deliver a string spelling of a valid result.
+      (check-equal? (classify-completion-verification (hasheq 'result "pass" 'attempts 0))
+                    'independently-verified))
+
+    (test-case "bounded verification semantics are preserved"
+      (parameterize ([current-completion-verification-max-attempts 3])
+        (check-equal? (classify-completion-verification (hasheq 'result 'pass 'attempts 3))
+                      'independently-verified)
+        (check-equal? (classify-completion-verification (hasheq 'result 'pass 'attempts 4))
+                      'verification-unavailable)))
+
+    (test-case "feature-on: negative attempts in trusted metadata are refused"
+      (define ctx
+        (make-exec-context #:session-metadata (hasheq 'completion-verification
+                                                      (hasheq 'result 'pass 'attempts -1))))
+      (define r (with-gate #t (lambda () (set-task-state-handler (completion-args) ctx))))
+      (check-true (tool-result-is-error? r))
+      (check-regexp-match #px"verification-unavailable"
+                          (hash-ref (first (tool-result-content r)) 'text)))
+
+    (test-case "feature-on: invalid result in trusted metadata is refused"
+      (define ctx
+        (make-exec-context #:session-metadata (hasheq 'completion-verification
+                                                      (hasheq 'result "approved" 'attempts 0))))
+      (define r (with-gate #t (lambda () (set-task-state-handler (completion-args) ctx))))
+      (check-true (tool-result-is-error? r))
+      (check-regexp-match #px"verification-unavailable"
+                          (hash-ref (first (tool-result-content r)) 'text)))
+
+    (test-case "feature-off: malformed metadata preserves the historical result shape"
+      (define ctx
+        (make-exec-context #:session-metadata (hasheq 'completion-verification
+                                                      (hasheq 'result "bogus" 'attempts -1))))
+      (define r (with-gate #f (lambda () (set-task-state-handler (completion-args) ctx))))
+      (check-false (tool-result-is-error? r))
+      (check-equal? (hash-ref (result-details r) '_task-state-event) "task-complete")
+      (check-false (hash-has-key? (result-details r) '_completion-verification)))))
+
 (module+ main
-  (exit (run-tests suite 'verbose)))
+  (exit (run-tests (test-suite "completion-verification-all"
+                     suite
+                     metadata-hardening-tests)
+                   'verbose)))

@@ -93,15 +93,22 @@
   (define (report checks retries)
     (define ordered (sort rows < #:key (lambda (r) (hash-ref r 'index))))
     (define labels
-      '(bug-fix feature refactor diagnose parser renderer read-first
+      '(bug-fix feature
+                refactor
+                diagnose
+                parser
+                renderer
+                read-first
                 ;; v1.03.10 W3 (issue #10358): per-subgoal check labels of
                 ;; the three multi-file tasks.
                 interface-change-caller-a
                 interface-change-caller-b
                 interface-change-old-export-removed
+                interface-change-config-dependency
                 interface-change-unrelated-preserved
                 test-fix-defect
                 test-fix-preserved
+                test-fix-test-file-preserved
                 partial-recovery-slug
                 partial-recovery-title-case
                 partial-recovery-word-count))

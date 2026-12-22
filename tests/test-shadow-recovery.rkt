@@ -67,5 +67,49 @@
         (define message (detect-exploration-loop entries))
         (check-false (string-contains? message "different approach"))))))
 
+;; Follow-up hardening: deterministic tie resolution and explicit condition
+;; changes. The default three-argument call keeps its original meaning.
+(define (repeated-pair name arg n)
+  (append* (for/list ([_ (in-range n)])
+             (list (list name arg) (list name arg)))))
+
+(define (repeated-varying-pair name n)
+  (append* (for/list ([i (in-range n)])
+             (define arg (format "~a-~a" name i))
+             (list (list name arg) (list name arg)))))
+
+(define shadow-hardening-tests
+  (test-suite "shadow recovery hardening"
+
+    (test-case "tied name pairs resolve deterministically in either window order"
+      (define alpha (repeated-varying-pair "alpha" 6))
+      (define zeta (repeated-pair "zeta" "fixed" 6))
+      (for ([entries (in-list (list (append alpha zeta) (append zeta alpha)))])
+        (define a (shadow-recovery-assessment entries 6))
+        (check-equal? (hash-ref a 'kind) 'legitimate-changed-conditions)
+        (check-false (shadow-recovery-hint a))))
+
+    (test-case "identical arguments with steady conditions remain ineffective"
+      (define a
+        (shadow-recovery-assessment (same-entry 7 (list "read" "foo")) 6 (make-list 7 "steady")))
+      (check-equal? (hash-ref a 'kind) 'ineffective-equivalent-repeat)
+      (check-regexp-match #px"different approach" (shadow-recovery-hint a)))
+
+    (test-case "identical arguments with changed conditions are not proof of a loop"
+      (define entries (same-entry 7 (list "read" "foo")))
+      (define conditions (append (make-list 4 "before") (make-list 3 "after")))
+      (define a (shadow-recovery-assessment entries 6 conditions))
+      (check-equal? (hash-ref a 'kind) 'legitimate-changed-conditions)
+      (check-false (shadow-recovery-hint a)))
+
+    (test-case "name-only repetition with changed conditions emits no hint"
+      (define conditions (append (make-list 4 "before") (make-list 3 "after")))
+      (define a (shadow-recovery-assessment (same-entry 7 "read") 6 conditions))
+      (check-equal? (hash-ref a 'kind) 'legitimate-changed-conditions)
+      (check-false (shadow-recovery-hint a)))))
+
 (module+ main
-  (exit (run-tests suite 'verbose)))
+  (exit (run-tests (test-suite "shadow-recovery-all"
+                     suite
+                     shadow-hardening-tests)
+                   'verbose)))
