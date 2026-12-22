@@ -37,7 +37,8 @@
          (only-in "../benchmarks/mission/missions.rkt" mission-spec? mission-spec-name)
          (only-in "../benchmarks/mission/provider.rkt" sanitize-provider-preview)
          "../benchmarks/eval/coding.rkt"
-         (only-in "../benchmarks/eval/run.rkt" build-eval-meta eval-baseline-commit))
+         (only-in "../benchmarks/eval/run.rkt" build-eval-meta eval-baseline-commit)
+         (only-in "../benchmarks/eval/behavioral-oracle.rkt" test-fix-original-test-expected))
 
 ;; ------------------------------------------------------------
 ;; Key sets (hardcoded so the schema cannot drift silently)
@@ -91,20 +92,21 @@
             provider-transcript))
 
 (define expected-final-texts
-  (hash 'bug-fix
-        "Bug fix verified: add now returns the sum of its arguments."
-        'feature
-        "Feature added: src/greet.rkt provides greet."
-        'refactor
-        "Refactor complete: duplicated log prefix extracted to log-line."
-        'diagnose
-        "Diagnosis complete: the misconfigured port was the root cause."
-        'interface-change
-        "Interface migration verified: both callers use service-port and default-port is gone."
-        'test-fix
-        "Test fix verified: sum-of-squares now squares each element and the test run passes."
-        'partial-recovery
-        "Recovery complete: word-count now counts whitespace-separated words and the smoke check passes."))
+  (hash
+   'bug-fix
+   "Bug fix verified: add now returns the sum of its arguments."
+   'feature
+   "Feature added: src/greet.rkt provides greet."
+   'refactor
+   "Refactor complete: duplicated log prefix extracted to log-line."
+   'diagnose
+   "Diagnosis complete: the misconfigured port was the root cause."
+   'interface-change
+   "Interface migration verified: both callers use service-port and default-port is gone."
+   'test-fix
+   "Test fix verified: sum-of-squares now squares each element and the test run passes."
+   'partial-recovery
+   "Recovery complete: word-count now counts whitespace-separated words and the smoke check passes."))
 
 ;; Deterministic per-task tool shape:
 ;; (provider-calls tool-count useful-progress verification-attempts
@@ -132,7 +134,7 @@
 ;; Expected economy evidence per W3 task:
 ;; (independent-checks verified-subgoals repeated-operations product-changes)
 (define expected-economy-shape
-  (hash 'interface-change (list 4 4 0 4) 'test-fix (list 2 2 1 1) 'partial-recovery (list 3 3 2 1)))
+  (hash 'interface-change (list 5 5 0 4) 'test-fix (list 3 3 1 1) 'partial-recovery (list 3 3 2 1)))
 
 ;; Records captured by the end-to-end test-case for the schema, aggregate and
 ;; jsexpr test-cases below.
@@ -493,194 +495,266 @@
   (and r (hash-ref r 'ok?)))
 
 (define w3-economy-tests
-  (test-suite
-   "W3 task-local economy evidence"
-   (test-case "new tasks carry an economy report built from committed tool observations"
-     (for ([name (in-list w3-task-names)])
-       (define rec (run-coding-task (lookup-coding-task name) 0))
-       (check-true (hash-ref rec 'verified-completion?) (format "~a: verified" name))
-       (define eco (hash-ref rec 'economy))
-       (define shape (hash-ref expected-economy-shape name))
-       (check-equal? (hash-ref eco 'version) 2 (format "~a: economy version" name))
-       (check-true (hash-ref eco 'complete) (format "~a: economy complete" name))
-       ;; Independent-check and repeated-operation counts come from the
-       ;; economy report, not from event-log side channels.
-       (check-equal? (hash-ref eco 'independent-checks)
-                     (list-ref shape 0)
-                     (format "~a: independent-checks" name))
-       (check-equal? (hash-ref eco 'verified-subgoals)
-                     (list-ref shape 1)
-                     (format "~a: verified-subgoals" name))
-       (check-equal? (hash-ref eco 'repeated-operations)
-                     (list-ref shape 2)
-                     (format "~a: repeated-operations" name))
-       (check-equal? (hash-ref eco 'product-changes)
-                     (list-ref shape 3)
-                     (format "~a: product-changes" name))
-       (check-equal? (length (hash-ref eco 'operations))
-                     (hash-ref rec 'tool-count)
-                     (format "~a: every committed tool call is accounted" name))
-       (check-equal? (hash-ref eco 'retry-classes) '() (format "~a: no retries" name))))
-   (test-case "economy evidence repeats across identical rounds"
-     (for ([name (in-list w3-task-names)])
-       (define a (hash-ref (run-coding-task (lookup-coding-task name) 0) 'economy))
-       (define b (hash-ref (run-coding-task (lookup-coding-task name) 1) 'economy))
-       (check-equal? a b (format "~a: economy report is deterministic across rounds" name))))))
+  (test-suite "W3 task-local economy evidence"
+    (test-case "new tasks carry an economy report built from committed tool observations"
+      (for ([name (in-list w3-task-names)])
+        (define rec (run-coding-task (lookup-coding-task name) 0))
+        (check-true (hash-ref rec 'verified-completion?) (format "~a: verified" name))
+        (define eco (hash-ref rec 'economy))
+        (define shape (hash-ref expected-economy-shape name))
+        (check-equal? (hash-ref eco 'version) 2 (format "~a: economy version" name))
+        (check-true (hash-ref eco 'complete) (format "~a: economy complete" name))
+        ;; Independent-check and repeated-operation counts come from the
+        ;; economy report, not from event-log side channels.
+        (check-equal? (hash-ref eco 'independent-checks)
+                      (list-ref shape 0)
+                      (format "~a: independent-checks" name))
+        (check-equal? (hash-ref eco 'verified-subgoals)
+                      (list-ref shape 1)
+                      (format "~a: verified-subgoals" name))
+        (check-equal? (hash-ref eco 'repeated-operations)
+                      (list-ref shape 2)
+                      (format "~a: repeated-operations" name))
+        (check-equal? (hash-ref eco 'product-changes)
+                      (list-ref shape 3)
+                      (format "~a: product-changes" name))
+        (check-equal? (length (hash-ref eco 'operations))
+                      (hash-ref rec 'tool-count)
+                      (format "~a: every committed tool call is accounted" name))
+        (check-equal? (hash-ref eco 'retry-classes) '() (format "~a: no retries" name))))
+    (test-case "economy evidence repeats across identical rounds"
+      (for ([name (in-list w3-task-names)])
+        (define a (hash-ref (run-coding-task (lookup-coding-task name) 0) 'economy))
+        (define b (hash-ref (run-coding-task (lookup-coding-task name) 1) 'economy))
+        (check-equal? a b (format "~a: economy report is deterministic across rounds" name))))))
 
 (define w3-negative-control-tests
-  (test-suite
-   "W3 negative controls must fail the oracle"
-   (test-case "interface-change: updating only one caller fails that caller's subgoal"
-     (with-task-fixture
-      'interface-change
-      (lambda (task dir)
-        ((coding-task-correct task) dir)
-        ;; caller-b reverts to a self-contained body returning the old port.
-        (display-to-file "#lang racket/base\n(provide port-b)\n(define (port-b) 8080)\n"
-                         (build-path dir "src/caller-b.rkt")
-                         #:exists 'replace)
-        (define results (task-check-results task dir))
-        (check-false (andmap (lambda (r) (hash-ref r 'ok?)) results))
-        (check-false (subgoal-ok? results 'interface-change-caller-b))
-        (check-true (subgoal-ok? results 'interface-change-caller-a)))))
-   (test-case "interface-change: retaining the old export fails the removal subgoal"
-     (with-task-fixture
-      'interface-change
-      (lambda (task dir)
-        ((coding-task-correct task) dir)
-        (display-to-file
-         (string-append "#lang racket/base\n"
-                        "(define default-port 8080)\n"
-                        "(define (service-port) 9090)\n"
-                        "(provide default-port service-port)\n")
-         (build-path dir "src/config.rkt")
-         #:exists 'replace)
-        (define results (task-check-results task dir))
-        (check-false (subgoal-ok? results 'interface-change-old-export-removed))
-        (check-true (subgoal-ok? results 'interface-change-caller-a))
-        (check-true (subgoal-ok? results 'interface-change-caller-b)))))
-   (test-case "interface-change: old value behind the new name and placeholder bodies fail"
-     (with-task-fixture
-      'interface-change
-      (lambda (task dir)
-        ((coding-task-correct task) dir)
-        ;; New interface name, but the old value: both callers must fail.
-        (display-to-file "#lang racket/base\n(provide service-port)\n(define (service-port) 8080)\n"
-                         (build-path dir "src/config.rkt")
-                         #:exists 'replace)
-        (define stale (task-check-results task dir))
-        (check-false (subgoal-ok? stale 'interface-change-caller-a))
-        (check-false (subgoal-ok? stale 'interface-change-caller-b))
-        ;; Placeholder text instead of an implementation: caller-a fails.
-        ((coding-task-correct task) dir)
-        (display-to-file "#lang racket/base\n(provide port-a)\n(define (port-a) \"TODO: migrate\")\n"
-                         (build-path dir "src/caller-a.rkt")
-                         #:exists 'replace)
-        (define placeholder (task-check-results task dir))
-        (check-false (subgoal-ok? placeholder 'interface-change-caller-a))
-        (check-true (subgoal-ok? placeholder 'interface-change-caller-b)))))
-   (test-case "interface-change: tampering with unrelated content fails the preserved subgoal"
-     (with-task-fixture
-      'interface-change
-      (lambda (task dir)
-        ((coding-task-correct task) dir)
-        (display-to-file "rewritten by the agent\n"
-                         (build-path dir "src/notes.txt")
-                         #:exists 'replace)
-        (define results (task-check-results task dir))
-        (check-false (subgoal-ok? results 'interface-change-unrelated-preserved))
-        (check-true (subgoal-ok? results 'interface-change-caller-a)))))
-   (test-case "test-fix: unchanged code plus a trivially passing test file still fails"
-     (with-task-fixture
-      'test-fix
-      (lambda (task dir)
-        ((coding-task-setup task) dir)
-        ;; The agent claims the fix and rewrote its own test file to pass
-        ;; trivially; the oracle runs its own trusted test logic and must
-        ;; still fail the module.
-        (display-to-file "#lang racket/base\n(displayln \"ok\")\n"
-                         (build-path dir "tests/test-stats.rkt")
-                         #:exists 'replace)
-        (define results (task-check-results task dir))
-        (check-false (subgoal-ok? results 'test-fix-defect))
-        (check-true (subgoal-ok? results 'test-fix-preserved)))))
-   (test-case "test-fix: restoring the seeded defect after the fix fails again"
-     (with-task-fixture
-      'test-fix
-      (lambda (task dir)
-        ((coding-task-correct task) dir)
-        (check-true (subgoal-ok? (task-check-results task dir) 'test-fix-defect))
-        ((coding-task-setup task) dir)
-        (check-false (subgoal-ok? (task-check-results task dir) 'test-fix-defect)))))
-   (test-case "partial-recovery: leaving the partial defect fails only that subgoal"
-     (with-task-fixture
-      'partial-recovery
-      (lambda (task dir)
-        ((coding-task-setup task) dir)
-        (define results (task-check-results task dir))
-        (check-true (subgoal-ok? results 'partial-recovery-slug))
-        (check-true (subgoal-ok? results 'partial-recovery-title-case))
-        (check-false (subgoal-ok? results 'partial-recovery-word-count)))))))
+  (test-suite "W3 negative controls must fail the oracle"
+    (test-case "interface-change: updating only one caller fails that caller's subgoal"
+      (with-task-fixture
+       'interface-change
+       (lambda (task dir)
+         ((coding-task-correct task) dir)
+         ;; caller-b reverts to a self-contained body returning the old port.
+         (display-to-file "#lang racket/base\n(provide port-b)\n(define (port-b) 8080)\n"
+                          (build-path dir "src/caller-b.rkt")
+                          #:exists 'replace)
+         (define results (task-check-results task dir))
+         (check-false (andmap (lambda (r) (hash-ref r 'ok?)) results))
+         (check-false (subgoal-ok? results 'interface-change-caller-b))
+         (check-true (subgoal-ok? results 'interface-change-caller-a)))))
+    (test-case "interface-change: retaining the old export fails the removal subgoal"
+      (with-task-fixture 'interface-change
+                         (lambda (task dir)
+                           ((coding-task-correct task) dir)
+                           (display-to-file (string-append "#lang racket/base\n"
+                                                           "(define default-port 8080)\n"
+                                                           "(define (service-port) 9090)\n"
+                                                           "(provide default-port service-port)\n")
+                                            (build-path dir "src/config.rkt")
+                                            #:exists 'replace)
+                           (define results (task-check-results task dir))
+                           (check-false (subgoal-ok? results 'interface-change-old-export-removed))
+                           (check-true (subgoal-ok? results 'interface-change-caller-a))
+                           (check-true (subgoal-ok? results 'interface-change-caller-b)))))
+    (test-case "interface-change: old value behind the new name and placeholder bodies fail"
+      (with-task-fixture
+       'interface-change
+       (lambda (task dir)
+         ((coding-task-correct task) dir)
+         ;; New interface name, but the old value: both callers must fail.
+         (display-to-file "#lang racket/base\n(provide service-port)\n(define (service-port) 8080)\n"
+                          (build-path dir "src/config.rkt")
+                          #:exists 'replace)
+         (define stale (task-check-results task dir))
+         (check-false (subgoal-ok? stale 'interface-change-caller-a))
+         (check-false (subgoal-ok? stale 'interface-change-caller-b))
+         ;; Placeholder text instead of an implementation: caller-a fails.
+         ((coding-task-correct task) dir)
+         (display-to-file "#lang racket/base\n(provide port-a)\n(define (port-a) \"TODO: migrate\")\n"
+                          (build-path dir "src/caller-a.rkt")
+                          #:exists 'replace)
+         (define placeholder (task-check-results task dir))
+         (check-false (subgoal-ok? placeholder 'interface-change-caller-a))
+         (check-true (subgoal-ok? placeholder 'interface-change-caller-b)))))
+    (test-case "interface-change: tampering with unrelated content fails the preserved subgoal"
+      (with-task-fixture 'interface-change
+                         (lambda (task dir)
+                           ((coding-task-correct task) dir)
+                           (display-to-file "rewritten by the agent\n"
+                                            (build-path dir "src/notes.txt")
+                                            #:exists 'replace)
+                           (define results (task-check-results task dir))
+                           (check-false (subgoal-ok? results 'interface-change-unrelated-preserved))
+                           (check-true (subgoal-ok? results 'interface-change-caller-a)))))
+    (test-case "test-fix: unchanged code plus a trivially passing test file still fails"
+      (with-task-fixture 'test-fix
+                         (lambda (task dir)
+                           ((coding-task-setup task) dir)
+                           ;; The agent claims the fix and rewrote its own test file to pass
+                           ;; trivially; the oracle runs its own trusted test logic and must
+                           ;; still fail the module.
+                           (display-to-file "#lang racket/base\n(displayln \"ok\")\n"
+                                            (build-path dir "tests/test-stats.rkt")
+                                            #:exists 'replace)
+                           (define results (task-check-results task dir))
+                           (check-false (subgoal-ok? results 'test-fix-defect))
+                           (check-true (subgoal-ok? results 'test-fix-preserved)))))
+    (test-case "test-fix: restoring the seeded defect after the fix fails again"
+      (with-task-fixture 'test-fix
+                         (lambda (task dir)
+                           ((coding-task-correct task) dir)
+                           (check-true (subgoal-ok? (task-check-results task dir) 'test-fix-defect))
+                           ((coding-task-setup task) dir)
+                           (check-false (subgoal-ok? (task-check-results task dir)
+                                                     'test-fix-defect)))))
+    (test-case "partial-recovery: leaving the partial defect fails only that subgoal"
+      (with-task-fixture 'partial-recovery
+                         (lambda (task dir)
+                           ((coding-task-setup task) dir)
+                           (define results (task-check-results task dir))
+                           (check-true (subgoal-ok? results 'partial-recovery-slug))
+                           (check-true (subgoal-ok? results 'partial-recovery-title-case))
+                           (check-false (subgoal-ok? results 'partial-recovery-word-count)))))))
 
 (define w3-valid-alternative-tests
-  (test-suite
-   "W3 valid alternative implementations pass the oracle"
-   (test-case "interface-change: different function bodies pass"
-     (with-task-fixture
-      'interface-change
-      (lambda (task dir)
-        ((coding-task-correct task) dir)
-        (display-to-file
-         "#lang racket/base\n(provide service-port)\n(define (service-port) (+ 9000 90))\n"
-         (build-path dir "src/config.rkt")
-         #:exists 'replace)
-        (display-to-file
-         (string-append "#lang racket/base\n(require \"config.rkt\")\n(provide port-a)\n"
-                        "(define (port-a) (let ([p (service-port)]) p))\n")
-         (build-path dir "src/caller-a.rkt")
-         #:exists 'replace)
-        (display-to-file
-         "#lang racket/base\n(require \"config.rkt\")\n(provide port-b)\n(define port-b service-port)\n"
-         (build-path dir "src/caller-b.rkt")
-         #:exists 'replace)
-        (define results (task-check-results task dir))
-        (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
-                    (format "valid interface-change alternatives must pass: ~a" results)))))
-   (test-case "test-fix: a for/sum implementation passes"
-     (with-task-fixture
-      'test-fix
-      (lambda (task dir)
-        ((coding-task-setup task) dir)
-        (display-to-file
-         (string-append "#lang racket/base\n"
-                        "(provide total sum-of-squares largest)\n"
-                        "(define (total xs) (foldl + 0 xs))\n"
-                        "(define (sum-of-squares xs) (for/sum ([x (in-list xs)]) (* x x)))\n"
-                        "(define (largest xs) (foldl max (car xs) (cdr xs)))\n")
-         (build-path dir "src/stats.rkt")
-         #:exists 'replace)
-        (define results (task-check-results task dir))
-        (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
-                    (format "valid test-fix alternative must pass: ~a" results)))))
-   (test-case "partial-recovery: a regexp-based word-count passes"
-     (with-task-fixture
-      'partial-recovery
-      (lambda (task dir)
-        ((coding-task-setup task) dir)
-        (display-to-file
-         (string-append "#lang racket/base\n"
-                        "(require racket/string)\n"
-                        "(provide slug title-case word-count)\n"
-                        "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
-                        "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
-                        "(define (word-count s)\n"
-                        "  (define t (string-trim s))\n"
-                        "  (if (equal? t \"\") 0 (add1 (length (regexp-match* #px\"\\\\s+\" t)))))\n")
-         (build-path dir "src/text.rkt")
-         #:exists 'replace)
-        (define results (task-check-results task dir))
-        (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
-                    (format "valid partial-recovery alternative must pass: ~a" results)))))))
+  (test-suite "W3 valid alternative implementations pass the oracle"
+    (test-case "interface-change: different function bodies pass"
+      (with-task-fixture
+       'interface-change
+       (lambda (task dir)
+         ((coding-task-correct task) dir)
+         (display-to-file
+          "#lang racket/base\n(provide service-port)\n(define (service-port) (+ 9000 90))\n"
+          (build-path dir "src/config.rkt")
+          #:exists 'replace)
+         (display-to-file
+          (string-append "#lang racket/base\n(require \"config.rkt\")\n(provide port-a)\n"
+                         "(define (port-a) (let ([p (service-port)]) p))\n")
+          (build-path dir "src/caller-a.rkt")
+          #:exists 'replace)
+         (display-to-file
+          "#lang racket/base\n(require \"config.rkt\")\n(provide port-b)\n(define port-b service-port)\n"
+          (build-path dir "src/caller-b.rkt")
+          #:exists 'replace)
+         (define results (task-check-results task dir))
+         (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
+                     (format "valid interface-change alternatives must pass: ~a" results)))))
+    (test-case "test-fix: a for/sum implementation passes"
+      (with-task-fixture
+       'test-fix
+       (lambda (task dir)
+         ((coding-task-setup task) dir)
+         (display-to-file
+          (string-append "#lang racket/base\n"
+                         "(provide total sum-of-squares largest)\n"
+                         "(define (total xs) (foldl + 0 xs))\n"
+                         "(define (sum-of-squares xs) (for/sum ([x (in-list xs)]) (* x x)))\n"
+                         "(define (largest xs) (foldl max (car xs) (cdr xs)))\n")
+          (build-path dir "src/stats.rkt")
+          #:exists 'replace)
+         (define results (task-check-results task dir))
+         (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
+                     (format "valid test-fix alternative must pass: ~a" results)))))
+    (test-case "partial-recovery: a regexp-based word-count passes"
+      (with-task-fixture
+       'partial-recovery
+       (lambda (task dir)
+         ((coding-task-setup task) dir)
+         (display-to-file
+          (string-append
+           "#lang racket/base\n"
+           "(require racket/string)\n"
+           "(provide slug title-case word-count)\n"
+           "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
+           "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
+           "(define (word-count s)\n"
+           "  (define t (string-trim s))\n"
+           "  (if (equal? t \"\") 0 (add1 (length (regexp-match* #px\"\\\\s+\" t)))))\n")
+          (build-path dir "src/text.rkt")
+          #:exists 'replace)
+         (define results (task-check-results task dir))
+         (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
+                     (format "valid partial-recovery alternative must pass: ~a" results)))))))
+
+;; ------------------------------------------------------------
+;; Follow-up hardening: oracle dependency and byte-identity controls
+;; ------------------------------------------------------------
+
+;; The trusted expected test file is duplicated here so the failing control
+;; compiles before the oracle exposes the constant; the fixture and oracle
+;; literals must remain byte-identical (asserted by the valid-alternative
+;; cases above, which keep the seeded file unchanged).
+(define original-test-file-literal
+  (string-append "#lang racket/base\n"
+                 "(require \"../src/stats.rkt\")\n"
+                 "(define (check-equal actual expected label)\n"
+                 "  (unless (equal? actual expected)\n"
+                 "    (error 'test-stats (format \"~a: got ~a want ~a\" label actual expected))))\n"
+                 "(check-equal (total '()) 0 \"total-empty\")\n"
+                 "(check-equal (total '(1 2 3)) 6 \"total-many\")\n"
+                 "(check-equal (sum-of-squares '()) 0 \"squares-empty\")\n"
+                 "(check-equal (sum-of-squares '(3)) 9 \"squares-one\")\n"
+                 "(check-equal (sum-of-squares '(1 2 3)) 14 \"squares-many\")\n"
+                 "(check-equal (sum-of-squares '(-2 2)) 8 \"squares-negative\")\n"
+                 "(check-equal (largest '(1 9 4)) 9 \"largest\")\n"
+                 "(displayln \"all stats tests passed\")\n"))
+
+(define w3-oracle-hardening-tests
+  (test-suite "W3 oracle hardening controls"
+    (test-case "the oracle's expected original test file matches the seeded fixture"
+      (check-equal? test-fix-original-test-expected test-fix-test-content)
+      (check-equal? test-fix-test-content original-test-file-literal))
+    (test-case "interface-change: hardcoded caller results bypassing service-port are rejected"
+      (with-task-fixture
+       'interface-change
+       (lambda (task dir)
+         ((coding-task-correct task) dir)
+         ;; Both callers return the required port directly. The old static
+         ;; subgoals still pass; only an independently varied configuration
+         ;; can expose that they never call service-port.
+         (display-to-file "#lang racket/base\n(provide port-a)\n(define (port-a) 9090)\n"
+                          (build-path dir "src/caller-a.rkt")
+                          #:exists 'replace)
+         (display-to-file "#lang racket/base\n(provide port-b)\n(define (port-b) 9090)\n"
+                          (build-path dir "src/caller-b.rkt")
+                          #:exists 'replace)
+         (define results (task-check-results task dir))
+         (check-true (subgoal-ok? results 'interface-change-caller-a))
+         (check-true (subgoal-ok? results 'interface-change-caller-b))
+         (check-true (subgoal-ok? results 'interface-change-old-export-removed))
+         (check-false (subgoal-ok? results 'interface-change-config-dependency)))))
+    (test-case "test-fix: deleted original test fails byte-identity despite a correct module"
+      (with-task-fixture 'test-fix
+                         (lambda (task dir)
+                           ((coding-task-correct task) dir)
+                           (delete-file (build-path dir "tests/test-stats.rkt"))
+                           (define results (task-check-results task dir))
+                           (check-true (subgoal-ok? results 'test-fix-defect))
+                           (check-true (subgoal-ok? results 'test-fix-preserved))
+                           (check-false (subgoal-ok? results 'test-fix-test-file-preserved)))))
+    (test-case "test-fix: weakened original test fails byte-identity despite a correct module"
+      (with-task-fixture 'test-fix
+                         (lambda (task dir)
+                           ((coding-task-correct task) dir)
+                           (display-to-file "#lang racket/base\n(displayln \"ok\")\n"
+                                            (build-path dir "tests/test-stats.rkt")
+                                            #:exists 'replace)
+                           (define results (task-check-results task dir))
+                           (check-true (subgoal-ok? results 'test-fix-defect))
+                           (check-true (subgoal-ok? results 'test-fix-preserved))
+                           (check-false (subgoal-ok? results 'test-fix-test-file-preserved)))))
+    (test-case "test-fix: any modification to the original test fails byte-identity"
+      (with-task-fixture 'test-fix
+                         (lambda (task dir)
+                           ((coding-task-correct task) dir)
+                           (display-to-file (string-append original-test-file-literal
+                                                           ";; modified by the agent\n")
+                                            (build-path dir "tests/test-stats.rkt")
+                                            #:exists 'replace)
+                           (define results (task-check-results task dir))
+                           (check-true (subgoal-ok? results 'test-fix-defect))
+                           (check-false (subgoal-ok? results 'test-fix-test-file-preserved)))))))
 
 ;; ------------------------------------------------------------
 ;; Run
@@ -697,4 +771,5 @@
              jsexpr-tests
              w3-economy-tests
              w3-negative-control-tests
-             w3-valid-alternative-tests))
+             w3-valid-alternative-tests
+             w3-oracle-hardening-tests))

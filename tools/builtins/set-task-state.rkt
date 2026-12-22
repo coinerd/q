@@ -105,15 +105,13 @@
                               'completion-verification
                               (hash-ref metadata "completion-verification" #f))])
              (and (hash? v) v)))))
-  (define verification-result
-    (let ([v (and trusted-evidence (hash-ref trusted-evidence 'result #f))])
-      (cond
-        [(memq v '(pass fail unavailable)) v]
-        [(and (string? v) (member v '("pass" "fail" "unavailable"))) (string->symbol v)]
-        [else #f])))
+  ;; Pass the raw trusted metadata through: the gate classifies malformed
+  ;; values as unavailable instead of silently normalizing them into a pass.
+  (define verification-result (and trusted-evidence (hash-ref trusted-evidence 'result #f)))
   (define verification-attempts
-    (let ([v (and trusted-evidence (hash-ref trusted-evidence 'attempts 0))])
-      (if (exact-nonnegative-integer? v) v 0)))
+    (if trusted-evidence
+        (hash-ref trusted-evidence 'attempts 0)
+        0))
   (define completion-evidence
     (hasheq 'claimed? completion-event? 'result verification-result 'attempts verification-attempts))
   (cond

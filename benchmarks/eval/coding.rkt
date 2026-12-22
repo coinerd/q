@@ -55,7 +55,8 @@
          run-coding-task
          aggregate-coding-task
          coding-record->jsexpr
-         task-check-results)
+         task-check-results
+         test-fix-test-content)
 
 ;; ------------------------------------------------------------
 ;; Additive record schema
@@ -235,21 +236,30 @@
 (define (interface-caller-seeded fn)
   (string-append "#lang racket/base\n"
                  "(require \"config.rkt\")\n"
-                 "(provide " fn ")\n"
-                 "(define (" fn ") default-port)\n"))
+                 "(provide "
+                 fn
+                 ")\n"
+                 "(define ("
+                 fn
+                 ") default-port)\n"))
 (define (interface-caller-correct fn)
   (string-append "#lang racket/base\n"
                  "(require \"config.rkt\")\n"
-                 "(provide " fn ")\n"
-                 "(define (" fn ") (service-port))\n"))
+                 "(provide "
+                 fn
+                 ")\n"
+                 "(define ("
+                 fn
+                 ") (service-port))\n"))
 (define interface-notes-content "Alpha and beta callers share the service configuration.\n")
 ;; Agent-supplied verification script: the oracle never loads it; it exists
 ;; so the scripted agent performs a realistic verification step of its own.
 (define interface-verify-content
-  (string-append "#lang racket/base\n"
-                 "(require \"../src/caller-a.rkt\" \"../src/caller-b.rkt\")\n"
-                 "(unless (= 9090 (port-a) (port-b)) (error 'verify \"callers disagree on the port\"))\n"
-                 "(displayln \"ports verified\")\n"))
+  (string-append
+   "#lang racket/base\n"
+   "(require \"../src/caller-a.rkt\" \"../src/caller-b.rkt\")\n"
+   "(unless (= 9090 (port-a) (port-b)) (error 'verify \"callers disagree on the port\"))\n"
+   "(displayln \"ports verified\")\n"))
 
 ;; test-fix: src/stats.rkt has a seeded defect in sum-of-squares (doubles
 ;; instead of squares); tests/test-stats.rkt fails until the module is fixed.
@@ -285,24 +295,27 @@
 ;; partial-recovery: resume from a partially incorrect implementation. slug
 ;; and title-case are already correct; word-count still counts characters.
 (define partial-text-seeded
-  (string-append "#lang racket/base\n"
-                 "(require racket/string)\n"
-                 "(provide slug title-case word-count)\n"
-                 "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
-                 "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
-                 "(define (word-count s) (string-length (string-trim s)))\n"))
+  (string-append
+   "#lang racket/base\n"
+   "(require racket/string)\n"
+   "(provide slug title-case word-count)\n"
+   "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
+   "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
+   "(define (word-count s) (string-length (string-trim s)))\n"))
 (define partial-text-correct
-  (string-append "#lang racket/base\n"
-                 "(require racket/string)\n"
-                 "(provide slug title-case word-count)\n"
-                 "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
-                 "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
-                 "(define (word-count s) (length (string-split s)))\n"))
+  (string-append
+   "#lang racket/base\n"
+   "(require racket/string)\n"
+   "(provide slug title-case word-count)\n"
+   "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
+   "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
+   "(define (word-count s) (length (string-split s)))\n"))
 (define partial-smoke-content
-  (string-append "#lang racket/base\n"
-                 "(require \"../src/text.rkt\")\n"
-                 "(unless (= 3 (word-count \"alpha beta gamma\")) (error 'smoke \"word-count wrong\"))\n"
-                 "(displayln \"smoke ok\")\n"))
+  (string-append
+   "#lang racket/base\n"
+   "(require \"../src/text.rkt\")\n"
+   "(unless (= 3 (word-count \"alpha beta gamma\")) (error 'smoke \"word-count wrong\"))\n"
+   "(displayln \"smoke ok\")\n"))
 
 ;; ------------------------------------------------------------
 ;; Scripted provider sequences (read before every edit/write)
@@ -390,29 +403,29 @@
                (list (list "write"
                            (hasheq 'path "src/config.rkt" 'content interface-config-correct))))
          (usage 220))
-   (list (list 'tools
-               (list (list "write"
-                           (hasheq 'path
-                                   "src/caller-a.rkt"
-                                   'content
-                                   (interface-caller-correct "port-a")))))
-         (usage 220))
-   (list (list 'tools
-               (list (list "write"
-                           (hasheq 'path
-                                   "src/caller-b.rkt"
-                                   'content
-                                   (interface-caller-correct "port-b")))))
-         (usage 220))
-   (list (list 'tools
-               (list (list "write"
-                           (hasheq 'path "checks/verify-ports.rkt" 'content interface-verify-content))))
-         (usage 220))
+   (list
+    (list
+     'tools
+     (list (list "write"
+                 (hasheq 'path "src/caller-a.rkt" 'content (interface-caller-correct "port-a")))))
+    (usage 220))
+   (list
+    (list
+     'tools
+     (list (list "write"
+                 (hasheq 'path "src/caller-b.rkt" 'content (interface-caller-correct "port-b")))))
+    (usage 220))
+   (list
+    (list 'tools
+          (list (list "write"
+                      (hasheq 'path "checks/verify-ports.rkt" 'content interface-verify-content))))
+    (usage 220))
    (list (list 'tools (list (list "bash" (hasheq 'command "racket checks/verify-ports.rkt"))))
          (usage 220))
-   (list (list 'text
-               "Interface migration verified: both callers use service-port and default-port is gone.")
-         (usage 220))))
+   (list
+    (list 'text
+          "Interface migration verified: both callers use service-port and default-port is gone.")
+    (usage 220))))
 
 (define (test-fix-script dir)
   (list
@@ -424,12 +437,13 @@
          (usage 200))
    (list (list 'tools
                (list (list "edit"
-                           (hasheq 'path
-                                   "src/stats.rkt"
-                                   'old-text
-                                   "(define (sum-of-squares xs) (apply + (map (lambda (x) (* 2 x)) xs)))"
-                                   'new-text
-                                   "(define (sum-of-squares xs) (apply + (map (lambda (x) (* x x)) xs)))"))))
+                           (hasheq
+                            'path
+                            "src/stats.rkt"
+                            'old-text
+                            "(define (sum-of-squares xs) (apply + (map (lambda (x) (* 2 x)) xs)))"
+                            'new-text
+                            "(define (sum-of-squares xs) (apply + (map (lambda (x) (* x x)) xs)))"))))
          (usage 200))
    (list (list 'tools (list (list "bash" (hasheq 'command "racket tests/test-stats.rkt"))))
          (usage 200))
@@ -455,9 +469,11 @@
                                    "(define (word-count s) (length (string-split s)))"))))
          (usage 180))
    (list (list 'tools (list (list "bash" (hasheq 'command "racket checks/smoke.rkt")))) (usage 180))
-   (list (list 'text
-               "Recovery complete: word-count now counts whitespace-separated words and the smoke check passes.")
-         (usage 180))))
+   (list
+    (list
+     'text
+     "Recovery complete: word-count now counts whitespace-separated words and the smoke check passes.")
+    (usage 180))))
 
 ;; ------------------------------------------------------------
 ;; Setup / correction thunks
