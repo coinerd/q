@@ -12,7 +12,10 @@
 ;; here calls a provider or executes verification; it only classifies the
 ;; evidence supplied by the caller, so verification cannot loop unboundedly.
 
-(require racket/contract)
+(require racket/contract
+         ;; v1.03.11 W1 (#10365): freshness is checked against the single,
+         ;; content-based workspace-revision identity at decision time.
+         (only-in "../goal/workspace-revision.rkt" current-repo-base-sha current-working-tree-hash))
 
 (provide completion-verification-status?
          completion-verification-statuses
@@ -20,7 +23,10 @@
          current-completion-verification-max-attempts
          classify-completion-verification
          completion-gate-satisfied?
-         verification-budget-exhausted?)
+         verification-budget-exhausted?
+         completion-binding-fields
+         binding-complete?
+         classify-bound-completion-verification)
 
 ;; Four mutually exclusive, independently checkable statuses.
 (define completion-verification-statuses
@@ -77,6 +83,49 @@
     [(eq? result 'unavailable) 'verification-unavailable]
     [(hash-ref evidence 'claimed? #f) 'model-claimed]
     [else 'verification-unavailable]))
+
+;; ------------------------------------------------------------
+;; v1.03.11 W1 (#10365): full binding validation
+;; ------------------------------------------------------------
+;;
+;; A *bound* completion-verification record carries the task/session/turn,
+;; verification scope, check-digest and workspace revision it was produced
+;; on, in addition to result/attempts. Missing, mismatched or stale binding
+;; folds into 'verification-unavailable — never a pass.
+
+(define completion-binding-fields
+  '(task-id session-id turn-id scope base-sha tree-hash check-digest captured-at attempts result))
+
+(define (binding-complete? ev)
+  (and (hash? ev)
+       (for/and ([k (in-list completion-binding-fields)])
+         (hash-has-key? ev k))))
+
+;; Classify a bound evidence record against the runtime-owned `expected`
+;; binding (task-id, session-id, turn-id, scope, check-digest). The workspace
+;; revision fields are re-read from the shared identity at *decision* time so
+;; a recorded pass cannot be replayed after any file in the workspace moves.
+(define (classify-bound-completion-verification ev expected)
+  (cond
+    [(not (and (hash? ev) (hash? expected))) 'verification-unavailable]
+    [(not (binding-complete? ev)) 'verification-unavailable]
+    [(not (for/and ([k (in-list (hash-keys expected))])
+            (equal? (hash-ref ev k #f) (hash-ref expected k))))
+     'verification-unavailable]
+    ;; A missing revision identity is never a valid binding: #f = #f must
+    ;; not fold into a pass when git is unavailable or the workspace is not
+    ;; a repository (fail closed, never vacuously verified).
+    [(not (and (string? (hash-ref ev 'base-sha))
+               (string? (hash-ref ev 'tree-hash))
+               (string? (current-repo-base-sha))
+               (string? (current-working-tree-hash))))
+     'verification-unavailable]
+    [(not (equal? (hash-ref ev 'base-sha) (current-repo-base-sha))) 'verification-unavailable]
+    [(not (equal? (hash-ref ev 'tree-hash) (current-working-tree-hash))) 'verification-unavailable]
+    [(not (exact-nonnegative-integer? (hash-ref ev 'captured-at #f))) 'verification-unavailable]
+    [else
+     (classify-completion-verification
+      (hasheq 'claimed? #t 'result (hash-ref ev 'result) 'attempts (hash-ref ev 'attempts)))]))
 
 ;; Feature-off preserves the historical behavior exactly. Feature-on admits
 ;; only an independent verification pass.

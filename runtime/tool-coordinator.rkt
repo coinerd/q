@@ -34,6 +34,8 @@
                   config-project-dir)
          (only-in "../util/tool/tool-types.rkt" tool-call?)
          (only-in "layer-adapters.rkt" tool-result? tool-registry?)
+         ;; v1.03.11 W2 (#10366): single trusted channel for completion evidence.
+         (only-in "context-assembly/trusted-evidence.rkt" trusted-completion-metadata)
          (only-in "../util/content/content-parts.rkt" make-tool-result-part tool-call-part?)
          (only-in "../util/event/event.rkt" make-event)
          ;; Pure extraction utilities (moved to util/tool/tool-extract.rkt)
@@ -334,43 +336,48 @@
                                       (lambda (hook-point payload)
                                         (and (not (eq? hook-point 'tool-call))
                                              (dispatch-hooks hook-point payload ext-reg))))])
-         (run-tool-batch tool-calls-to-run
-                         reg
-                         #:hook-dispatcher hook-dispatcher-fn
-                         #:exec-context
-                         (make-exec-context
-                          #:working-directory
-                          (or (config-project-dir config) (current-directory) (path-only log-path))
-                          #:cancellation-token token
-                          #:event-publisher
-                          (lambda (event-type payload)
-                            (cond
-                              [(equal? event-type "tool.execution.started")
-                               (define tcid (hash-ref payload 'tool-call-id #f))
-                               (define start-ms
-                                 (hash-ref payload 'start-ms (current-inexact-milliseconds)))
-                               (when tcid
-                                 (hash-set! per-tool-start-ms tcid start-ms))
-                               (emit-typed-event! bus
-                                                  (make-tool-execution-start-event
-                                                   #:session-id session-id
-                                                   #:turn-id #f
-                                                   #:timestamp (current-inexact-milliseconds)
-                                                   #:tool-name (hash-ref payload 'tool-name "unknown")
-                                                   #:tool-call-id (or tcid "unknown")))]
-                              [else (emit-session-event! bus session-id event-type payload)]))
-                          #:runtime-settings (settings-for-tool-execution config)
-                          #:call-id (generate-id)
-                          #:session-metadata
-                          (hasheq 'session-id session-id 'session-index (config-session-index config))
-                          #:permission-config (permission-config-for-execution config perm-cfg)
-                          #:capabilities (capabilities-for-tool-execution config)
-                          ;; W2: one trusted scratch root per agent session. A
-                          ;; session with no allocation sends #f: there is no
-                          ;; process-wide fallback that sanctions the scratch
-                          ;; base directory.
-                          #:scratch-root (and session-id (allocated-session-scratch-root session-id)))
-                         #:parallel? (config-parallel-tools config)))]))
+         (run-tool-batch
+          tool-calls-to-run
+          reg
+          #:hook-dispatcher hook-dispatcher-fn
+          #:exec-context
+          (make-exec-context
+           #:working-directory
+           (or (config-project-dir config) (current-directory) (path-only log-path))
+           #:cancellation-token token
+           #:event-publisher
+           (lambda (event-type payload)
+             (cond
+               [(equal? event-type "tool.execution.started")
+                (define tcid (hash-ref payload 'tool-call-id #f))
+                (define start-ms (hash-ref payload 'start-ms (current-inexact-milliseconds)))
+                (when tcid
+                  (hash-set! per-tool-start-ms tcid start-ms))
+                (emit-typed-event! bus
+                                   (make-tool-execution-start-event
+                                    #:session-id session-id
+                                    #:turn-id #f
+                                    #:timestamp (current-inexact-milliseconds)
+                                    #:tool-name (hash-ref payload 'tool-name "unknown")
+                                    #:tool-call-id (or tcid "unknown")))]
+               [else (emit-session-event! bus session-id event-type payload)]))
+           #:runtime-settings (settings-for-tool-execution config)
+           #:call-id (generate-id)
+           #:session-metadata
+           (let ([base-meta
+                  (hasheq 'session-id session-id 'session-index (config-session-index config))]
+                 [cev (trusted-completion-metadata)])
+             (if cev
+                 (hash-set base-meta 'completion-verification cev)
+                 base-meta))
+           #:permission-config (permission-config-for-execution config perm-cfg)
+           #:capabilities (capabilities-for-tool-execution config)
+           ;; W2: one trusted scratch root per agent session. A
+           ;; session with no allocation sends #f: there is no
+           ;; process-wide fallback that sanctions the scratch
+           ;; base directory.
+           #:scratch-root (and session-id (allocated-session-scratch-root session-id)))
+          #:parallel? (config-parallel-tools config)))]))
   ;; Dispatch 'tool.execution.completed hook after tool batch
   ;; FLOW-F1-R1 (#10103 review): a lost claim means the watchdog revoked
   ;; dispatch while this thread was stalled — skip all post-execution
