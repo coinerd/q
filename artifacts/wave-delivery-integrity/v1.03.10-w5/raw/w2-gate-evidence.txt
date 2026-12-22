@@ -1,0 +1,5 @@
+W2 #10359: opt-in completion verification at 941798f058e7ce3bfebc846a3120b1b221b91abc.
+Gate default off, bounded to three attempts, trusted exec-context metadata only; model arguments never verify.
+Malformed, negative or invalid metadata classifies verification-unavailable when enabled.
+tests/test-completion-verification.rkt 18 tests pass; no v1.activation.* default or production producer added.
+Evidence-backed abstention retained: enabling the gate today fails closed until a trusted producer is authorized.

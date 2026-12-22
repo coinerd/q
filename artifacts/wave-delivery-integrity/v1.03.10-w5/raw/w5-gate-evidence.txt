@@ -1,0 +1,5 @@
+W5 #10361: integrated verification at 941798f058e7ce3bfebc846a3120b1b221b91abc.
+Focused suites green; ./qt quick --changed HEAD 24 files/243 tests; historical four-task semantic differential clean.
+Frozen p50 q-no-prev(200) 3098.4 ms, q-no-prev(400) 7015.9 ms, turn-gap(400) 31.4 ms all below ceilings.
+any-wrap/traverse self 42 ms at 200 turns (<= 78 ms frozen ceiling); no new performance claim.
+Exact-head review APPROVED at 92d1afd70; PR #10363 protected CI 19/19; merge tree identical to reviewed tree.

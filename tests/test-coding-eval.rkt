@@ -7,7 +7,7 @@
 ;; BOUNDARY: integration
 
 ;; tests/test-coding-eval.rkt — TDD tests for the V106 W0 coding-eval
-;; harness (issue #10205), extended in v1.03.10 W3 (issue #10358) with three
+;; harness (issue #10205), extended in the current release W3 (issue #10358) with three
 ;; behaviorally verified multi-file tasks.
 ;;
 ;; Proves:
@@ -127,7 +127,7 @@
         'partial-recovery
         (list 6 5 5 2 1080 120)))
 
-;; The v1.03.10 W3 multi-file tasks: behavior-v2 variant, per-subgoal oracle
+;; The current W3 multi-file tasks: behavior-v2 variant, per-subgoal oracle
 ;; checks, and a task-local 'economy evidence field in the raw record.
 (define w3-task-names '(interface-change test-fix partial-recovery))
 

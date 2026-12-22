@@ -1,0 +1,4 @@
+W1 #10357: advisory native-tool discovery guidance at 941798f058e7ce3bfebc846a3120b1b221b91abc.
+Existing grep/find/ls descriptions clarified for native-vs-shell selection, pipelines and recursive search.
+tests/test-core-tool-guidance-coverage.rkt 9 tests pass; no new tool, index, schema, permission or allowlist.
+No model-adoption or productivity claim; provider description delta is intentional, not byte-identical prose.
