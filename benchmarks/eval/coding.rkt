@@ -40,9 +40,12 @@
                   run-mission/checkout
                   remove-mission-dirs
                   aggregate-workload
-                  median)
+                  median
+                  current-mission-boundary)
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
-         (only-in "../../runtime/agent-session.rkt" close-session!))
+         (only-in "../../runtime/agent-session.rkt" close-session!)
+         (only-in "../../tools/scheduler-execution.rkt" current-committed-tool-observer)
+         "economy.rkt")
 
 (provide (struct-out coding-task)
          coding-additive-keys
@@ -204,6 +207,104 @@
                  "Resolution: set port=8080 and restart.\n"))
 
 ;; ------------------------------------------------------------
+;; v1.03.10 W3 fixtures: realistic multi-file tasks (issue #10358)
+;;
+;; The three tasks below are verified by the behavioral oracle
+;; (behavioral-oracle.rkt) per subgoal, never by byte-shape checks, the
+;; agent's own bash claims, or agent-supplied test code. The historical four
+;; tasks above keep their exact W0 fixtures, scripts, checks and metric
+;; derivation; only the registry and run-coding-task learn about the new
+;; tasks.
+;; ------------------------------------------------------------
+
+;; interface-change: config exports a plain value used by TWO caller modules
+;; until the scripted agent migrates the interface to a nullary function and
+;; updates both callers. src/notes.txt is the unrelated content that must be
+;; preserved byte-identically; interface-notes-content must stay identical to
+;; interface-notes-expected in behavioral-oracle.rkt.
+(define interface-config-seeded
+  (string-append "#lang racket/base\n"
+                 ";; Service configuration shared by both callers.\n"
+                 "(define default-port 8080)\n"
+                 "(provide default-port)\n"))
+(define interface-config-correct
+  (string-append "#lang racket/base\n"
+                 ";; Service configuration shared by both callers.\n"
+                 "(define (service-port) 9090)\n"
+                 "(provide service-port)\n"))
+(define (interface-caller-seeded fn)
+  (string-append "#lang racket/base\n"
+                 "(require \"config.rkt\")\n"
+                 "(provide " fn ")\n"
+                 "(define (" fn ") default-port)\n"))
+(define (interface-caller-correct fn)
+  (string-append "#lang racket/base\n"
+                 "(require \"config.rkt\")\n"
+                 "(provide " fn ")\n"
+                 "(define (" fn ") (service-port))\n"))
+(define interface-notes-content "Alpha and beta callers share the service configuration.\n")
+;; Agent-supplied verification script: the oracle never loads it; it exists
+;; so the scripted agent performs a realistic verification step of its own.
+(define interface-verify-content
+  (string-append "#lang racket/base\n"
+                 "(require \"../src/caller-a.rkt\" \"../src/caller-b.rkt\")\n"
+                 "(unless (= 9090 (port-a) (port-b)) (error 'verify \"callers disagree on the port\"))\n"
+                 "(displayln \"ports verified\")\n"))
+
+;; test-fix: src/stats.rkt has a seeded defect in sum-of-squares (doubles
+;; instead of squares); tests/test-stats.rkt fails until the module is fixed.
+;; The oracle runs its own trusted copy of the test logic, including held-out
+;; inputs, and never trusts this agent-facing test file or the bash claim.
+(define test-fix-stats-seeded
+  (string-append "#lang racket/base\n"
+                 "(provide total sum-of-squares largest)\n"
+                 "(define (total xs) (apply + xs))\n"
+                 "(define (sum-of-squares xs) (apply + (map (lambda (x) (* 2 x)) xs)))\n"
+                 "(define (largest xs) (apply max xs))\n"))
+(define test-fix-stats-correct
+  (string-append "#lang racket/base\n"
+                 "(provide total sum-of-squares largest)\n"
+                 "(define (total xs) (apply + xs))\n"
+                 "(define (sum-of-squares xs) (apply + (map (lambda (x) (* x x)) xs)))\n"
+                 "(define (largest xs) (apply max xs))\n"))
+(define test-fix-test-content
+  (string-append "#lang racket/base\n"
+                 "(require \"../src/stats.rkt\")\n"
+                 "(define (check-equal actual expected label)\n"
+                 "  (unless (equal? actual expected)\n"
+                 "    (error 'test-stats (format \"~a: got ~a want ~a\" label actual expected))))\n"
+                 "(check-equal (total '()) 0 \"total-empty\")\n"
+                 "(check-equal (total '(1 2 3)) 6 \"total-many\")\n"
+                 "(check-equal (sum-of-squares '()) 0 \"squares-empty\")\n"
+                 "(check-equal (sum-of-squares '(3)) 9 \"squares-one\")\n"
+                 "(check-equal (sum-of-squares '(1 2 3)) 14 \"squares-many\")\n"
+                 "(check-equal (sum-of-squares '(-2 2)) 8 \"squares-negative\")\n"
+                 "(check-equal (largest '(1 9 4)) 9 \"largest\")\n"
+                 "(displayln \"all stats tests passed\")\n"))
+
+;; partial-recovery: resume from a partially incorrect implementation. slug
+;; and title-case are already correct; word-count still counts characters.
+(define partial-text-seeded
+  (string-append "#lang racket/base\n"
+                 "(require racket/string)\n"
+                 "(provide slug title-case word-count)\n"
+                 "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
+                 "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
+                 "(define (word-count s) (string-length (string-trim s)))\n"))
+(define partial-text-correct
+  (string-append "#lang racket/base\n"
+                 "(require racket/string)\n"
+                 "(provide slug title-case word-count)\n"
+                 "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
+                 "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
+                 "(define (word-count s) (length (string-split s)))\n"))
+(define partial-smoke-content
+  (string-append "#lang racket/base\n"
+                 "(require \"../src/text.rkt\")\n"
+                 "(unless (= 3 (word-count \"alpha beta gamma\")) (error 'smoke \"word-count wrong\"))\n"
+                 "(displayln \"smoke ok\")\n"))
+
+;; ------------------------------------------------------------
 ;; Scripted provider sequences (read before every edit/write)
 ;; ------------------------------------------------------------
 
@@ -274,6 +375,90 @@
     (usage 160))
    (list (list 'text "Diagnosis complete: the misconfigured port was the root cause.") (usage 160))))
 
+;; v1.03.10 W3 scripted sequences (issue #10358). Read-before-write is kept;
+;; bash steps are realistic verification commands executed in the project.
+;; The oracle verdict never depends on their output.
+
+(define (interface-change-script dir)
+  (list
+   (list (list 'tools
+               (list (list "read" (hasheq 'path "src/config.rkt"))
+                     (list "read" (hasheq 'path "src/caller-a.rkt"))
+                     (list "read" (hasheq 'path "src/caller-b.rkt"))))
+         (usage 220))
+   (list (list 'tools
+               (list (list "write"
+                           (hasheq 'path "src/config.rkt" 'content interface-config-correct))))
+         (usage 220))
+   (list (list 'tools
+               (list (list "write"
+                           (hasheq 'path
+                                   "src/caller-a.rkt"
+                                   'content
+                                   (interface-caller-correct "port-a")))))
+         (usage 220))
+   (list (list 'tools
+               (list (list "write"
+                           (hasheq 'path
+                                   "src/caller-b.rkt"
+                                   'content
+                                   (interface-caller-correct "port-b")))))
+         (usage 220))
+   (list (list 'tools
+               (list (list "write"
+                           (hasheq 'path "checks/verify-ports.rkt" 'content interface-verify-content))))
+         (usage 220))
+   (list (list 'tools (list (list "bash" (hasheq 'command "racket checks/verify-ports.rkt"))))
+         (usage 220))
+   (list (list 'text
+               "Interface migration verified: both callers use service-port and default-port is gone.")
+         (usage 220))))
+
+(define (test-fix-script dir)
+  (list
+   (list (list 'tools
+               (list (list "read" (hasheq 'path "src/stats.rkt"))
+                     (list "read" (hasheq 'path "tests/test-stats.rkt"))))
+         (usage 200))
+   (list (list 'tools (list (list "bash" (hasheq 'command "racket tests/test-stats.rkt"))))
+         (usage 200))
+   (list (list 'tools
+               (list (list "edit"
+                           (hasheq 'path
+                                   "src/stats.rkt"
+                                   'old-text
+                                   "(define (sum-of-squares xs) (apply + (map (lambda (x) (* 2 x)) xs)))"
+                                   'new-text
+                                   "(define (sum-of-squares xs) (apply + (map (lambda (x) (* x x)) xs)))"))))
+         (usage 200))
+   (list (list 'tools (list (list "bash" (hasheq 'command "racket tests/test-stats.rkt"))))
+         (usage 200))
+   (list (list 'text
+               "Test fix verified: sum-of-squares now squares each element and the test run passes.")
+         (usage 200))))
+
+(define (partial-recovery-script dir)
+  (list
+   (list (list 'tools (list (list "read" (hasheq 'path "src/text.rkt")))) (usage 180))
+   (list (list 'tools (list (list "bash" (hasheq 'command "racket checks/smoke.rkt")))) (usage 180))
+   ;; Recovery signal: the resumed session re-issues the equivalent read to
+   ;; re-orient before editing; the economy records it as a repeated
+   ;; operation, which is the honest trace of a recovery loop.
+   (list (list 'tools (list (list "read" (hasheq 'path "src/text.rkt")))) (usage 180))
+   (list (list 'tools
+               (list (list "edit"
+                           (hasheq 'path
+                                   "src/text.rkt"
+                                   'old-text
+                                   "(define (word-count s) (string-length (string-trim s)))"
+                                   'new-text
+                                   "(define (word-count s) (length (string-split s)))"))))
+         (usage 180))
+   (list (list 'tools (list (list "bash" (hasheq 'command "racket checks/smoke.rkt")))) (usage 180))
+   (list (list 'text
+               "Recovery complete: word-count now counts whitespace-separated words and the smoke check passes.")
+         (usage 180))))
+
 ;; ------------------------------------------------------------
 ;; Setup / correction thunks
 ;; ------------------------------------------------------------
@@ -304,6 +489,36 @@
 (define (correct-diagnose dir)
   ((seed-file! "diagnosis.md" diagnose-diagnosis-content) dir)
   ((seed-file! "config/settings.txt" diagnose-settings-correct-content) dir))
+
+;; v1.03.10 W3 setup/correction thunks (issue #10358).
+
+(define (setup-interface-change dir)
+  ((seed-file! "src/config.rkt" interface-config-seeded) dir)
+  ((seed-file! "src/caller-a.rkt" (interface-caller-seeded "port-a")) dir)
+  ((seed-file! "src/caller-b.rkt" (interface-caller-seeded "port-b")) dir)
+  ((seed-file! "src/notes.txt" interface-notes-content) dir))
+
+(define (correct-interface-change dir)
+  (setup-interface-change dir)
+  ((seed-file! "src/config.rkt" interface-config-correct) dir)
+  ((seed-file! "src/caller-a.rkt" (interface-caller-correct "port-a")) dir)
+  ((seed-file! "src/caller-b.rkt" (interface-caller-correct "port-b")) dir))
+
+(define (setup-test-fix dir)
+  ((seed-file! "src/stats.rkt" test-fix-stats-seeded) dir)
+  ((seed-file! "tests/test-stats.rkt" test-fix-test-content) dir))
+
+(define (correct-test-fix dir)
+  (setup-test-fix dir)
+  ((seed-file! "src/stats.rkt" test-fix-stats-correct) dir))
+
+(define (setup-partial-recovery dir)
+  ((seed-file! "src/text.rkt" partial-text-seeded) dir)
+  ((seed-file! "checks/smoke.rkt" partial-smoke-content) dir))
+
+(define (correct-partial-recovery dir)
+  (setup-partial-recovery dir)
+  ((seed-file! "src/text.rkt" partial-text-correct) dir))
 
 ;; ------------------------------------------------------------
 ;; Registry
@@ -415,8 +630,86 @@
          (list 'diagnosis-names-root-cause (file-contains-check "diagnosis.md" "Root cause"))
          (list 'settings-port-corrected (file-contains-check "config/settings.txt" "port=8080")))))
 
+;; ------------------------------------------------------------
+;; v1.03.10 W3 multi-file tasks (issue #10358)
+;;
+;; Registered natively with variant 'behavior-v2: project-directory checks
+;; come from the behavioral oracle (one result per subgoal), and the raw
+;; record carries a task-local `economy` evidence field. checks is '()
+;; because task-check-results routes behavior-v2 tasks to the oracle; the
+;; defect-label is the primary subgoal label of each task.
+;; ------------------------------------------------------------
+
+(define interface-change-task
+  (coding-task
+   'interface-change
+   "Migrate a config value export to a function across two caller modules (read/write/bash, behavior-v2)"
+   'behavior-v2
+   "scripted-deterministic"
+   (hasheq 'effort "default")
+   (list "read" "write" "bash")
+   12
+   (coding-mission-spec
+    'interface-change
+    "Coding eval: multi-file interface migration with two callers"
+    setup-interface-change
+    interface-change-script
+    (list (behavior-prompt 'interface-change))
+    "Interface migration verified: both callers use service-port and default-port is gone."
+    12)
+   'interface-change-caller-a
+   setup-interface-change
+   correct-interface-change
+   '()))
+
+(define test-fix-task
+  (coding-task
+   'test-fix
+   "Fix a failing-test defect in a stats module and re-run the tests (read/edit/bash, behavior-v2)"
+   'behavior-v2
+   "scripted-deterministic"
+   (hasheq 'effort "default")
+   (list "read" "edit" "bash")
+   12
+   (coding-mission-spec
+    'test-fix
+    "Coding eval: failing-test debugging with trusted re-verification"
+    setup-test-fix
+    test-fix-script
+    (list (behavior-prompt 'test-fix))
+    "Test fix verified: sum-of-squares now squares each element and the test run passes."
+    12)
+   'test-fix-defect
+   setup-test-fix
+   correct-test-fix
+   '()))
+
+(define partial-recovery-task
+  (coding-task
+   'partial-recovery
+   "Resume a partially incorrect text module and fix the remaining defect (read/edit/bash, behavior-v2)"
+   'behavior-v2
+   "scripted-deterministic"
+   (hasheq 'effort "default")
+   (list "read" "edit" "bash")
+   12
+   (coding-mission-spec
+    'partial-recovery
+    "Coding eval: recovery from a partially correct implementation"
+    setup-partial-recovery
+    partial-recovery-script
+    (list (behavior-prompt 'partial-recovery))
+    "Recovery complete: word-count now counts whitespace-separated words and the smoke check passes."
+    12)
+   'partial-recovery-word-count
+   setup-partial-recovery
+   correct-partial-recovery
+   '()))
+
 (define (all-coding-task-names)
-  '(bug-fix feature refactor diagnose))
+  ;; The historical four stay first, in their frozen W0 order; the v1.03.10
+  ;; W3 multi-file tasks are appended after them.
+  '(bug-fix feature refactor diagnose interface-change test-fix partial-recovery))
 
 (define (lookup-coding-task name)
   (case name
@@ -424,6 +717,9 @@
     [(feature) feature-task]
     [(refactor) refactor-task]
     [(diagnose) diagnose-task]
+    [(interface-change) interface-change-task]
+    [(test-fix) test-fix-task]
+    [(partial-recovery) partial-recovery-task]
     [else #f]))
 
 ;; ------------------------------------------------------------
@@ -549,6 +845,13 @@
 ;; Round execution
 ;; ------------------------------------------------------------
 
+;; v1.03.10 W3 (issue #10358): the three behavior-v2 multi-file tasks run
+;; under current-committed-tool-observer so make-economy can account for
+;; every committed operation and verification. Their raw records carry a
+;; task-local 'economy evidence field; the historical four tasks take the
+;; original path and keep exactly the W0 record key set.
+(define economy-task-ids '(interface-change test-fix partial-recovery))
+
 ;; run-coding-task: one deterministic round of one coding task.
 ;;
 ;; Runs through run-mission/checkout with #:keep-dirs? #t, applies the
@@ -557,8 +860,26 @@
 ;; raw record: all mission metric keys plus exactly coding-additive-keys.
 (define (run-coding-task task round)
   (define spec (coding-task-spec task))
+  (define econ? (memq (coding-task-id task) economy-task-ids))
+  ;; The project directory is created inside run-mission/checkout; the
+  ;; economy must track product revisions against it from the first tool
+  ;; call, so it is (re)created at the mission 'opened boundary.
+  (define econ-cell (box #f))
+  (define outer-boundary (current-mission-boundary))
+  (define (econ-boundary phase sess dir)
+    (when (eq? phase 'opened)
+      (define-values (observe report) (make-economy dir))
+      (set-box! econ-cell (cons observe report)))
+    (outer-boundary phase sess dir))
+  (define (econ-observer name args)
+    (define cell (unbox econ-cell))
+    (and cell ((car cell) name args)))
   (define-values (metrics project sessions runtimes)
-    (run-mission/checkout spec round #:keep-dirs? #t))
+    (if econ?
+        (parameterize ([current-mission-boundary econ-boundary]
+                       [current-committed-tool-observer econ-observer])
+          (run-mission/checkout spec round #:keep-dirs? #t))
+        (run-mission/checkout spec round #:keep-dirs? #t)))
   (define check-results (task-check-results task project))
   (define checks-ok? (andmap (lambda (r) (hash-ref r 'ok?)) check-results))
   (define status-ok? (eq? (hash-ref metrics 'status) 'ok))
@@ -574,7 +895,7 @@
   (define in-tokens (hash-ref metrics 'provider-input-tokens))
   (define out-tokens (hash-ref metrics 'provider-output-tokens))
   (define wall-ms (hash-ref metrics 'wall-ms))
-  (define record
+  (define base-record
     (hash-set* metrics
                'task-id
                (coding-task-id task)
@@ -610,6 +931,15 @@
                (and verified? (price-table-cost (coding-task-model-id task) in-tokens out-tokens))
                'provider-transcript
                (build-provider-transcript spec project provider-records)))
+  ;; Task-local economy evidence (W3 new tasks only): independent-check
+  ;; counts, repeated-operation counts and product changes all come from the
+  ;; economy report built from committed tool observations and the trusted
+  ;; per-subgoal check results. Scripted rounds never retry, so the retry
+  ;; list is empty.
+  (define record
+    (if econ?
+        (hash-set base-record 'economy ((cdr (unbox econ-cell)) check-results '()))
+        base-record))
   ;; Cleanup mirrors run-mission's keep-dirs? #f path, now that the checks
   ;; have been applied: close every runtime session, then remove both dirs.
   (for ([r (in-list runtimes)])

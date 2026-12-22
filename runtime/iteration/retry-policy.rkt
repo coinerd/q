@@ -28,7 +28,9 @@
          detect-exploration-loop
          count-occurrences
          exploration-loop-pair-kind
-         current-loop-cooldown-left)
+         current-loop-cooldown-left
+         make-pair-key
+         tool-argument-key)
 
 ;; ── Typed imports from untyped modules ──────────────────────────
 

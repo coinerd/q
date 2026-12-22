@@ -143,7 +143,8 @@
    (make-tool-spec*
     "grep"
     (string-append
-     "Search for text patterns in files — use this instead of shell `grep`/`grep -r`/`rg`. "
+     "Search file contents for a symbol or text pattern — use this instead of shell `grep`/`grep -r`/`rg` "
+     "for symbol and text discovery. "
      "Accepts a regex pattern and a file or directory path, with glob filtering, case-insensitive matching, "
      "result caps and context lines; recursive directory search is built in.")
     (hasheq 'type
@@ -170,7 +171,8 @@
    (make-tool-spec*
     "find"
     (string-append
-     "Find files and directories by name or type — use this instead of the shell `find` command. "
+     "Find files and directories by name or type — use this instead of the shell `find` command "
+     "(including `find | grep` pipelines: pass the name glob directly instead of filtering with grep). "
      "R97 output contract: every content result string is an ABSOLUTE filesystem path "
      "(was root-relative display), directly passable as read's path argument; "
      "details carry path-base 'absolute, absolute search-root, scanned, and a 'denied list of structured records "
@@ -205,6 +207,7 @@
     "ls"
     (string-append
      "List directory contents — use this instead of shell `ls` (including `ls -a` and `ls -l`). "
+     "For recursive trees (`ls -R`, `tree`) use the find tool with a max-depth bound instead. "
      "Supports hidden files (all?), long format with size/type, and sorting by name/size/date.")
     (hasheq 'type
             "object"

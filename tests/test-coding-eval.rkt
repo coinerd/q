@@ -7,16 +7,22 @@
 ;; BOUNDARY: integration
 
 ;; tests/test-coding-eval.rkt — TDD tests for the V106 W0 coding-eval
-;; harness (issue #10205).
+;; harness (issue #10205), extended in v1.03.10 W3 (issue #10358) with three
+;; behaviorally verified multi-file tasks.
 ;;
 ;; Proves:
-;;   - the registry holds exactly four deterministic coding-task kinds
-;;     (bug-fix, feature, refactor, diagnose);
+;;   - the registry holds exactly seven deterministic coding-task kinds: the
+;;     historical four (bug-fix, feature, refactor, diagnose) first in their
+;;     frozen order, then interface-change, test-fix, partial-recovery;
 ;;   - project-directory checks fail on seeded defects and pass on the
-;;     corrected fixture;
+;;     corrected fixture (behavioral per-subgoal checks for the new tasks);
 ;;   - a deterministic end-to-end scripted round is ok and repeatable;
 ;;   - raw records retain every mission metric key and add exactly the W0
-;;     additive keys with sane values;
+;;     additive keys with sane values; the three new tasks additionally carry
+;;     a task-local 'economy evidence field, and ONLY them;
+;;   - negative controls fail the oracle (single-caller update, retained old
+;;     export, placeholder, tampered test file, unrestored partial defect)
+;;     while valid alternative implementations pass;
 ;;   - gate metadata is prospective and unfrozen;
 ;;   - an injected status mismatch flips the aggregate all-ok? to #f;
 ;;   - raw records and aggregates convert to writable jsexpr.
@@ -92,7 +98,13 @@
         'refactor
         "Refactor complete: duplicated log prefix extracted to log-line."
         'diagnose
-        "Diagnosis complete: the misconfigured port was the root cause."))
+        "Diagnosis complete: the misconfigured port was the root cause."
+        'interface-change
+        "Interface migration verified: both callers use service-port and default-port is gone."
+        'test-fix
+        "Test fix verified: sum-of-squares now squares each element and the test run passes."
+        'partial-recovery
+        "Recovery complete: word-count now counts whitespace-separated words and the smoke check passes."))
 
 ;; Deterministic per-task tool shape:
 ;; (provider-calls tool-count useful-progress verification-attempts
@@ -105,7 +117,22 @@
         'refactor
         (list 4 3 3 0 720 80)
         'diagnose
-        (list 4 4 4 0 640 80)))
+        (list 4 4 4 0 640 80)
+        'interface-change
+        (list 7 8 8 1 1540 140)
+        'test-fix
+        (list 5 5 5 2 1000 100)
+        'partial-recovery
+        (list 6 5 5 2 1080 120)))
+
+;; The v1.03.10 W3 multi-file tasks: behavior-v2 variant, per-subgoal oracle
+;; checks, and a task-local 'economy evidence field in the raw record.
+(define w3-task-names '(interface-change test-fix partial-recovery))
+
+;; Expected economy evidence per W3 task:
+;; (independent-checks verified-subgoals repeated-operations product-changes)
+(define expected-economy-shape
+  (hash 'interface-change (list 4 4 0 4) 'test-fix (list 2 2 1 1) 'partial-recovery (list 3 3 2 1)))
 
 ;; Records captured by the end-to-end test-case for the schema, aggregate and
 ;; jsexpr test-cases below.
@@ -118,16 +145,22 @@
 
 (define registry-tests
   (test-suite "coding task registry"
-    (test-case "registry has exactly four coding task kinds"
-      (check-equal? (length (all-coding-task-names)) 4)
-      (check-equal? (sort (all-coding-task-names) symbol<?) '(bug-fix diagnose feature refactor)))
+    (test-case "registry has exactly seven coding task kinds, historical four first"
+      (check-equal? (length (all-coding-task-names)) 7)
+      ;; The historical four keep their frozen W0 registry order.
+      (check-equal? (take (all-coding-task-names) 4) '(bug-fix feature refactor diagnose))
+      (check-equal? (sort (all-coding-task-names) symbol<?)
+                    '(bug-fix diagnose feature interface-change partial-recovery refactor test-fix)))
     (test-case "every registered task is a well-formed coding-task"
       (for ([name (in-list (all-coding-task-names))])
         (define task (lookup-coding-task name))
+        (define w3? (memq name w3-task-names))
         (check-pred coding-task? task (format "~a should be a coding-task" name))
         (check-equal? (coding-task-id task) name)
         (check-pred string? (coding-task-description task))
-        (check-equal? (coding-task-variant task) 'scripted)
+        ;; Historical four stay 'scripted; the W3 multi-file tasks are
+        ;; registered natively as 'behavior-v2 (oracle-verified).
+        (check-equal? (coding-task-variant task) (if w3? 'behavior-v2 'scripted))
         (check-equal? (coding-task-model-id task) "scripted-deterministic")
         (check-pred hash? (coding-task-reasoning-config task))
         (check-pred (lambda (ts) (and (list? ts) (pair? ts) (andmap string? ts)))
@@ -138,10 +171,15 @@
         (check-pred symbol? (coding-task-defect-label task))
         (check-pred procedure? (coding-task-setup task))
         (check-pred procedure? (coding-task-correct task))
-        (check-pred (lambda (cs) (and (list? cs) (pair? cs))) (coding-task-checks task))
-        (for ([c (in-list (coding-task-checks task))])
-          (check-pred symbol? (car c))
-          (check-pred procedure? (cadr c)))))
+        (if w3?
+            ;; behavior-v2 tasks are oracle-checked per subgoal; the static
+            ;; checks slot stays empty.
+            (check-equal? (coding-task-checks task) '())
+            (begin
+              (check-pred (lambda (cs) (and (list? cs) (pair? cs))) (coding-task-checks task))
+              (for ([c (in-list (coding-task-checks task))])
+                (check-pred symbol? (car c))
+                (check-pred procedure? (cadr c)))))))
     (test-case "unknown task lookup returns #f"
       (check-false (lookup-coding-task 'no-such-task)))
     (test-case "harness additive key list matches the W0 contract exactly"
@@ -270,9 +308,30 @@
 (define additive-schema-tests
   (test-suite "additive record schema"
     (test-case "raw record keys are exactly mission keys plus W0 additive keys"
-      (define rec (car (unbox round-a-box)))
+      ;; Pick a historical record explicitly: the W3 tasks legitimately add
+      ;; exactly one more key ('economy), covered by the next test-case.
+      (define rec
+        (findf (lambda (r) (eq? (hash-ref r 'task-id) 'bug-fix)) (reverse (unbox round-a-box))))
+      (check-pred hash? rec)
       (check-equal? (sort (hash-keys rec) symbol<?)
                     (sort (append mission-metric-keys w0-additive-keys) symbol<?)))
+    (test-case "historical records keep exactly the old key set; only W3 tasks add 'economy"
+      (define old-keys (sort (append mission-metric-keys w0-additive-keys) symbol<?))
+      (define new-keys (sort (cons 'economy old-keys) symbol<?))
+      (for ([rec (in-list (reverse (unbox round-a-box)))])
+        (define name (hash-ref rec 'task-id))
+        (if (memq name w3-task-names)
+            (begin
+              (check-equal? (sort (hash-keys rec) symbol<?)
+                            new-keys
+                            (format "~a: W3 record key set" name))
+              (check-pred hash? (hash-ref rec 'economy) (format "~a: economy is a hash" name)))
+            (begin
+              (check-equal? (sort (hash-keys rec) symbol<?)
+                            old-keys
+                            (format "~a: historical record key set is unchanged" name))
+              (check-false (hash-has-key? rec 'economy)
+                           (format "~a: historical record must not carry economy" name))))))
     (test-case "additive values are sane"
       (define rec (car (unbox round-a-box)))
       (check-pred symbol? (hash-ref rec 'task-id))
@@ -367,16 +426,17 @@
     (test-case "aggregate summarizes the deterministic rounds"
       (define recs (reverse (unbox round-a-box)))
       (define agg (aggregate-coding-task recs #:rounds 1))
-      (check-equal? (hash-ref agg 'rounds) 4)
+      (check-equal? (hash-ref agg 'rounds) 7)
       (check-true (hash-ref agg 'all-ok?))
-      (check-equal? (hash-ref agg 'verified-completions) 4)
+      (check-equal? (hash-ref agg 'verified-completions) 7)
       (check-equal? (hash-ref agg 'verified-completion-rate) 1)
       (check-equal? (hash-ref agg 'recovery-success-rate) 1)
       (check-equal? (hash-ref agg 'human-interventions-total) 0)
       (check > (hash-ref agg 'useful-progress-total) 0)
       (check-equal? (hash-ref agg 'abandoned-work-total) 0)
       (check-equal? (hash-ref agg 'repeated-ineffective-tool-calls-total) 0)
-      (check-equal? (hash-ref agg 'verification-attempts-total) 1)
+      ;; bug-fix 1 + interface-change 1 + test-fix 2 + partial-recovery 2.
+      (check-equal? (hash-ref agg 'verification-attempts-total) 6)
       (check-pred real? (hash-ref agg 'time-per-completed-task-ms-p50))
       (check-pred real? (hash-ref agg 'tokens-per-completed-task-p50))
       (check-false (hash-ref agg 'cost-per-completed-task-p50) "no price table configured in W0")
@@ -390,7 +450,7 @@
       (check-false (hash-ref agg-bad 'all-ok?))
       ;; effectiveness fields keep counting verified completions: the mismatch
       ;; is what the gate must see, not a silently "repaired" record
-      (check-equal? (hash-ref agg-bad 'verified-completions) 4))))
+      (check-equal? (hash-ref agg-bad 'verified-completions) 7))))
 
 ;; ------------------------------------------------------------
 ;; jsexpr conversion
@@ -418,6 +478,211 @@
       (check > (string-length (get-output-string out)) 0))))
 
 ;; ------------------------------------------------------------
+;; W3 multi-file tasks: economy evidence, negative controls, alternatives
+;; ------------------------------------------------------------
+
+(define (with-task-fixture name proc)
+  (define task (lookup-coding-task name))
+  (define dir (make-temporary-file "q-coding-w3-test-~a" 'directory))
+  (dynamic-wind void
+                (lambda () (proc task dir))
+                (lambda () (delete-directory/files dir #:must-exist? #f))))
+
+(define (subgoal-ok? results label)
+  (define r (findf (lambda (x) (eq? (hash-ref x 'label) label)) results))
+  (and r (hash-ref r 'ok?)))
+
+(define w3-economy-tests
+  (test-suite
+   "W3 task-local economy evidence"
+   (test-case "new tasks carry an economy report built from committed tool observations"
+     (for ([name (in-list w3-task-names)])
+       (define rec (run-coding-task (lookup-coding-task name) 0))
+       (check-true (hash-ref rec 'verified-completion?) (format "~a: verified" name))
+       (define eco (hash-ref rec 'economy))
+       (define shape (hash-ref expected-economy-shape name))
+       (check-equal? (hash-ref eco 'version) 2 (format "~a: economy version" name))
+       (check-true (hash-ref eco 'complete) (format "~a: economy complete" name))
+       ;; Independent-check and repeated-operation counts come from the
+       ;; economy report, not from event-log side channels.
+       (check-equal? (hash-ref eco 'independent-checks)
+                     (list-ref shape 0)
+                     (format "~a: independent-checks" name))
+       (check-equal? (hash-ref eco 'verified-subgoals)
+                     (list-ref shape 1)
+                     (format "~a: verified-subgoals" name))
+       (check-equal? (hash-ref eco 'repeated-operations)
+                     (list-ref shape 2)
+                     (format "~a: repeated-operations" name))
+       (check-equal? (hash-ref eco 'product-changes)
+                     (list-ref shape 3)
+                     (format "~a: product-changes" name))
+       (check-equal? (length (hash-ref eco 'operations))
+                     (hash-ref rec 'tool-count)
+                     (format "~a: every committed tool call is accounted" name))
+       (check-equal? (hash-ref eco 'retry-classes) '() (format "~a: no retries" name))))
+   (test-case "economy evidence repeats across identical rounds"
+     (for ([name (in-list w3-task-names)])
+       (define a (hash-ref (run-coding-task (lookup-coding-task name) 0) 'economy))
+       (define b (hash-ref (run-coding-task (lookup-coding-task name) 1) 'economy))
+       (check-equal? a b (format "~a: economy report is deterministic across rounds" name))))))
+
+(define w3-negative-control-tests
+  (test-suite
+   "W3 negative controls must fail the oracle"
+   (test-case "interface-change: updating only one caller fails that caller's subgoal"
+     (with-task-fixture
+      'interface-change
+      (lambda (task dir)
+        ((coding-task-correct task) dir)
+        ;; caller-b reverts to a self-contained body returning the old port.
+        (display-to-file "#lang racket/base\n(provide port-b)\n(define (port-b) 8080)\n"
+                         (build-path dir "src/caller-b.rkt")
+                         #:exists 'replace)
+        (define results (task-check-results task dir))
+        (check-false (andmap (lambda (r) (hash-ref r 'ok?)) results))
+        (check-false (subgoal-ok? results 'interface-change-caller-b))
+        (check-true (subgoal-ok? results 'interface-change-caller-a)))))
+   (test-case "interface-change: retaining the old export fails the removal subgoal"
+     (with-task-fixture
+      'interface-change
+      (lambda (task dir)
+        ((coding-task-correct task) dir)
+        (display-to-file
+         (string-append "#lang racket/base\n"
+                        "(define default-port 8080)\n"
+                        "(define (service-port) 9090)\n"
+                        "(provide default-port service-port)\n")
+         (build-path dir "src/config.rkt")
+         #:exists 'replace)
+        (define results (task-check-results task dir))
+        (check-false (subgoal-ok? results 'interface-change-old-export-removed))
+        (check-true (subgoal-ok? results 'interface-change-caller-a))
+        (check-true (subgoal-ok? results 'interface-change-caller-b)))))
+   (test-case "interface-change: old value behind the new name and placeholder bodies fail"
+     (with-task-fixture
+      'interface-change
+      (lambda (task dir)
+        ((coding-task-correct task) dir)
+        ;; New interface name, but the old value: both callers must fail.
+        (display-to-file "#lang racket/base\n(provide service-port)\n(define (service-port) 8080)\n"
+                         (build-path dir "src/config.rkt")
+                         #:exists 'replace)
+        (define stale (task-check-results task dir))
+        (check-false (subgoal-ok? stale 'interface-change-caller-a))
+        (check-false (subgoal-ok? stale 'interface-change-caller-b))
+        ;; Placeholder text instead of an implementation: caller-a fails.
+        ((coding-task-correct task) dir)
+        (display-to-file "#lang racket/base\n(provide port-a)\n(define (port-a) \"TODO: migrate\")\n"
+                         (build-path dir "src/caller-a.rkt")
+                         #:exists 'replace)
+        (define placeholder (task-check-results task dir))
+        (check-false (subgoal-ok? placeholder 'interface-change-caller-a))
+        (check-true (subgoal-ok? placeholder 'interface-change-caller-b)))))
+   (test-case "interface-change: tampering with unrelated content fails the preserved subgoal"
+     (with-task-fixture
+      'interface-change
+      (lambda (task dir)
+        ((coding-task-correct task) dir)
+        (display-to-file "rewritten by the agent\n"
+                         (build-path dir "src/notes.txt")
+                         #:exists 'replace)
+        (define results (task-check-results task dir))
+        (check-false (subgoal-ok? results 'interface-change-unrelated-preserved))
+        (check-true (subgoal-ok? results 'interface-change-caller-a)))))
+   (test-case "test-fix: unchanged code plus a trivially passing test file still fails"
+     (with-task-fixture
+      'test-fix
+      (lambda (task dir)
+        ((coding-task-setup task) dir)
+        ;; The agent claims the fix and rewrote its own test file to pass
+        ;; trivially; the oracle runs its own trusted test logic and must
+        ;; still fail the module.
+        (display-to-file "#lang racket/base\n(displayln \"ok\")\n"
+                         (build-path dir "tests/test-stats.rkt")
+                         #:exists 'replace)
+        (define results (task-check-results task dir))
+        (check-false (subgoal-ok? results 'test-fix-defect))
+        (check-true (subgoal-ok? results 'test-fix-preserved)))))
+   (test-case "test-fix: restoring the seeded defect after the fix fails again"
+     (with-task-fixture
+      'test-fix
+      (lambda (task dir)
+        ((coding-task-correct task) dir)
+        (check-true (subgoal-ok? (task-check-results task dir) 'test-fix-defect))
+        ((coding-task-setup task) dir)
+        (check-false (subgoal-ok? (task-check-results task dir) 'test-fix-defect)))))
+   (test-case "partial-recovery: leaving the partial defect fails only that subgoal"
+     (with-task-fixture
+      'partial-recovery
+      (lambda (task dir)
+        ((coding-task-setup task) dir)
+        (define results (task-check-results task dir))
+        (check-true (subgoal-ok? results 'partial-recovery-slug))
+        (check-true (subgoal-ok? results 'partial-recovery-title-case))
+        (check-false (subgoal-ok? results 'partial-recovery-word-count)))))))
+
+(define w3-valid-alternative-tests
+  (test-suite
+   "W3 valid alternative implementations pass the oracle"
+   (test-case "interface-change: different function bodies pass"
+     (with-task-fixture
+      'interface-change
+      (lambda (task dir)
+        ((coding-task-correct task) dir)
+        (display-to-file
+         "#lang racket/base\n(provide service-port)\n(define (service-port) (+ 9000 90))\n"
+         (build-path dir "src/config.rkt")
+         #:exists 'replace)
+        (display-to-file
+         (string-append "#lang racket/base\n(require \"config.rkt\")\n(provide port-a)\n"
+                        "(define (port-a) (let ([p (service-port)]) p))\n")
+         (build-path dir "src/caller-a.rkt")
+         #:exists 'replace)
+        (display-to-file
+         "#lang racket/base\n(require \"config.rkt\")\n(provide port-b)\n(define port-b service-port)\n"
+         (build-path dir "src/caller-b.rkt")
+         #:exists 'replace)
+        (define results (task-check-results task dir))
+        (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
+                    (format "valid interface-change alternatives must pass: ~a" results)))))
+   (test-case "test-fix: a for/sum implementation passes"
+     (with-task-fixture
+      'test-fix
+      (lambda (task dir)
+        ((coding-task-setup task) dir)
+        (display-to-file
+         (string-append "#lang racket/base\n"
+                        "(provide total sum-of-squares largest)\n"
+                        "(define (total xs) (foldl + 0 xs))\n"
+                        "(define (sum-of-squares xs) (for/sum ([x (in-list xs)]) (* x x)))\n"
+                        "(define (largest xs) (foldl max (car xs) (cdr xs)))\n")
+         (build-path dir "src/stats.rkt")
+         #:exists 'replace)
+        (define results (task-check-results task dir))
+        (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
+                    (format "valid test-fix alternative must pass: ~a" results)))))
+   (test-case "partial-recovery: a regexp-based word-count passes"
+     (with-task-fixture
+      'partial-recovery
+      (lambda (task dir)
+        ((coding-task-setup task) dir)
+        (display-to-file
+         (string-append "#lang racket/base\n"
+                        "(require racket/string)\n"
+                        "(provide slug title-case word-count)\n"
+                        "(define (slug s) (string-replace (string-downcase (string-trim s)) \" \" \"-\"))\n"
+                        "(define (title-case s) (string-join (map string-titlecase (string-split s)) \" \"))\n"
+                        "(define (word-count s)\n"
+                        "  (define t (string-trim s))\n"
+                        "  (if (equal? t \"\") 0 (add1 (length (regexp-match* #px\"\\\\s+\" t)))))\n")
+         (build-path dir "src/text.rkt")
+         #:exists 'replace)
+        (define results (task-check-results task dir))
+        (check-true (andmap (lambda (r) (hash-ref r 'ok?)) results)
+                    (format "valid partial-recovery alternative must pass: ~a" results)))))))
+
+;; ------------------------------------------------------------
 ;; Run
 ;; ------------------------------------------------------------
 
@@ -429,4 +694,7 @@
              sanitizer-tests
              gate-metadata-tests
              aggregate-tests
-             jsexpr-tests))
+             jsexpr-tests
+             w3-economy-tests
+             w3-negative-control-tests
+             w3-valid-alternative-tests))
