@@ -73,6 +73,7 @@
            (path-string? . -> . (listof (cons/c exact-nonnegative-integer? evaluation-result?)))]
           [append-evidence-result! (path-string? evidence-provenance? . -> . void?)]
           [load-goal-evidence (path-string? . -> . (listof evidence-provenance?))]
+          [append-completion-evidence! (path-string? hash? . -> . void?)]
           [append-archive-marker! (path-string? task-conclusion? . -> . void?)]
           [load-conclusions-archived (path-string? . -> . (listof task-conclusion?))]
           [conclusion-hash->json-safe (-> hash? hash?)]))
@@ -218,6 +219,32 @@
           content
           (text-part-text (car content))))
     (hash->evidence-provenance (string->jsexpr text))))
+
+;; ============================================================
+;; Trusted completion evidence (v1.03.11 W2, issue #10366)
+;; ============================================================
+;; New append-only `completion.evidence` entry kind — no schema change to
+;; existing session-log kinds. The payload is the runtime-produced evidence
+;; record; the gate never reads it back for verification (it classifies the
+;; in-memory trusted metadata), so this entry is for audit/reconstruction.
+
+(define (completion-evidence->json ev)
+  (for/hash ([(k v) (in-hash ev)])
+    (values (string->symbol (format "~a" k))
+            (if (symbol? v)
+                (format "~a" v)
+                v))))
+
+(define (append-completion-evidence! path ev)
+  ((current-append-entry!-gt)
+   path
+   (make-message (generate-id)
+                 #f
+                 'system
+                 'completion.evidence
+                 (list (make-text-part (jsexpr->string (completion-evidence->json ev))))
+                 (current-seconds)
+                 (hasheq))))
 
 ;; ============================================================
 ;; Archive markers (v0.77.1 W1.4)

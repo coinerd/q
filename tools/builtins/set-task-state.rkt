@@ -39,7 +39,11 @@
          (only-in "../../runtime/context-assembly/completion-verification.rkt"
                   current-completion-verification-enabled
                   classify-completion-verification
-                  completion-gate-satisfied?))
+                  binding-complete?
+                  classify-bound-completion-verification)
+         ;; v1.03.11 W2 (#10366): runtime-owned expected binding.
+         (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
+                  verification-expected-binding))
 
 ;; State name → singleton mapping
 (define state-lookup
@@ -114,6 +118,18 @@
         0))
   (define completion-evidence
     (hasheq 'claimed? completion-event? 'result verification-result 'attempts verification-attempts))
+  ;; v1.03.11 W2: a fully-bound trusted record is validated against the
+  ;; runtime's current expected binding (task/session/turn/scope/check-digest)
+  ;; and re-checked for revision freshness at decision time. Legacy unbound
+  ;; records keep the v1.03.10 classification, preserving existing behavior.
+  ;; Deliberate compatibility path: the production channel never emits
+  ;; unbound records (trusted-completion-metadata is #f or fully bound), so
+  ;; this fallback only serves v1.03.10-era tests and callers. New callers
+  ;; must emit a bound record; never populate this map from tool arguments.
+  (define completion-status
+    (if (and trusted-evidence (binding-complete? trusted-evidence))
+        (classify-bound-completion-verification trusted-evidence (verification-expected-binding))
+        (classify-completion-verification completion-evidence)))
   (cond
     [(not state-name) (make-error-result "Missing required argument: state")]
     [(not event-name) (make-error-result "Missing required argument: event")]
@@ -132,9 +148,9 @@
        ;; skips this clause entirely, preserving the exact prior behavior.
        [(and completion-event?
              (current-completion-verification-enabled)
-             (not (completion-gate-satisfied? completion-evidence)))
+             (not (eq? completion-status 'independently-verified)))
         (make-error-result (format "Completion requires independent verification: ~a"
-                                   (classify-completion-verification completion-evidence)))]
+                                   completion-status))]
        [else
         ;; v0.76.7 C3: Emit event for session layer to consume
         ;; v0.76.8 I2: Guard event emission against failures
@@ -152,9 +168,7 @@
                       (if force-reset #t #f)))
             (define payload
               (if (and completion-event? (current-completion-verification-enabled))
-                  (hash-set base-payload
-                            'completion-verification
-                            (classify-completion-verification completion-evidence))
+                  (hash-set base-payload 'completion-verification completion-status)
                   base-payload))
             (ev-pub "tool.set-task-state.completed" payload)))
         ;; Here we just package the request
@@ -167,9 +181,7 @@
                   force-reset))
         (define result-payload
           (if (and completion-event? (current-completion-verification-enabled))
-              (hash-set base-result
-                        '_completion-verification
-                        (classify-completion-verification completion-evidence))
+              (hash-set base-result '_completion-verification completion-status)
               base-result))
         (make-success-result (list (hasheq 'type
                                            "text"

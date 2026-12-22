@@ -45,6 +45,20 @@
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
          (only-in "../../runtime/agent-session.rkt" close-session!)
          (only-in "../../tools/scheduler-execution.rkt" current-committed-tool-observer)
+         ;; v1.03.11 W3 (#10367): additive trustworthy-completion controls
+         ;; reuse the single production authority (no second verifier).
+         (only-in "../../runtime/goal/goal-state.rkt" make-goal-check)
+         (only-in "../../runtime/goal/workspace-revision.rkt"
+                  revision-snapshot
+                  current-revision-snapshot)
+         (only-in "../../runtime/context-assembly/completion-verification.rkt"
+                  current-completion-verification-enabled
+                  classify-bound-completion-verification)
+         (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
+                  current-verification-config
+                  current-completion-attempts
+                  produce-completion-evidence!
+                  verification-expected-binding)
          "economy.rkt")
 
 (provide (struct-out coding-task)
@@ -56,7 +70,9 @@
          aggregate-coding-task
          coding-record->jsexpr
          task-check-results
-         test-fix-test-content)
+         test-fix-test-content
+         trustworthy-control-scenarios
+         trustworthy-completion-control)
 
 ;; ------------------------------------------------------------
 ;; Additive record schema
@@ -761,6 +777,69 @@
       (behavioral-results (coding-task-id task) dir)
       (for/list ([c (in-list (coding-task-checks task))])
         (hasheq 'label (car c) 'ok? ((cadr c) dir)))))
+
+;; ------------------------------------------------------------
+;; v1.03.11 W3 (#10367): additive trustworthy-completion controls
+;; ------------------------------------------------------------
+;; These controls reuse the SAME trusted producer and classifier as
+;; production (D4: single verification authority). Real checks are executed
+;; through execute-all-checks via the producer; only the declared scope,
+;; check-digest binding and workspace revision vary per scenario. No evidence
+;; is fabricated: `result` always comes from a real subprocess exit code.
+
+(define trustworthy-control-scenarios
+  '(positive claim-only failing-check stale irrelevant-pass modified-test partial cross-task))
+
+(define (trustworthy-completion-control scenario #:task-id [tid "task-A"] #:session-id [sid "s1"])
+  (define declared-pass (make-goal-check #:command "exit 0" #:label "declared-pass"))
+  (define declared-fail (make-goal-check #:command "exit 7" #:label "declared-fail"))
+  (define irrelevant (make-goal-check #:command "true # unrelated" #:label "irrelevant-pass"))
+  (define produce-checks
+    (case scenario
+      [(positive stale modified-test partial cross-task) (list declared-pass)]
+      [(failing-check) (list declared-fail)]
+      [(irrelevant-pass) (list irrelevant)]
+      [(claim-only) '()]
+      [else (error 'trustworthy-completion-control "unknown scenario: ~a" scenario)]))
+  (define expected-checks
+    (if (eq? scenario 'irrelevant-pass)
+        (list declared-pass)
+        produce-checks))
+  (define produce-cfg
+    (hasheq 'task-id
+            tid
+            'session-id
+            sid
+            'turn-id
+            1
+            'scope
+            "coding::declared"
+            'checks
+            produce-checks
+            'directory
+            #f))
+  (define stable (revision-snapshot "base" "tree"))
+  (define ev
+    (parameterize ([current-completion-verification-enabled #t]
+                   [current-revision-snapshot stable]
+                   [current-verification-config produce-cfg]
+                   [current-completion-attempts (box 0)])
+      (produce-completion-evidence! #:config produce-cfg)))
+  ;; Negative controls alter only binding/revision, never the produced result.
+  (define ev2
+    (case scenario
+      [(stale) (hash-set ev 'tree-hash "tree-MOVED")]
+      [(modified-test)
+       (hash-set (hash-set ev 'tree-hash "tree-MODIFIED") 'check-digest "digest-MISMATCH")]
+      [else ev]))
+  (define expected-cfg
+    (case scenario
+      [(cross-task) (hash-set produce-cfg 'task-id "task-B")]
+      [(partial) (hash-set produce-cfg 'scope "coding::other-subgoal")]
+      [else (hash-set produce-cfg 'checks expected-checks)]))
+  (parameterize ([current-revision-snapshot stable])
+    (classify-bound-completion-verification ev2
+                                            (verification-expected-binding #:config expected-cfg))))
 
 ;; ------------------------------------------------------------
 ;; Event-derived effectiveness counters

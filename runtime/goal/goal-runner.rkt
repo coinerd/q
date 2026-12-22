@@ -37,6 +37,8 @@
          "goal-agent-evaluator.rkt"
          "goal-evidence.rkt"
          "goal-checks.rkt"
+         ;; v1.03.11 W1 (#10365): single, content-based revision identity.
+         (only-in "workspace-revision.rkt" current-repo-base-sha current-working-tree-hash)
          "../../llm/provider.rkt"
          (only-in "../../util/time.rkt" now-epoch-ms)
          (only-in "../../util/loop-result.rkt" loop-result? loop-result-messages make-loop-result)
@@ -99,22 +101,11 @@
 ;; v0.99.78 W3 (G-5): evidence provenance helpers
 ;; ============================================================
 
-;; Current base commit SHA (git rev-parse HEAD). #f if not a repo.
-(define (current-repo-base-sha)
-  (with-handlers ([exn:fail? (lambda (e) #f)])
-    (define out (with-output-to-string (lambda () (system "git rev-parse HEAD 2>/dev/null"))))
-    (define trimmed (string-trim out))
-    (if (string=? trimmed "") #f trimmed)))
-
-;; Working-tree hash: `git stash create` yields a commit object for the
-;; current working tree without mutating it; if the tree is clean it
-;; returns #f and we fall back to the base SHA (tree == base).
-(define (current-working-tree-hash)
-  (define base (current-repo-base-sha))
-  (with-handlers ([exn:fail? (lambda (e) base)])
-    (define out (with-output-to-string (lambda () (system "git stash create 2>/dev/null"))))
-    (define trimmed (string-trim out))
-    (if (or (string=? trimmed "") (string=? trimmed "false")) base trimmed)))
+;; v1.03.11 W1 (#10365): current-repo-base-sha and current-working-tree-hash
+;; are now provided by runtime/goal/workspace-revision.rkt (re-exported from
+;; the require above). The former `git stash create` implementation embedded
+;; a timestamp in the commit id, so identical content captured at different
+;; times looked stale. The shared helper is content-based and stable.
 
 ;; Inspect persisted `goal.evidence` entries against the current base SHA
 ;; and working-tree hash. Returns a list of re-verify instruction strings

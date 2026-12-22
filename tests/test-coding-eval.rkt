@@ -757,6 +757,29 @@
                            (check-false (subgoal-ok? results 'test-fix-test-file-preserved)))))))
 
 ;; ------------------------------------------------------------
+;; v1.03.11 W3 (#10367): trustworthy-completion controls
+;; ------------------------------------------------------------
+;; Exercise the single production authority end-to-end:
+;; real check exit codes -> trusted record -> bound classification.
+
+(define trustworthy-control-tests
+  (test-suite "trustworthy-completion controls"
+    (test-case "scenario registry is frozen and complete"
+      (check-equal?
+       trustworthy-control-scenarios
+       '(positive claim-only failing-check stale irrelevant-pass modified-test partial cross-task)))
+    (test-case "positive: passing declared check is admitted"
+      (check-equal? (trustworthy-completion-control 'positive) 'independently-verified))
+    (test-case "negative controls are all refused"
+      (check-equal? (trustworthy-completion-control 'claim-only) 'verification-unavailable)
+      (check-equal? (trustworthy-completion-control 'failing-check) 'verification-failed)
+      (check-equal? (trustworthy-completion-control 'stale) 'verification-unavailable)
+      (check-equal? (trustworthy-completion-control 'irrelevant-pass) 'verification-unavailable)
+      (check-equal? (trustworthy-completion-control 'modified-test) 'verification-unavailable)
+      (check-equal? (trustworthy-completion-control 'partial) 'verification-unavailable)
+      (check-equal? (trustworthy-completion-control 'cross-task) 'verification-unavailable))))
+
+;; ------------------------------------------------------------
 ;; Run
 ;; ------------------------------------------------------------
 
@@ -772,4 +795,5 @@
              w3-economy-tests
              w3-negative-control-tests
              w3-valid-alternative-tests
-             w3-oracle-hardening-tests))
+             w3-oracle-hardening-tests
+             trustworthy-control-tests))
