@@ -35,7 +35,26 @@
 ;;   must classify its semantic lifetime. State that spans turns within one
 ;;   session belongs in session-owned lifecycle-state, NOT a dynamic parameter.
 
-(;; Bound only during one owned author-phase executor dispatch, unwound on
+(;; v1.03.11 trusted completion evidence. Runtime-owned verification policy,
+ ;; set at orchestration startup/registration from validated external checks;
+ ;; never from tool args or model output. Fail-closed default.
+ ("runtime/context-assembly/trusted-evidence.rkt"
+  (current-verification-config . CONFIGURATION))
+ ;; Single evidence record and bounded attempt counter, rebound for one
+ ;; completion decision/prompt and unwound afterward; never cross-turn state.
+ ("runtime/context-assembly/trusted-evidence.rkt"
+  (current-trusted-completion-evidence . PROMPT_LOCAL)
+  (current-completion-attempts . PROMPT_LOCAL))
+ ;; Append-only session evidence log path and per-check timeout: fixed runtime
+ ;; configuration for the process/run, not per-turn mutable state.
+ ("runtime/context-assembly/trusted-evidence.rkt"
+  (current-completion-evidence-log-path . CONFIGURATION)
+  (current-verification-timeout . CONFIGURATION))
+ ;; Injected revision-snapshot service seam for workspace identity; production
+ ;; shells out to git, tests may inject an immutable (base . tree) pair.
+ ("runtime/goal/workspace-revision.rkt"
+  (current-revision-snapshot . SERVICE_HANDLE))
+ ;; Bound only during one owned author-phase executor dispatch, unwound on
  ;; return/failure; not durable author authority or session state. Reviewed
  ;; here: a phase dispatch may span turns, so TURN_LOCAL would be misleading.
  ;; Its immutable tool-admission scope is neither configuration nor a service.
