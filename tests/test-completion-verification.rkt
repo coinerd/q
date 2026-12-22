@@ -6,7 +6,7 @@
 ;; @suite default
 ;; @boundary unit
 
-;; tests/test-completion-verification.rkt — v1.03.10 W2 (issue #10359)
+;; tests/test-completion-verification.rkt — current-release W2 (issue #10359)
 ;; Positive/negative controls for the opt-in verification gate. The feature is
 ;; off by default; when on, only runtime-supplied independent evidence can
 ;; admit completion. Model-written tool arguments are never evidence.

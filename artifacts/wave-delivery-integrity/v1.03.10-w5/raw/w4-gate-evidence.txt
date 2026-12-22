@@ -1,0 +1,4 @@
+W4 #10360: shadow-only recovery assessment at 941798f058e7ce3bfebc846a3120b1b221b91abc.
+Unchanged-argument repeats distinguished from changed-condition retries; exact ties resolved lexicographically.
+tests/test-shadow-recovery.rkt 11, test-iteration-retry-policy.rkt 16 pass; production steering/cooldown untouched.
+Additional hints remain shadow-only; no approval, sandbox or activation change.

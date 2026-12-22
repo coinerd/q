@@ -1,0 +1,78 @@
+{
+ "acceptance-criteria-sha256": "a7d44da420d82bbf13fda4c800f50ec8bd2802f21854cfef9860c23cbdc8c442",
+ "baseline": "77a5e580cfe91bbbc74c53e122e01a6229ed412c",
+ "checks": {
+  "gate-honesty": "G1-G34, ADR-0015, #10270, ABSTAIN dispositions, frozen performance thresholds, sandbox/approval boundaries, combine-with-original=false and all v1.activation.* defaults preserved. No real-model effectiveness, productivity or operational-completion claim; protected CI authoritative.",
+  "review": "Independent exact-head reviews APPROVED at 27b938f596f51d921040f0f2ee649a183f17c979 and 92d1afd70fe00e088e19e407ab69de16e3e78958; reviewed trees equal their merge trees; PR #10362 18/18 and PR #10363 19/19 completed, 0 failed; post-merge main verified."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "5a76a7c47cc9c630897ade36ea15ebfd3b2c4372",
+   "pr": 10362,
+   "pr-ci": "18/18 completed, 0 failed; merge tree identical to reviewed tree",
+   "reviewed": "27b938f596f51d921040f0f2ee649a183f17c979"
+  },
+  {
+   "conclusion": "success",
+   "merge": "941798f058e7ce3bfebc846a3120b1b221b91abc",
+   "pr": 10363,
+   "pr-ci": "19/19 completed, 0 failed; merge tree identical to reviewed tree",
+   "reviewed": "92d1afd70fe00e088e19e407ab69de16e3e78958"
+  }
+ ],
+ "milestone": 927,
+ "plan": "9ea8ef698e2a6f92a706806e1839680ed36f8eb70eb82c295d828a5c882b3d43",
+ "plan-file": ".planning/PLAN-V1.03.10.md (workspace, repo-external)",
+ "recorded-head": "941798f058e7ce3bfebc846a3120b1b221b91abc",
+ "schema": "artifact-provenance-matrix/1",
+ "validation-sha256": "8e96970d73f9c6712480431f0053d136a6a6b56a13df81b16ed2ba96d70470b3",
+ "version": "1.03.10",
+ "waves": [
+  {
+   "disposition": "Advisory native-tool discovery guidance only; no new tool, index, schema, permission or activation change; no model-adoption claim.",
+   "issue": 10357,
+   "prs": [
+    10362,
+    10363
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Opt-in completion verification disabled by default, trusted exec-context evidence only, bounded attempts, malformed metadata fails closed; production producer deferred.",
+   "issue": 10359,
+   "prs": [
+    10362,
+    10363
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Seven deterministic offline coding workloads with independent behavioral oracles, negative controls and strengthened config-variation/test-identity checks; measurement surface only.",
+   "issue": 10358,
+   "prs": [
+    10362,
+    10363
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Shadow-only recovery assessment with deterministic tie resolution and changed-condition override; production steering and detector/cooldown unchanged.",
+   "issue": 10360,
+   "prs": [
+    10362,
+    10363
+   ],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Focused/impact tests, historical semantic differential, frozen p50 thresholds and any-wrap/traverse profiling preserved; issues/board reconciled with merge evidence.",
+   "issue": 10361,
+   "prs": [
+    10362,
+    10363
+   ],
+   "wave": "W5"
+  }
+ ]
+}

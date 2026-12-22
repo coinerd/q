@@ -1,0 +1,5 @@
+W3 #10358: seven deterministic offline coding workloads at 941798f058e7ce3bfebc846a3120b1b221b91abc.
+Historical bug-fix/feature/refactor/diagnose tasks semantically unchanged; interface-change/test-fix/partial-recovery additive.
+Independent oracles: trusted config-variation rejects hardcoded callers; byte-identical original-test check rejects tampering.
+tests/test-coding-eval.rkt 35, test-behavioral-oracle.rkt 7, test-economy.rkt 2 pass; 7/7 tasks verified offline.
+Deterministic measurement surface only; controlled real-model effectiveness remains missing, never a pass.

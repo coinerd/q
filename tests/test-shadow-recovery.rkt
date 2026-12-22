@@ -6,7 +6,7 @@
 ;; @suite default
 ;; @boundary unit
 
-;; tests/test-shadow-recovery.rkt — v1.03.10 W4 (issue #10360)
+;; tests/test-shadow-recovery.rkt — current-release W4 (issue #10360)
 ;; Shadow-only recovery assessment controls. Existing detection/cooldown
 ;; behavior is asserted unchanged; the new hint is observation only.
 
