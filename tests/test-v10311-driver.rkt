@@ -10,7 +10,8 @@
          "../benchmarks/eval/v10311-driver.rkt"
          (only-in "../benchmarks/eval/v10311-driver.rkt"
                   current-v10311-ancestry-check
-                  live-reconciliation-extras)
+                  live-reconciliation-extras
+                  v10311-verify-settings)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" initialize-campaign!))
 
 (define-runtime-path fixture-dir "fixtures/v10311-campaign")
@@ -128,3 +129,7 @@
   (check-equal? (hash-ref extras 'completed-streams) 0)
   (check-equal? (hash-ref extras 'observed-input) 0)
   (check-equal? (hash-ref extras 'observed-output) 0))
+
+(test-case "v10311 live settings carry the manifest thinking and effort pins"
+  (define settings (v10311-verify-settings (hash-ref (read-json-file manifest-path) 'backend)))
+  (check-equal? settings (hasheq 'thinking (hasheq 'type "enabled") 'reasoning-effort "low")))

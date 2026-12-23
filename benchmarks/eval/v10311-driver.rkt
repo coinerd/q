@@ -40,7 +40,17 @@
          current-v10311-clock
          current-v10311-head
          current-v10311-ancestry-check
-         live-reconciliation-extras)
+         live-reconciliation-extras
+         v10311-verify-settings)
+
+;; Every live outbound body must carry the manifest-pinned thinking and
+;; reasoning-effort fields. The pair harness injects these when `#:settings`
+;; is supplied; the rehearsal endpoint is #f so this is inert offline.
+(define (v10311-verify-settings backend)
+  (hasheq 'thinking
+          (hash-ref backend 'thinking)
+          'reasoning-effort
+          (hash-ref backend 'reasoning_effort)))
 
 ;; For a live wire pair, controlled-campaign reconciles each arm record against
 ;; the authoritative campaign ledger. The thin driver previously returned only
@@ -539,6 +549,7 @@
                  condensed)))
          #:endpoint endpoint
          #:arms ledger-arms
+         #:settings (v10311-verify-settings backend)
          #:evidence-class evidence-class
          #:config (and (not simulated?) (make-v10311-cfg evidence-class)))))
     ;; Fail closed on infrastructure failures and unresolved accounting.
