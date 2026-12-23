@@ -55,9 +55,29 @@
 
 (define done-frame (bytes-append #"data: [DONE]\n\n"))
 
-;; One OpenAI tool-call delta per frame: the strict adapter rejects a frame
-;; carrying more than one tool delta.
-(define (tool-call-frames turn rid)
+;; Indexed OpenAI tool-call deltas. Multiple calls per frame, fragmented
+;; arguments and interleaved indices are all legitimate wire shapes; malformed
+;; or conflicting batches are injected as explicit fault streams.
+(define (tool-call-frame rid deltas)
+  (hasheq
+   'id
+   rid
+   'model
+   model-name
+   'choices
+   (list
+    (hasheq 'index 0 'finish_reason 'null 'delta (hasheq 'role "assistant" 'tool_calls deltas)))))
+
+(define (split-arguments s)
+  (define n (max 1 (quotient (string-length s) 6)))
+  (let loop ([rest s]
+             [acc '()])
+    (cond
+      [(zero? (string-length rest)) (reverse acc)]
+      [(<= (string-length rest) n) (reverse (cons rest acc))]
+      [else (loop (substring rest n) (cons (substring rest 0 n) acc))])))
+
+(define (tool-call-frames turn rid #:stream-mode [stream-mode 'indexed])
   (define text
     (string-join (for/list ([item (in-list turn)]
                             #:when (and (pair? item) (eq? (car item) 'text)))
@@ -76,27 +96,69 @@
                         #:when (and (pair? item) (eq? (car item) 'tools)))
                (for/list ([tc (in-list (cadr item))]
                           [i (in-naturals)])
-                 (hasheq 'index
-                         0
-                         'id
-                         (format "~a-~a" rid i)
-                         'type
-                         "function"
-                         'function
-                         (hasheq 'name (car tc) 'arguments (jsexpr->string (cadr tc))))))))
-  (append (list text-frame)
-          (for/list ([call (in-list calls)])
-            (hasheq 'id
-                    rid
-                    'model
-                    model-name
-                    'choices
-                    (list (hasheq 'index
-                                  0
-                                  'finish_reason
-                                  'null
-                                  'delta
-                                  (hasheq 'role "assistant" 'tool_calls (list call))))))))
+                 (list i (car tc) (jsexpr->string (cadr tc)))))))
+  (define (one-delta idx name args [id #f])
+    (hasheq 'index
+            idx
+            'id
+            (or id (format "~a-~a" rid idx))
+            'type
+            "function"
+            'function
+            (hasheq 'name name 'arguments args)))
+  (define call-frames
+    (case stream-mode
+      [(multi-frame)
+       (if (null? calls)
+           '()
+           (list (tool-call-frame rid
+                                  (for/list ([c (in-list calls)])
+                                    (one-delta (car c) (cadr c) (caddr c))))))]
+      [(fragmented-interleaved)
+       (define per-call
+         (for/list ([c (in-list calls)])
+           (for/list ([frag (in-list (split-arguments (caddr c)))]
+                      [j (in-naturals)])
+             (one-delta (car c)
+                        (if (zero? j)
+                            (cadr c)
+                            "")
+                        frag
+                        (if (zero? j)
+                            (format "~a-~a" rid (car c))
+                            "")))))
+       (define steps (apply max 0 (map length per-call)))
+       (for/list ([step (in-range steps)])
+         (define deltas
+           (for/list ([seq (in-list per-call)]
+                      #:when (< step (length seq)))
+             (list-ref seq step)))
+         (tool-call-frame rid deltas))]
+      [(malformed-batch)
+       (list (tool-call-frame rid
+                              (list (hasheq 'id
+                                            (format "~a-0" rid)
+                                            'type
+                                            "function"
+                                            'function
+                                            (hasheq 'name "read" 'arguments "{}")))))]
+      [(conflict-batch)
+       (for/list ([id (in-list (list (format "~a-0" rid) (format "~a-conflict" rid)))])
+         (tool-call-frame rid (list (one-delta 0 "read" "{}" id))))]
+      [(incomplete-batch)
+       (if (null? calls)
+           '()
+           (list (tool-call-frame
+                  rid
+                  (list (one-delta (car (car calls)) (cadr (car calls)) "not-json")))))]
+      [(unbounded-batch)
+       (list (tool-call-frame rid
+                              (for/list ([i (in-range 65)])
+                                (one-delta i "read" "{}"))))]
+      [else
+       (for/list ([c (in-list calls)])
+         (tool-call-frame rid (list (one-delta (car c) (cadr c) (caddr c)))))]))
+  (append (list text-frame) call-frames))
 
 (define (final-frame rid turn #:usage [usage (default-usage turn)])
   (define finish
@@ -157,7 +219,7 @@
        (sleep 0.01)
        (loop (add1 attempts))])))
 
-(define (serve-request in out request-number state faults count-box id-box)
+(define (serve-request in out request-number state faults count-box id-box stream-mode)
   (define body (read-request in))
   (define rid (take-request-id! id-box))
   (set-box! count-box (add1 (unbox count-box)))
@@ -166,9 +228,15 @@
   (define idx (hash-ref state key 0))
   (define turn (list-ref turns (modulo idx (length turns))))
   (define fault (hash-ref faults request-number #f))
+  (define effective-mode
+    (if (memq fault '(malformed-batch conflict-batch incomplete-batch unbounded-batch))
+        fault
+        stream-mode))
   (define next-state (hash-set state key (add1 idx)))
   (define frames
-    (append (map sse-frame (append (tool-call-frames turn rid) (list (final-frame rid turn))))
+    (append (map sse-frame
+                 (append (tool-call-frames turn rid #:stream-mode effective-mode)
+                         (list (final-frame rid turn))))
             (list done-frame)))
   (cond
     [(eq? fault 'http-500)
@@ -192,7 +260,8 @@
                      rid
                      (apply bytes-append
                             (map (lambda (j) (sse-frame (hash-set j 'model "not-the-pinned-model")))
-                                 (append (tool-call-frames turn rid) (list (final-frame rid turn))))
+                                 (append (tool-call-frames turn rid #:stream-mode effective-mode)
+                                         (list (final-frame rid turn))))
                             done-frame))]
     [(eq? fault 'bad-usage)
      (write-response out
@@ -214,7 +283,8 @@
 (define (call-with-v10311-loopback proc
                                    #:faults [faults (hasheq)]
                                    #:count-box [count-box (box 0)]
-                                   #:id-box [id-box (box '())])
+                                   #:id-box [id-box (box '())]
+                                   #:stream-mode [stream-mode 'indexed])
   (define listener (tcp-listen 0 16 #t "127.0.0.1"))
   (define port
     (call-with-values (lambda () (tcp-addresses listener #t))
@@ -224,19 +294,24 @@
   (define state-box (box (hasheq)))
   (define request-box (box 0))
   (define server
-    (thread
-     (lambda ()
-       (let loop ()
-         (when (not (unbox stop))
-           (with-handlers ([exn? void])
-             (define-values (in out) (tcp-accept listener))
-             (set-box! request-box (add1 (unbox request-box)))
-             (set-box!
-              state-box
-              (serve-request in out (unbox request-box) (unbox state-box) faults count-box id-box))
-             (close-output-port out)
-             (close-input-port in))
-           (loop))))))
+    (thread (lambda ()
+              (let loop ()
+                (when (not (unbox stop))
+                  (with-handlers ([exn? void])
+                    (define-values (in out) (tcp-accept listener))
+                    (set-box! request-box (add1 (unbox request-box)))
+                    (set-box! state-box
+                              (serve-request in
+                                             out
+                                             (unbox request-box)
+                                             (unbox state-box)
+                                             faults
+                                             count-box
+                                             id-box
+                                             stream-mode))
+                    (close-output-port out)
+                    (close-input-port in))
+                  (loop))))))
   (dynamic-wind void
                 (lambda () (proc endpoint))
                 (lambda ()

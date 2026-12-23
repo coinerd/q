@@ -122,21 +122,52 @@
 (define (stream-chunk-provenance c)
   (and (attributed-chunk? c) (attributed-chunk-provenance c)))
 
+;; A single SSE frame may carry multiple indexed tool-call deltas. Keep every
+;; delta in wire order without projecting away sibling calls; the plain
+;; six-field stream-chunk remains the single-delta shape used by all existing
+;; callers, and delta-tool-call is the first delta in the frame.
+(struct multi-tool-chunk attributed-chunk (delta-tool-calls)
+  #:transparent
+  #:property prop:custom-write
+  (lambda (_ out _mode) (display "#<stream-chunk>" out)))
+(define (stream-chunk-tool-call-deltas c)
+  (cond
+    [(multi-tool-chunk? c) (multi-tool-chunk-delta-tool-calls c)]
+    [(stream-chunk-delta-tool-call c)
+     =>
+     (lambda (d) (list d))]
+    [else '()]))
+
 (define (make-stream-chunk delta-text
                            delta-tool-call
                            usage
                            done?
                            #:delta-thinking [delta-thinking #f]
                            #:finish-reason [finish-reason #f]
+                           #:delta-tool-calls [delta-tool-calls #f]
                            #:provenance [provenance #f])
+  (when delta-tool-calls
+    (unless (and (pair? delta-tool-calls)
+                 (andmap hash? delta-tool-calls)
+                 (equal? (car delta-tool-calls) delta-tool-call))
+      (error 'make-stream-chunk "invalid tool-call delta batch")))
   (if provenance
-      (attributed-chunk delta-text
-                        delta-tool-call
-                        delta-thinking
-                        usage
-                        done?
-                        finish-reason
-                        provenance)
+      (if delta-tool-calls
+          (multi-tool-chunk delta-text
+                            delta-tool-call
+                            delta-thinking
+                            usage
+                            done?
+                            finish-reason
+                            provenance
+                            delta-tool-calls)
+          (attributed-chunk delta-text
+                            delta-tool-call
+                            delta-thinking
+                            usage
+                            done?
+                            finish-reason
+                            provenance))
       (stream-chunk delta-text delta-tool-call delta-thinking usage done? finish-reason)))
 
 ;; ============================================================
@@ -207,6 +238,7 @@
          stream-chunk-usage
          stream-chunk-done?
          stream-chunk-finish-reason
+         stream-chunk-tool-call-deltas
          ;; Struct type tool-call-intent (predicate + accessors)
          tool-call-intent
          tool-call-intent?
@@ -227,8 +259,9 @@
                        [make-stream-chunk
                         (->* ((or/c string? #f) (or/c hash? #f) (or/c hash? #f) boolean?)
                              (#:delta-thinking (or/c string? #f)
-                                               #:finish-reason finish-reason/c
-                                               #:provenance (or/c hash? #f))
+                              #:finish-reason finish-reason/c
+                              #:delta-tool-calls (or/c #f (and/c pair? (listof hash?)))
+                              #:provenance (or/c hash? #f))
                              stream-chunk?)]
                        [make-tool-call-intent (-> string? string? hash? tool-call-intent?)]
                        [tool-call-intent->hash (-> tool-call-intent? hash?)]

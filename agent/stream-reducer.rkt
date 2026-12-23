@@ -96,10 +96,8 @@
             (if th
                 (list (cons 'thinking-delta th))
                 '()))
-          (let ([tc (stream-chunk-delta-tool-call chunk)])
-            (if tc
-                (list (cons 'tool-call-delta tc))
-                '()))
+          (for/list ([tc (in-list (stream-chunk-tool-call-deltas chunk))])
+            (cons 'tool-call-delta tc))
           (if (stream-chunk-done? chunk)
               (list (cons 'done
                           (hasheq 'usage
