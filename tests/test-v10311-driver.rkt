@@ -7,7 +7,8 @@
          racket/file
          racket/runtime-path
          rackunit
-         "../benchmarks/eval/v10311-driver.rkt")
+         "../benchmarks/eval/v10311-driver.rkt"
+         (only-in "../benchmarks/eval/v10311-driver.rkt" current-v10311-ancestry-check))
 
 (define-runtime-path fixture-dir "fixtures/v10311-campaign")
 (define manifest-path (build-path fixture-dir "MANIFEST.json"))
@@ -18,6 +19,15 @@
   (call-with-input-file p read-json))
 (define auth-fixture (read-json-file auth-path))
 (define fixed-clock (lambda () (* 1000 (+ (hash-ref auth-fixture 'grant_unix) 60))))
+
+;; Rehearsals run in shallow CI checkouts, where the qualified parent commit is
+;; not present as a git object. Use a pinned ancestry oracle for the fixture and
+;; leave the production default (git merge-base) unchanged.
+(define fixture-ancestry-check
+  (lambda (sha head)
+    (and (equal? sha (hash-ref auth-fixture 'qualified_implementation_sha256))
+         (string? head)
+         (regexp-match? #px"^[0-9a-f]{40}$" head))))
 
 (define (temp-root)
   (define p (build-path (find-system-path 'temp-dir) (format "q-v10311-ws-~a" (random 1000000000))))
@@ -36,7 +46,8 @@
                               #:manifest [manifest manifest-path]
                               #:clock [clock fixed-clock]
                               #:simulated? [simulated? #t])
-  (parameterize ([current-v10311-clock clock])
+  (parameterize ([current-v10311-clock clock]
+                 [current-v10311-ancestry-check fixture-ancestry-check])
     (run-v10311-campaign! #:manifest manifest
                           #:authorization auth-path
                           #:review review-path

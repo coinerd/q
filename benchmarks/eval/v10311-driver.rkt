@@ -38,7 +38,8 @@
          validate-v10311-manifest!
          v10311-manifest-limits
          current-v10311-clock
-         current-v10311-head)
+         current-v10311-head
+         current-v10311-ancestry-check)
 
 ;; ------------------------------------------------------------
 ;; Immutable pins (owner-authorized via HANDOFF.md section 9)
@@ -71,6 +72,10 @@
 
 (define current-v10311-clock (make-parameter (lambda () (current-inexact-milliseconds))))
 (define current-v10311-head (make-parameter #f))
+;; Lineage authority for rehearsals that run in shallow checkouts: production
+;; uses git ancestry; callers that can supply an independently pinned ancestry
+;; may parameterize this to avoid dependence on local object availability.
+(define current-v10311-ancestry-check (make-parameter (lambda (sha head) (sha-ancestor? sha head))))
 
 (define-runtime-path oracle-check-script "v10311-check.rkt")
 
@@ -209,7 +214,7 @@
   (unless (and (>= now grant) (< now expiry))
     (fail 'authorization-expired (format "now=~a window=~a..~a" now grant expiry)))
   (define impl-sha (hash-ref auth 'qualified_implementation_sha256 #f))
-  (unless (and (string? impl-sha) (sha-ancestor? impl-sha (head-sha)))
+  (unless (and (string? impl-sha) ((current-v10311-ancestry-check) impl-sha (head-sha)))
     (fail 'lineage "qualified implementation SHA is not in HEAD lineage" impl-sha))
   (define net (hash-ref auth 'net_ceilings #f))
   (require-hash! net "net_ceilings")
@@ -464,13 +469,12 @@
     ;; manifest-derived limits clamp every physical send, including retries,
     ;; and carry prior-run totals into cumulative checks.
     (define pair-result
-      (parameterize
-          ([current-live-authorization
-            (and (not simulated?) (live-authorization manifest-sha api-key #f))]
-           [current-campaign-limits
-            (if simulated?
-                (current-campaign-limits)
-                (v10311-manifest-limits ceiling prior-states started))])
+      (parameterize ([current-live-authorization (and (not simulated?)
+                                                      (live-authorization manifest-sha api-key #f))]
+                     [current-campaign-limits
+                      (if simulated?
+                          (current-campaign-limits)
+                          (v10311-manifest-limits ceiling prior-states started))])
         (call-with-offline-pair
          pair-root
          'task
@@ -506,7 +510,7 @@
          #:endpoint endpoint
          #:arms ledger-arms
          #:evidence-class evidence-class
-           #:config (and (not simulated?) (make-v10311-cfg evidence-class)))))
+         #:config (and (not simulated?) (make-v10311-cfg evidence-class)))))
     ;; Fail closed on infrastructure failures and unresolved accounting.
     (for ([rec (in-list (hash-ref pair-result 'records))])
       (when (hash-ref rec 'infra-failure? #f)
