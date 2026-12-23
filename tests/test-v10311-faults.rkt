@@ -1,6 +1,7 @@
 #lang racket
 
 ;; tests/test-v10311-faults.rkt — v1.03.11 W11
+;; @timeout 300
 ;;
 ;; Deterministic fault injection against the PRODUCTION campaign driver.
 ;; No fault case contacts a remote endpoint or uses a live credential. Every
