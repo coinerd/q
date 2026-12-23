@@ -444,19 +444,12 @@
     [(exn:fail:q-local-protocol? e) (raise e)]
     [(exn:fail:network:timeout:stream? e) (raise e)]
     [(exn:fail:network:peer-closed? e) (raise e)]
-    [(or (exn:fail:network? e)
-         (regexp-match? #px"(?i:connection|network|errno=|stream port|broken pipe|reset)"
-                        (exn-message e)))
+    [else
      (raise (provider-error (format "Stream read error: ~a" (exn-message e))
                             (current-continuation-marks)
                             (hash)
                             'network
-                            #f))]
-    [else
-     (raise (exn:fail:q-local-protocol (format "Local stream failure: ~a" (exn-message e))
-                                       (current-continuation-marks)
-                                       'parse
-                                       'openai-stream))]))
+                            #f))]))
 
 ;; ============================================================
 ;; Provider constructor
