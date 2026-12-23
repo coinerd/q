@@ -41,7 +41,8 @@
          current-v10311-head
          current-v10311-ancestry-check
          live-reconciliation-extras
-         v10311-verify-settings)
+         v10311-verify-settings
+         make-v10311-cfg)
 
 ;; Every live outbound body must carry the manifest-pinned thinking and
 ;; reasoning-effort fields. The pair harness injects these when `#:settings`
@@ -76,6 +77,10 @@
 (define AUTHORIZATION-SCHEMA "q-v10311-campaign-authorization-v1")
 (define MODEL "glm-5.3-flash")
 (define ENDPOINT "https://api.z.ai/api/coding/paas/v4")
+;; Subscription-only D2: the USD ceiling is a non-limiting sentinel, not a
+;; charge decision or a reported monetary calculation. Token, request and time
+;; ceilings remain fail-closed and are the real execution limits.
+(define NON_LIMITING_SPEND_USD 1000000000)
 (define WORKLOADS '("interface-change" "test-fix" "partial-recovery"))
 (define REQUIRED-FLAGS
   '(fresh_allocation separate_new_allocation
@@ -326,7 +331,7 @@
           'provider-quota
           (hash-ref ceilings 'per_run_requests)
           'spend-usd
-          0.0
+          NON_LIMITING_SPEND_USD
           'retries
           0
           'arm-time-ms
@@ -349,7 +354,8 @@
    #:ceilings (make-controlled-ceilings #:input-tokens 100000
                                         #:output-tokens 100000
                                         #:provider-quota 15
-                                        #:spend-usd 0.0
+                                        ;; Subscription-only D2: non-limiting USD sentinel.
+                                        #:spend-usd NON_LIMITING_SPEND_USD
                                         #:retries 0
                                         #:wall-ms 1080000)
    #:tool-set '("read" "edit" "write" "bash")))
