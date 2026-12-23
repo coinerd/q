@@ -57,7 +57,20 @@
                              (#:requested-model (or/c string? #f) #:transport (or/c hash? #f))
                              stream-chunk?)]
                        [normalize-openai-chunks
-                        (-> (listof hash?) (listof (or/c stream-chunk? any/c)))]))
+                        (-> (listof hash?) (listof (or/c stream-chunk? any/c)))])
+         exn:fail:q-local-protocol
+         exn:fail:q-local-protocol?
+         exn:fail:q-local-protocol-diagnostic-class
+         exn:fail:q-local-protocol-origin)
+
+;; v1.03.11 W13: typed local-protocol failure. Its fields are closed allowlisted
+;; symbols so campaign diagnostics can distinguish local parsing, normalization,
+;; validation, status and accounting failures from genuine provider transport
+;; failures without exporting raw messages or provider payloads.
+(struct exn:fail:q-local-protocol exn:fail (diagnostic-class origin) #:transparent)
+
+(define (raise-local-protocol! diagnostic-class origin message)
+  (raise (exn:fail:q-local-protocol message (current-continuation-marks) diagnostic-class origin)))
 
 ;; ============================================================
 ;; Stream chunk normalization (moved from llm/stream.rkt in v0.99.84)
@@ -138,7 +151,7 @@
                  (or (eq? (hash-ref raw 'usage 'null) 'null) (hash? (hash-ref raw 'usage)))
                  (let ([choices (hash-ref raw 'choices '())])
                    (and (list? choices) (<= (length choices) 1) (andmap valid-choice? choices))))
-      (error 'openai "invalid stream evidence")))
+      (raise-local-protocol! 'validation 'openai-normalize "invalid stream evidence")))
   (define disposition
     (cond
       [(not (and reported requested)) "unavailable"]
@@ -428,12 +441,19 @@
     [(provider-error? e) (raise e)]
     [(exn:fail:network:timeout:stream? e) (raise e)]
     [(exn:fail:network:peer-closed? e) (raise e)]
-    [else
+    [(or (exn:fail:network? e)
+         (regexp-match? #px"(?i:connection|network|errno=|stream port|broken pipe|reset)"
+                        (exn-message e)))
      (raise (provider-error (format "Stream read error: ~a" (exn-message e))
                             (current-continuation-marks)
                             (hash)
                             'network
-                            #f))]))
+                            #f))]
+    [else
+     (raise (exn:fail:q-local-protocol (format "Local stream failure: ~a" (exn-message e))
+                                       (current-continuation-marks)
+                                       'parse
+                                       'openai-stream))]))
 
 ;; ============================================================
 ;; Provider constructor
@@ -452,12 +472,12 @@
                (regexp-match? #px#"(?i:^[ \t]*x-request-id)(?:[ \t:]|$)" line)
                (or (regexp-match? #rx#"," line)
                    (not (regexp-match? #px#"(?i:^x-request-id:)[ \t]*[!-~]+[ \t]*$" line))))
-      (error 'openai "malformed request id"))
+      (raise-local-protocol! 'validation 'openai-request-id "malformed request id"))
     (match (and (bytes? line) (regexp-match #px#"(?i:^x-request-id:)[ \t]*([^ \t\r\n]+)[ \t]*$" line))
       [(list _ id)
        (define value (bytes->string/utf-8 id #\?))
        (when (and strict? seen (not (equal? value seen)))
-         (error 'openai "ambiguous request id"))
+         (raise-local-protocol! 'validation 'openai-request-id "ambiguous request id"))
        value]
       [_ seen])))
 
@@ -556,18 +576,20 @@
             (cons (string->bytes/utf-8 (cadr m)) (string->bytes/utf-8 (caddr m)))
             (cons #"" #""))))
     (define result-vec
-      (with-handlers ([exn:fail?
-                       (lambda (e)
-                         ;; #10102 R1: setup-phase failure = abnormal outcome.
-                         (cleanup-response! #:outcome 'fault)
-                         (if (provider-error? e)
-                             (raise e)
-                             (raise (provider-error
-                                     (format "Network error contacting ~a: ~a" host (exn-message e))
-                                     (current-continuation-marks)
-                                     (hash)
-                                     'network
-                                     #f))))])
+      (with-handlers
+          ([exn:fail? (lambda (e)
+                        ;; #10102 R1: setup-phase failure = abnormal outcome.
+                        (cleanup-response! #:outcome 'fault)
+                        (cond
+                          [(or (provider-error? e) (exn:fail:q-local-protocol? e)) (raise e)]
+                          [(exn:fail:network? e)
+                           (raise (provider-error
+                                   (format "Network error contacting ~a: ~a" host (exn-message e))
+                                   (current-continuation-marks)
+                                   (hash)
+                                   'network
+                                   #f))]
+                          [else (raise-local-protocol! 'validation 'openai-setup (exn-message e))]))])
         (call-with-request-timeout
          (lambda ()
            ;; Pooled requests must NOT run under the request-scoped
@@ -639,7 +661,9 @@
               (string->number (cadr m))
               0)))
       (when (and permit! (not (= 200 status-code)))
-        (error 'openai "unexpected status"))
+        (raise-provider-error "unexpected status"
+                              (or (classify-http-status status-code) 'server)
+                              status-code))
       (when (>= status-code 300)
         (define err-body (read-response-body/timeout response-port))
         (check-provider-status! "OpenAI" status-line err-body))
@@ -666,15 +690,18 @@
   (define (stream req)
     (define _stream-t0 (current-inexact-milliseconds))
     (define-values (response-port policy cleanup-thunk requested transport)
-      (with-handlers ([exn:fail? (lambda (e)
-                                   (if (provider-error? e)
-                                       (raise e)
-                                       (raise (provider-error (format "Stream setup error: ~a"
-                                                                      (exn-message e))
-                                                              (current-continuation-marks)
-                                                              (hash)
-                                                              'network
-                                                              #f))))])
+      (with-handlers
+          ([exn:fail?
+            (lambda (e)
+              (cond
+                [(or (provider-error? e) (exn:fail:q-local-protocol? e)) (raise e)]
+                [(exn:fail:network? e)
+                 (raise (provider-error (format "Stream setup error: ~a" (exn-message e))
+                                        (current-continuation-marks)
+                                        (hash)
+                                        'network
+                                        #f))]
+                [else (raise-local-protocol! 'validation 'openai-stream-setup (exn-message e))]))])
         (openai-stream-request req)))
     ;; Response port, resolved policy, and cleanup from openai-stream-request
     ;; (W-06). Status OK — return an incremental generator that reads SSE

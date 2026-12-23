@@ -38,7 +38,9 @@
     (delete-file p))
   p)
 
-(define (run-fault-case fault #:review [review review-path])
+(define (run-fault-case fault
+                        #:review [review review-path]
+                        #:faults [faults (and fault (hasheq 1 fault))])
   (define root (fresh-path (format "ws-~a" fault)))
   (make-directory* root)
   (define consumption (fresh-path (format "consume-~a.json" fault)))
@@ -62,9 +64,7 @@
                                                            #:out failure
                                                            #:simulated? #t
                                                            #:rehearsal-endpoint endpoint)))
-                                 #:faults (if fault
-                                              (hasheq 1 fault)
-                                              (hasheq))
+                                 #:faults (or faults (hasheq))
                                  #:count-box count
                                  #:id-box ids)
       #f))
@@ -103,7 +103,10 @@
 
 (for ([fault '(http-500 malformed incomplete missing-usage timeout identity-mismatch bad-usage)])
   (test-case (format "loopback fault ~a fails closed with durable redacted evidence" fault)
-    (define-values (exn failure-json count _path) (run-fault-case fault))
+    ;; W13: one isolated transport failure is skipped and the campaign
+    ;; continues; two consecutive failures are systemic and fail closed.
+    (define-values (exn failure-json count _path)
+      (run-fault-case fault #:faults (hasheq 1 fault 2 fault)))
     (check-durable-redacted-failure! exn failure-json count)
     (when (member fault '(http-500 timeout incomplete malformed))
       (check-true (> count 0) "a provider fault must correspond to a physical send"))))

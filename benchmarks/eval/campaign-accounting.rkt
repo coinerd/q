@@ -34,7 +34,11 @@
                   stream-chunk-delta-text
                   stream-chunk-delta-thinking
                   stream-chunk-delta-tool-call
-                  stream-chunk-tool-call-deltas))
+                  stream-chunk-tool-call-deltas)
+         (only-in "../../llm/openai-compatible.rkt"
+                  exn:fail:q-local-protocol?
+                  exn:fail:q-local-protocol-diagnostic-class
+                  exn:fail:q-local-protocol-origin))
 (provide initialize-campaign!
          limit-value
          campaign-state
@@ -48,7 +52,10 @@
          current-campaign-monotonic-ms
          current-campaign-wall-ms
          current-campaign-timeout-hook
-         current-campaign-permit-hook)
+         current-campaign-permit-hook
+         transport-diagnostic-class
+         transport-diagnostic-origin
+         transport-failure-stage)
 
 ;; v1.03.07 controlled live driver. A live endpoint is reachable only when
 ;; this parameter holds a validated, manifest-derived authorization. It is
@@ -138,6 +145,49 @@
 ;; A bounded, redacted failure-stage token. Only fixed allowlisted tokens are
 ;; derived from structured provider data or known internal exception messages;
 ;; provider text, URLs, ids and frames are never copied into the durable row.
+;; v1.03.11 W13: bounded, redacted diagnostic classification. Every value is
+;; drawn from a fixed allowlist; raw exception messages never enter durable
+;; records. Genuine provider transport is separated from local parsing,
+;; normalization, validation, status, timeout and accounting failures.
+(define (transport-diagnostic-class e)
+  (cond
+    [(exn:fail:q-local-protocol? e)
+     (case (exn:fail:q-local-protocol-diagnostic-class e)
+       [(parse) "local-parse"]
+       [(normalization) "local-normalization"]
+       [(validation request-id) "local-validation"]
+       [(status) "local-status"]
+       [(timeout) "local-timeout"]
+       [(accounting) "local-accounting"]
+       [else "local-internal"])]
+    [(provider-error? e)
+     (case (provider-error-category e)
+       [(network) "genuine-transport"]
+       [(timeout) "provider-timeout"]
+       [(auth rate-limit server server-error bad-request context-overflow) "provider-response"]
+       [else "provider-other"])]
+    [(or (exn:fail:network:timeout:stream? e) (exn:fail:network:peer-closed? e) (exn:fail:network? e))
+     "genuine-transport"]
+    [(exn:fail? e)
+     (define m (exn-message e))
+     (cond
+       [(regexp-match?
+         #px"(?i:invalid stream evidence|ambiguous stream|unexpected tool batch|tool-batch-|malformed request id|ambiguous request id|unexpected outbound|unbounded request|contract violation|jsexpr|parse)"
+         m)
+        "local-validation"]
+       [(regexp-match? #px"(?i:timeout|time budget|stalled)" m) "local-timeout"]
+       [(regexp-match? #px"(?i:settlement|usage|account|reconcil|ceiling|unaccounted)" m)
+        "local-accounting"]
+       [else "unclassified"])]
+    [else "unclassified"]))
+
+(define (transport-diagnostic-origin e)
+  (cond
+    [(exn:fail:q-local-protocol? e) (symbol->string (exn:fail:q-local-protocol-origin e))]
+    [(provider-error? e) "provider-error"]
+    [(exn:fail:network? e) "racket-network"]
+    [else "campaign-local"]))
+
 (define (transport-failure-stage e)
   ;; Tokens deliberately avoid failure-outcome's reserved substrings
   ;; (ceiling/deadline/overflow/unbounded) so an infrastructure failure is
@@ -163,6 +213,18 @@
   (define (status-rejection? m)
     (and m (string-contains? m "unexpected status")))
   (cond
+    [(exn:fail:q-local-protocol? e)
+     (case (exn:fail:q-local-protocol-diagnostic-class e)
+       [(parse) "local-parse"]
+       [(normalization) "local-normalization"]
+       [(validation request-id) "local-validation"]
+       [(status) "local-status"]
+       [(timeout) "local-timeout"]
+       [(accounting) "local-accounting"]
+       [else "local-internal"])]
+    [(exn:fail:network:timeout:stream? e) "network-timeout"]
+    [(exn:fail:network:peer-closed? e) "network-peer-closed"]
+    [(exn:fail:network? e) "network-io"]
     [(provider-error? e)
      (define status (provider-error-status-code e))
      (define m (and (exn:fail? e) (exn-message e)))
@@ -170,8 +232,6 @@
        [status (http-stage status)]
        [(status-rejection? m) "http-status-rejected"]
        [else (category-stage (provider-error-category e))])]
-    [(exn:fail:network:timeout:stream? e) "network-timeout"]
-    [(exn:fail:network:peer-closed? e) "network-peer-closed"]
     [else
      (define m (exn-message e))
      (cond
@@ -818,60 +878,67 @@
                                                             #:before-stream-send permit!)
                            source)
           (source)))
-    (define (record! phase actual disposition reasoning [stage #f] #:force? [force? #f])
+    (define (record! phase
+                     actual
+                     disposition
+                     reasoning
+                     [stage #f]
+                     #:force? [force? #f]
+                     #:diagnostic-class [diagnostic-class #f])
       (define hook (current-campaign-record-hook))
       (when (and (not force?) (procedure? hook))
         (hook (lambda (change) (transition! root change))))
-      (transition! root
-                   (lambda (s)
-                     (unless (or force? (equal? ticket s))
-                       (error 'campaign "stale ticket"))
-                     (unless attempt
-                       (error 'campaign "settlement target missing"))
-                     (define target-arm (hash-ref attempt 'arm))
-                     (define target-logical (hash-ref attempt 'logical #f))
-                     (unless (exact-positive-integer? target-logical)
-                       (error 'campaign "settlement target missing"))
-                     (define rows (hash-ref s 'attempts))
-                     (define candidates
-                       (for/list ([r (in-list rows)]
-                                  [i (in-naturals)]
-                                  #:when (and (equal? (hash-ref r 'arm #f) target-arm)
-                                              (equal? (hash-ref r 'logical #f) target-logical)))
-                         (cons i r)))
-                     (when (null? candidates)
-                       (error 'campaign "settlement target missing"))
-                     (when (> (length candidates) 1)
-                       (error 'campaign "settlement target ambiguous"))
-                     (define index (car (car candidates)))
-                     (define base (cdr (car candidates)))
-                     ;; Never overwrite usage, identity or end-ms evidence that
-                     ;; an earlier settlement already established.
-                     (when (or (hash-ref base 'actual #f)
-                               (hash-ref base 'identity-disposition #f)
-                               (hash-ref base 'end-ms #f))
-                       (error 'campaign "settlement target already settled"))
-                     (define row
-                       (if wire?
-                           (hash-set* base 'actual actual 'end-ms (offset-ms))
-                           (hash-set base 'actual actual)))
-                     (define identified
-                       (if disposition
-                           (hash-set row 'identity-disposition disposition)
-                           row))
-                     (define staged
-                       (if stage
-                           (hash-set identified 'failure-stage stage)
-                           identified))
-                     (define final
-                       (if reasoning
-                           (hash-set staged 'reasoning-tokens reasoning)
-                           staged))
-                     (hash-set* s
-                                'attempts
-                                (append (take rows index) (list final) (drop rows (add1 index)))
-                                'phase
-                                phase)))
+      (transition!
+       root
+       (lambda (s)
+         (unless (or force? (equal? ticket s))
+           (error 'campaign "stale ticket"))
+         (unless attempt
+           (error 'campaign "settlement target missing"))
+         (define target-arm (hash-ref attempt 'arm))
+         (define target-logical (hash-ref attempt 'logical #f))
+         (unless (exact-positive-integer? target-logical)
+           (error 'campaign "settlement target missing"))
+         (define rows (hash-ref s 'attempts))
+         (define candidates
+           (for/list ([r (in-list rows)]
+                      [i (in-naturals)]
+                      #:when (and (equal? (hash-ref r 'arm #f) target-arm)
+                                  (equal? (hash-ref r 'logical #f) target-logical)))
+             (cons i r)))
+         (when (null? candidates)
+           (error 'campaign "settlement target missing"))
+         (when (> (length candidates) 1)
+           (error 'campaign "settlement target ambiguous"))
+         (define index (car (car candidates)))
+         (define base (cdr (car candidates)))
+         ;; Never overwrite usage, identity or end-ms evidence that
+         ;; an earlier settlement already established.
+         (when (or (hash-ref base 'actual #f)
+                   (hash-ref base 'identity-disposition #f)
+                   (hash-ref base 'end-ms #f))
+           (error 'campaign "settlement target already settled"))
+         (define row
+           (if wire?
+               (hash-set* base 'actual actual 'end-ms (offset-ms))
+               (hash-set base 'actual actual)))
+         (define identified
+           (if disposition
+               (hash-set row 'identity-disposition disposition)
+               row))
+         (define staged
+           (if stage
+               (hash-set* identified 'failure-stage stage 'diagnostic-class diagnostic-class)
+               identified))
+         (define final
+           (if reasoning
+               (hash-set staged 'reasoning-tokens reasoning)
+               staged))
+         (hash-set* s
+                    'attempts
+                    (append (take rows index) (list final) (drop rows (add1 index)))
+                    'phase
+                    phase)))
       (set-box! settled? #t))
     (define (reject! status)
       (record! "invalid" #f status #f (string-append "identity-" status))
@@ -888,7 +955,13 @@
         (with-handlers ([exn:fail? (lambda (se)
                                      (set! settled-cleanly? #f)
                                      (set! reported-stage (transport-failure-stage se)))])
-          (record! "invalid" #f disposition #f stage #:force? #t)))
+          (record! "invalid"
+                   #f
+                   disposition
+                   #f
+                   stage
+                   #:force? #t
+                   #:diagnostic-class (transport-diagnostic-class e))))
       (raise (if settled-cleanly?
                  e
                  (exn:fail (format "~a [settlement-unavailable: ~a]" (exn-message e) reported-stage)
