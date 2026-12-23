@@ -51,8 +51,17 @@
                (jsonable x)))]
     [(pair? v) (cons (jsonable (car v)) (jsonable (cdr v)))]
     [else v]))
+;; Local constructor for the structured refusal raised by reconciliation. The
+;; authority struct is provided by real-provider; the raiser itself is not.
+(define (raise-controlled! code message detail)
+  (raise (exn:fail:controlled-run (format "controlled-run ~a: ~a" code message)
+                                  (current-continuation-marks)
+                                  code
+                                  detail)))
+
 (define (campaign-ceilings-check! totals campaign _cfg)
-  (for ([field ceiling-field-names])
+  (for ([field ceiling-field-names]
+        #:unless (and (eq? field 'spend-usd) (not (current-monetary-accounting?))))
     (enforce-ceiling! field (hash-ref totals field 0) (hash-ref campaign field))))
 
 (define model "glm-5.3-flash")
@@ -228,11 +237,15 @@
                             (string-append (symbol->string (car arms)) "-done"))
        (lambda (dispatch)
          (parameterize ([current-completion-verification-runtime (hash-ref gate-runtimes arm #f)])
-           (parameterize ([current-coding-price-table (hash model (cons 10 40))]
+           ;; Experimental control: both arms receive identical non-treatment
+           ;; settings. The ledger arm is only a sequence label; enabling the
+           ;; durable task ledger there was an unintended second factor.
+           (parameterize ([current-coding-price-table (and (current-monetary-accounting?)
+                                                           (hash model (cons 10 40)))]
                           [current-request-child-scripts (hasheq)]
                           [current-mission-config-extras
                            (hasheq 'task-ledger-enabled?
-                                   (eq? arm 'T)
+                                   #f
                                    'context-selection-authority-enabled?
                                    #f
                                    'compaction-entity-preservation-enabled?
@@ -263,12 +276,35 @@
                (filter (lambda (r) (equal? name (hash-ref r 'arm))) (hash-ref state 'attempts)))
              (when endpoint
                (define totals (campaign-totals state name))
-               (define completed (hash-ref raw 'completed-streams))
-               (unless (and (<= 1 completed expected)
-                            (zero? (hash-ref totals 'unresolved))
-                            (for/and ([key '(observed-input observed-output)])
-                              (= (hash-ref totals key) (hash-ref raw key))))
-                 (error 'fixture "adapter reconciliation failed"))
+               (define completed (hash-ref raw 'completed-streams 0))
+               (define ok?
+                 (and (<= 1 completed expected)
+                      (zero? (hash-ref totals 'unresolved))
+                      (for/and ([key '(observed-input observed-output)])
+                        (= (hash-ref totals key) (hash-ref raw key)))))
+               (unless ok?
+                 (raise-controlled! 'adapter-reconciliation
+                                    "adapter reconciliation failed"
+                                    (hasheq 'expected
+                                            expected
+                                            'completed
+                                            completed
+                                            'unresolved
+                                            (hash-ref totals 'unresolved)
+                                            'physical-requests
+                                            (hash-ref totals 'physical-requests)
+                                            'settled-failures
+                                            (hash-ref totals 'settled-failures)
+                                            'unsettled
+                                            (hash-ref totals 'unsettled)
+                                            'observed-input
+                                            (hash-ref totals 'observed-input)
+                                            'observed-output
+                                            (hash-ref totals 'observed-output)
+                                            'reported-input
+                                            (hash-ref raw 'observed-input #f)
+                                            'reported-output
+                                            (hash-ref raw 'observed-output #f))))
                (set! expected completed))
              (unless (= (length assemblies) expected)
                (error 'fixture "assembly coverage"))

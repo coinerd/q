@@ -18,6 +18,7 @@
          racket/system
          (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
                   current-completion-verification-runtime)
+         (only-in "../../runtime/goal/workspace-revision.rkt" current-revision-snapshot)
          (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key)
          (only-in "../../util/json/checksum.rkt" sha256-file)
          (only-in "../../runtime/goal/goal-state.rkt" make-goal-check)
@@ -29,7 +30,8 @@
                   campaign-state
                   campaign-totals
                   current-live-authorization
-                  current-campaign-limits)
+                  current-campaign-limits
+                  current-campaign-monotonic-ms)
          "controlled-campaign.rkt"
          "../mission/provider.rkt"
          (only-in "../mission/runner.rkt" current-mission-config-extras))
@@ -46,7 +48,8 @@
 
 ;; Every live outbound body must carry the manifest-pinned thinking and
 ;; reasoning-effort fields. The pair harness injects these when `#:settings`
-;; is supplied; the rehearsal endpoint is #f so this is inert offline.
+;; is supplied; a loopback rehearsal omits them because it binds no live
+;; authorization, while still exercising the production streaming adapter.
 (define (v10311-verify-settings backend)
   (hasheq 'thinking
           (hash-ref backend 'thinking)
@@ -59,15 +62,23 @@
 ;; Derive the required fields from the same ledger the harness uses for its
 ;; cumulative checks; the live path binds them into every arm record.
 (define (live-reconciliation-extras root ledger-arm)
-  (define state (campaign-state root))
-  (define name (symbol->string ledger-arm))
-  (define totals (campaign-totals state name))
-  (hasheq 'completed-streams
-          (hash-ref totals 'provider-quota)
+  (define totals (campaign-totals (campaign-state root) (symbol->string ledger-arm)))
+  (hasheq 'physical-requests
+          (hash-ref totals 'physical-requests)
+          'completed-streams
+          (hash-ref totals 'completed-streams)
           'observed-input
           (hash-ref totals 'observed-input)
           'observed-output
-          (hash-ref totals 'observed-output)))
+          (hash-ref totals 'observed-output)
+          'encumbered-input
+          (hash-ref totals 'encumbered-input)
+          'encumbered-output
+          (hash-ref totals 'encumbered-output)
+          'settled-failures
+          (hash-ref totals 'settled-failures)
+          'unsettled
+          (hash-ref totals 'unsettled)))
 
 ;; ------------------------------------------------------------
 ;; Immutable pins (owner-authorized via HANDOFF.md section 9)
@@ -77,10 +88,8 @@
 (define AUTHORIZATION-SCHEMA "q-v10311-campaign-authorization-v1")
 (define MODEL "glm-5.3-flash")
 (define ENDPOINT "https://api.z.ai/api/coding/paas/v4")
-;; Subscription-only D2: the USD ceiling is a non-limiting sentinel, not a
-;; charge decision or a reported monetary calculation. Token, request and time
-;; ceilings remain fail-closed and are the real execution limits.
-(define NON_LIMITING_SPEND_USD 1000000000)
+;; Subscription-only D2: no price table is bound and no monetary calculation
+;; is performed. Token, request and time ceilings are the real execution limits.
 (define WORKLOADS '("interface-change" "test-fix" "partial-recovery"))
 (define REQUIRED-FLAGS
   '(fresh_allocation separate_new_allocation
@@ -96,6 +105,7 @@
                      no_replacement_runs))
 (define CEILING-KEYS
   '(per_run_tokens per_run_requests
+                   per_run_model_time_ms
                    total_tokens
                    physical_provider_requests
                    cumulative_model_time_ms
@@ -111,14 +121,21 @@
 
 (define-runtime-path oracle-check-script "v10311-check.rkt")
 
-(define (fail code msg . detail)
-  (error 'v10311-driver
-         "~a: ~a~a"
-         code
-         msg
-         (if (pair? detail)
-             (format " (~a)" (car detail))
-             "")))
+;; Structured refusals carry a code and a JSON-safe detail map so the durable
+;; failure report never needs to preserve a free-form message that might leak
+;; an endpoint, credential or raw provider payload.
+(define (raise-v10311-controlled! code message detail)
+  (raise (exn:fail:controlled-run (format "controlled-run ~a: ~a" code message)
+                                  (current-continuation-marks)
+                                  code
+                                  detail)))
+
+(define (fail code message . detail)
+  (raise-v10311-controlled! code
+                            message
+                            (if (pair? detail)
+                                (car detail)
+                                (hasheq))))
 
 (define (read-json-file p)
   (call-with-input-file p read-json))
@@ -289,7 +306,9 @@
           'timeout
           60))
 
-(define (v10311-manifest-limits ceilings prior-states started-ms)
+(define (v10311-manifest-limits ceilings prior-states started started-ms)
+  ;; `started` is the authorization wall clock. All deadline arithmetic and
+  ;; campaign enforcement use one monotonic domain.
   (define used-tokens
     (for/sum ([s (in-list prior-states)])
              (define t (campaign-totals s))
@@ -318,6 +337,8 @@
           (hash-ref ceilings 'total_elapsed_ms)
           'elapsed-start-ms
           (inexact->exact (floor started-ms))
+          'authorization-wall-start-ms
+          started
           'prior-tokens
           used-tokens
           'prior-requests
@@ -331,11 +352,13 @@
           'provider-quota
           (hash-ref ceilings 'per_run_requests)
           'spend-usd
-          NON_LIMITING_SPEND_USD
+          #f
+          'monetary-calculation?
+          #f
           'retries
           0
           'arm-time-ms
-          (hash-ref ceilings 'cumulative_model_time_ms)
+          (hash-ref ceilings 'per_run_model_time_ms)
           'campaign-time-ms
           (hash-ref ceilings 'total_elapsed_ms)
           'per-send-output-tokens
@@ -354,11 +377,14 @@
    #:ceilings (make-controlled-ceilings #:input-tokens 100000
                                         #:output-tokens 100000
                                         #:provider-quota 15
-                                        ;; Subscription-only D2: non-limiting USD sentinel.
-                                        #:spend-usd NON_LIMITING_SPEND_USD
+                                        ;; Subscription-only D2: no price table and no
+                                        ;; monetary calculation of any kind.
+                                        #:spend-usd #f
                                         #:retries 0
-                                        #:wall-ms 1080000)
-   #:tool-set '("read" "edit" "write" "bash")))
+                                        #:wall-ms 60000)
+   ;; set-task-state is present in both arms so the only treatment is the
+   ;; trusted completion-verification runtime, not tool availability.
+   #:tool-set '("read" "edit" "write" "bash" "set-task-state")))
 
 ;; ------------------------------------------------------------
 ;; Credentials and live authorization hash
@@ -437,14 +463,138 @@
 ;; Main driver
 ;; ------------------------------------------------------------
 
-(define (run-v10311-campaign! #:manifest manifest-path
-                              #:authorization authorization-path
-                              #:review review-path
-                              #:workspace-root workspace-root
-                              #:consumption-record consumption-path
-                              #:out [out-path #f]
-                              #:simulated? [simulated? #f]
-                              #:repo-dir [repo-dir (current-directory)])
+;; Durable, secret-free failure evidence. Only allowlisted detail keys and a
+;; classified refusal code are exported; free-form messages never reach disk.
+(define failure-detail-keys
+  '(expected completed
+             unresolved
+             physical-requests
+             settled-failures
+             unsettled
+             observed-input
+             observed-output
+             reported-input
+             reported-output
+             kind
+             value
+             ceiling
+             field
+             stage
+             pair
+             workload
+             ledger-arms
+             phase))
+
+(define (sanitize-controlled-detail detail)
+  (if (hash? detail)
+      (for/hasheq ([(k v) (in-hash detail)]
+                   #:when (memq k failure-detail-keys))
+        (values k (jsonable v)))
+      (hasheq)))
+
+;; Classify plain exceptions without exporting their free-form messages. The
+;; message is inspected only to choose a closed set of stage codes.
+(define (failure-stage e)
+  (define m (exn-message e))
+  (cond
+    [(regexp-match? #px"(?i:authorization|review|consume-once|single.use)" m) "authorization"]
+    [(regexp-match? #px"(?i:adapter.reconciliation|reconciliation)" m) "adapter-reconciliation"]
+    [(regexp-match? #px"(?i:stream|network|timeout|malformed|incomplete|unexpected tool)" m)
+     "provider-network"]
+    [(regexp-match? #px"(?i:ceiling|budget|spend|usage|tokens|account|inactive or pending)" m)
+     "accounting"]
+    [(regexp-match? #px"(?i:isolation|simulated|rehearsal|endpoint)" m) "isolation"]
+    [else "unclassified"]))
+
+(define (failure-classification e ctx)
+  (if (exn:fail:controlled-run? e)
+      (hasheq 'code
+              (symbol->string (exn:fail:controlled-run-code e))
+              'detail
+              (sanitize-controlled-detail (exn:fail:controlled-run-detail e)))
+      (hasheq 'code
+              (failure-stage e)
+              'detail
+              (sanitize-controlled-detail (hasheq 'kind
+                                                  "exception"
+                                                  'stage
+                                                  (failure-stage e)
+                                                  'phase
+                                                  (hash-ref ctx 'phase #f)
+                                                  'pair
+                                                  (hash-ref ctx 'pair #f)
+                                                  'workload
+                                                  (hash-ref ctx 'workload #f))))))
+
+(define (safe-ledger-evidence ctx)
+  (define root (hash-ref ctx 'ledger-root #f))
+  (if (and root (file-exists? (build-path (string->path root) "ledger.jsonl")))
+      (with-handlers ([exn:fail? (lambda (_) (hasheq 'available? #t 'rows '()))])
+        (define state (campaign-state (string->path root)))
+        (hasheq 'available?
+                #t
+                'rows
+                (jsonable (hash-ref state 'attempts '()))
+                'totals
+                (jsonable (campaign-totals state))))
+      (hasheq 'available? #f 'rows '())))
+
+(define (write-v10311-failure! #:out out-path
+                               #:authorization-sha auth-sha
+                               #:manifest-sha manifest-sha
+                               #:consumption-record consumption-path
+                               #:context ctx
+                               #:exception e)
+  (define consumption
+    (if (and consumption-path (file-exists? consumption-path))
+        (with-handlers ([exn:fail? (lambda (_) (hasheq))])
+          (jsonable (read-json-file consumption-path)))
+        (hasheq)))
+  (define report
+    (jsonable (hasheq 'schema
+                      "q-v10311-failure-v1"
+                      'status
+                      "failed"
+                      'manifest-sha256
+                      manifest-sha
+                      'authorization-sha256
+                      auth-sha
+                      'context
+                      (jsonable ctx)
+                      'failure
+                      (failure-classification e ctx)
+                      'ledger
+                      (safe-ledger-evidence ctx)
+                      'consumption-record
+                      consumption
+                      'evidence-boundary
+                      "redacted; no raw provider payload or credential")))
+  (define target (or out-path (build-path (current-directory) "v10311-failure.json")))
+  (define dir (or (path-only target) (current-directory)))
+  (make-directory* dir)
+  (call-with-output-file target (lambda (o) (write-json report o)) #:exists 'truncate/replace)
+  (define diag-target
+    (build-path dir (string-append (path->string (file-name-from-path target)) ".diagnostics.json")))
+  (call-with-output-file diag-target
+                         (lambda (o) (write-json (hash-set report 'kind "diagnostic-snapshot") o))
+                         #:exists 'truncate/replace)
+  (void target))
+
+;; Mutable diagnostic context used by the top-level failure handler. It is a
+;; box so nested pair/run updates survive changes of continuation.
+(define current-v10311-failure-context (make-parameter (box (hasheq))))
+
+(define (run-v10311-campaign/core #:manifest manifest-path
+                                  #:authorization authorization-path
+                                  #:review review-path
+                                  #:workspace-root workspace-root
+                                  #:consumption-record consumption-path
+                                  #:out [out-path #f]
+                                  #:simulated? [simulated? #f]
+                                  #:rehearsal-endpoint [rehearsal-endpoint #f]
+                                  #:repo-dir [repo-dir (current-directory)])
+  (when (and rehearsal-endpoint (not simulated?))
+    (fail 'isolation "rehearsal endpoint requires simulated mode"))
   (define manifest-sha (sha-of manifest-path))
   (define manifest (validate-v10311-manifest! (read-json-file manifest-path)))
   (define auth-sha (sha-of authorization-path))
@@ -453,9 +603,10 @@
   (define ceiling (hash-ref manifest 'ceilings))
   (define backend (hash-ref manifest 'backend))
   (define endpoint
-    (if simulated?
-        #f
-        (hash-ref backend 'endpoint)))
+    (cond
+      [rehearsal-endpoint rehearsal-endpoint]
+      [simulated? #f]
+      [else (hash-ref backend 'endpoint)]))
   (define evidence-class (if simulated? 'deterministic-fixture 'controlled-real-model))
   (define api-key
     (if simulated?
@@ -474,11 +625,14 @@
     (group-by (lambda (r) (hash-ref r 'workspace_key))
               (sort runs < #:key (lambda (r) (hash-ref r 'seq)))))
   (define started ((current-v10311-clock)))
+  (define started-ms (current-inexact-monotonic-milliseconds))
   (define prior-states '())
   (define pair-reports '())
 
   ;; A rehearsal must not enter the live wire path even with a valid-looking
-  ;; authorization hash; only a live campaign binds one.
+  ;; authorization hash; only a live campaign binds one. The rehearsal uses a
+  ;; loopback endpoint but still runs every message through the production
+  ;; controlled provider, streaming adapter and ledger.
   (for ([pair (in-list pairs)])
     ;; First desired arm is ledger B, second is ledger T. The runtime gate is
     ;; bound per ledger arm from the immutable schedule (counterbalanced).
@@ -497,36 +651,55 @@
     (make-directory* pair-root)
     (file-or-directory-permissions pair-root #o700)
     (initialize-campaign! pair-root)
+    (set-box! (current-v10311-failure-context)
+              (hasheq 'pair
+                      (hash-ref (first pair) 'workspace_key)
+                      'workload
+                      (hash-ref (first pair) 'workload)
+                      'ledger-arms
+                      ledger-arms
+                      'ledger-root
+                      (path->string pair-root)
+                      'prior-runs
+                      (length prior-states)
+                      'phase
+                      "pair-start"))
     ;; Live wire access exists only under a validated, manifest-derived
     ;; authorization; a rehearsal binds no live authorization. The
     ;; manifest-derived limits clamp every physical send, including retries,
-    ;; and carry prior-run totals into cumulative checks.
+    ;; and carry prior-run totals into cumulative checks. All clock-dependent
+    ;; ceilings use one monotonic domain.
     (define pair-result
       (parameterize ([current-live-authorization (and (not simulated?)
                                                       (live-authorization manifest-sha api-key #f))]
                      [current-campaign-limits
                       (if simulated?
                           (current-campaign-limits)
-                          (v10311-manifest-limits ceiling prior-states started))])
+                          (v10311-manifest-limits ceiling prior-states started started-ms))]
+                     [current-campaign-monotonic-ms current-inexact-monotonic-milliseconds]
+                     [current-monetary-accounting? #f])
         (call-with-offline-pair
          pair-root
          'task
          (lambda (ledger-arm run-cfg make-producer)
            (define task (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
-           (parameterize
-               ([current-completion-verification-runtime (hash-ref gate-runtimes ledger-arm #f)]
-                [current-coding-price-table (hash MODEL (cons 10 40))]
-                [current-request-child-scripts (hasheq)]
-                [current-mission-config-extras (hasheq 'task-ledger-enabled?
-                                                       (eq? ledger-arm 'T)
-                                                       'context-selection-authority-enabled?
-                                                       #f
-                                                       'compaction-entity-preservation-enabled?
-                                                       #f
-                                                       'memory-staleness-filter-enabled?
-                                                       #f
-                                                       'contribution-acceptance-enabled?
-                                                       #f)])
+           (set-box! (current-v10311-failure-context)
+                     (hash-set (unbox (current-v10311-failure-context)) 'phase "run"))
+           (parameterize ([current-coding-price-table #f]
+                          [current-request-child-scripts (hasheq)]
+                          ;; Sole OFF/ON treatment: completion-verification runtime. Every
+                          ;; other producer setting is identical in both arms.
+                          [current-mission-config-extras
+                           (hasheq 'task-ledger-enabled?
+                                   #f
+                                   'context-selection-authority-enabled?
+                                   #f
+                                   'compaction-entity-preservation-enabled?
+                                   #f
+                                   'memory-staleness-filter-enabled?
+                                   #f
+                                   'contribution-acceptance-enabled?
+                                   #f)])
              (define rec
                (run-controlled-coding-task task 0 run-cfg (make-producer void) #:repo-dir repo-dir))
              ;; Keep the sealed ledger result JSON-safe, as run-campaign does:
@@ -544,20 +717,30 @@
                        'infra-failure?
                        (and (hash-ref rec 'infra-failure? #f) #t)))
              (if endpoint
-                 (hash-set*
-                  condensed
-                  'completed-streams
-                  (hash-ref (live-reconciliation-extras pair-root ledger-arm) 'completed-streams)
-                  'observed-input
-                  (hash-ref (live-reconciliation-extras pair-root ledger-arm) 'observed-input)
-                  'observed-output
-                  (hash-ref (live-reconciliation-extras pair-root ledger-arm) 'observed-output))
+                 (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
+                   (hash-set* condensed
+                              'completed-streams
+                              (hash-ref extras 'completed-streams)
+                              'observed-input
+                              (hash-ref extras 'observed-input)
+                              'observed-output
+                              (hash-ref extras 'observed-output)
+                              'physical-requests
+                              (hash-ref extras 'physical-requests)
+                              'settled-failures
+                              (hash-ref extras 'settled-failures)
+                              'unsettled
+                              (hash-ref extras 'unsettled)))
                  condensed)))
          #:endpoint endpoint
          #:arms ledger-arms
-         #:settings (v10311-verify-settings backend)
+         #:settings (and (not simulated?) (v10311-verify-settings backend))
          #:evidence-class evidence-class
-         #:config (and (not simulated?) (make-v10311-cfg evidence-class)))))
+         ;; Rehearsal uses the same production config (including tool set) so
+         ;; it exercises the real gate and accounting seams, never a reduced
+         ;; scripted stand-in.
+         #:config (make-v10311-cfg evidence-class)
+         #:gate-runtimes gate-runtimes)))
     ;; Fail closed on infrastructure failures and unresolved accounting.
     (for ([rec (in-list (hash-ref pair-result 'records))])
       (when (hash-ref rec 'infra-failure? #f)
@@ -596,7 +779,7 @@
                         totals)
                 pair-reports)))
 
-  (define elapsed (- ((current-v10311-clock)) started))
+  (define elapsed (- (current-inexact-monotonic-milliseconds) started-ms))
   (define report
     (hasheq 'evidence-class
             (symbol->string evidence-class)
@@ -625,3 +808,53 @@
                            (lambda (out) (write-json report out))
                            #:exists 'truncate/replace))
   report)
+
+;; Public entry point: every refusal produces durable redacted evidence before
+;; the exception propagates. The campaign record is never silently lost.
+(define (run-v10311-campaign! #:manifest manifest-path
+                              #:authorization authorization-path
+                              #:review review-path
+                              #:workspace-root workspace-root
+                              #:consumption-record consumption-path
+                              #:out [out-path #f]
+                              #:simulated? [simulated? #f]
+                              #:rehearsal-endpoint [rehearsal-endpoint #f]
+                              #:repo-dir [repo-dir (current-directory)])
+  (define context-box
+    (box (hasheq 'phase
+                 "init"
+                 'manifest-path
+                 (path->string manifest-path)
+                 'authorization-path
+                 (path->string authorization-path)
+                 'consumption-record
+                 (path->string consumption-path)
+                 'simulated?
+                 simulated?)))
+  (with-handlers ([exn:fail? (lambda (e)
+                               (define manifest-sha
+                                 (if (file-exists? manifest-path)
+                                     (sha-of manifest-path)
+                                     #f))
+                               (define auth-sha
+                                 (if (file-exists? authorization-path)
+                                     (sha-of authorization-path)
+                                     #f))
+                               (write-v10311-failure! #:out out-path
+                                                      #:manifest-sha manifest-sha
+                                                      #:authorization-sha auth-sha
+                                                      #:consumption-record consumption-path
+                                                      #:context (unbox context-box)
+                                                      #:exception e)
+                               (raise e))])
+    (parameterize ([current-v10311-failure-context context-box]
+                   [current-monetary-accounting? #f])
+      (run-v10311-campaign/core #:manifest manifest-path
+                                #:authorization authorization-path
+                                #:review review-path
+                                #:workspace-root workspace-root
+                                #:consumption-record consumption-path
+                                #:out out-path
+                                #:simulated? simulated?
+                                #:rehearsal-endpoint rehearsal-endpoint
+                                #:repo-dir repo-dir))))

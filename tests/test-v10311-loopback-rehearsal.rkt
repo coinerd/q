@@ -1,0 +1,87 @@
+#lang racket
+
+;; v1.03.11 W11: all 18 paired runs through the production driver against a
+;; realistic loopback streaming peer. No credential, remote endpoint, or live
+;; authorization is consumed.
+
+(require json
+         racket/file
+         racket/runtime-path
+         rackunit
+         "helpers/v10311-loopback.rkt"
+         (only-in "../benchmarks/eval/v10311-driver.rkt"
+                  run-v10311-campaign!
+                  current-v10311-clock
+                  current-v10311-ancestry-check)
+         (only-in "../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook))
+
+(define-runtime-path fixture-dir "fixtures/v10311-campaign")
+(define manifest-path (build-path fixture-dir "MANIFEST.json"))
+(define auth-path (build-path fixture-dir "AUTHORIZATION.json"))
+(define review-path (build-path fixture-dir "REVIEW.md"))
+(define auth (call-with-input-file auth-path read-json))
+(define fixed-clock (lambda () (* 1000 (+ (hash-ref auth 'grant_unix) 60))))
+(define pinned-ancestry
+  (lambda (sha head)
+    (and (equal? sha (hash-ref auth 'qualified_implementation_sha256))
+         (string? head)
+         (regexp-match? #px"^[0-9a-f]{40}$" head))))
+
+(define (fresh-path suffix)
+  (define p
+    (build-path (find-system-path 'temp-dir)
+                (format "q-v10311-loop-~a-~a" suffix (random 1000000000))))
+  (when (file-exists? p)
+    (delete-file p))
+  p)
+
+(test-case "loopback rehearsal runs 18 production-driver runs without live authorization"
+  (define root (fresh-path "ws"))
+  (make-directory* root)
+  (define consumption (fresh-path "consume.json"))
+  (define count (box 0))
+  (define ids (box '()))
+  (define report
+    (call-with-v10311-loopback
+     (lambda (endpoint)
+       (parameterize ([current-v10311-clock fixed-clock]
+                      [current-v10311-ancestry-check pinned-ancestry]
+                      [current-campaign-permit-hook (lambda (id)
+                                                      (set-box! ids (append (unbox ids) (list id))))])
+         (run-v10311-campaign! #:manifest manifest-path
+                               #:authorization auth-path
+                               #:review review-path
+                               #:workspace-root root
+                               #:consumption-record consumption
+                               #:simulated? #t
+                               #:rehearsal-endpoint endpoint)))
+     #:count-box count
+     #:id-box ids))
+  (check-equal? (hash-ref report 'run-count) 18)
+  (check-equal? (hash-ref report 'evidence-class) "deterministic-fixture")
+  (check-true (hash-ref report 'accounting-integrity))
+  (check-false (hash-ref report 'combine-with-original))
+  (check-equal? (length (hash-ref report 'runs)) 9)
+  (check-equal? (length (directory-list root)) 9)
+  ;; Every run traversed the real streaming wire at least once.
+  (check-true (> (unbox count) 100))
+  (define marker (call-with-input-file consumption read-json))
+  (check-equal? (hash-ref marker 'single_use) #t)
+  (for ([pair (in-list (hash-ref report 'runs))])
+    (define totals (hash-ref pair 'totals))
+    (check-equal? (hash-ref totals 'unresolved) 0)
+    (check-equal? (hash-ref totals 'physical-requests) (hash-ref totals 'completed-streams))
+    (check-false (hash-ref totals 'spend-usd))))
+
+(test-case "rehearsal endpoint cannot be used without simulated mode"
+  (check-exn exn:fail?
+             (lambda ()
+               (parameterize ([current-v10311-clock fixed-clock]
+                              [current-v10311-ancestry-check pinned-ancestry])
+                 (run-v10311-campaign! #:manifest manifest-path
+                                       #:authorization auth-path
+                                       #:review review-path
+                                       #:workspace-root (fresh-path "ws-live")
+                                       #:consumption-record (fresh-path "consume-live.json")
+                                       #:rehearsal-endpoint
+                                       "http://127.0.0.1:1/api/coding/paas/v4")))))

@@ -27,6 +27,7 @@
   "base_head": "339e1a60fdf0b7d97e1563f641c7f353fbc88618",
   "ceilings": {
     "cumulative_model_time_ms": 1080000,
+    "per_run_model_time_ms": 60000,
     "per_run_requests": 15,
     "per_run_tokens": 100000,
     "physical_provider_requests": 270,

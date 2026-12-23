@@ -20,9 +20,10 @@
     "preserve_all_rows": true,
     "unresolved_rows": 0
   },
-  "manifest_sha256": "75aae3717e43223a5690dc1be68899e94a39b7457a491f89f16e0b5dd6330882",
+  "manifest_sha256": "dddaf1be56016acb1c4cf326a98e3c1ee4c277406cf6691816707cccb02edb1f",
   "net_ceilings": {
     "cumulative_model_time_ms": 1080000,
+    "per_run_model_time_ms": 60000,
     "per_run_requests": 15,
     "per_run_tokens": 100000,
     "physical_provider_requests": 270,
@@ -42,7 +43,7 @@
     "decision": "APPROVED",
     "exact_head": "339e1a60fdf0b7d97e1563f641c7f353fbc88618",
     "review_record": "REVIEW.md",
-    "review_sha256": "3249f5b306ecd6bd4fe85f9b14bb21a7520447710acb0f4b2f81d5d07f50aa19",
+    "review_sha256": "1ec870b4ef5703177403387f9595d4faaaceb12d1a4804e7af68dafef5352268",
     "reviewer": "independent-exact-head-review"
   },
   "schema": "q-v10311-campaign-authorization-v1",

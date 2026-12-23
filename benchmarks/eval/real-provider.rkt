@@ -61,6 +61,9 @@
                   make-default-permission-config)
          (only-in "../../interfaces/sdk.rkt" runtime-rt-session)
          (only-in "../../runtime/agent-session.rkt" close-session!)
+         (only-in "../../runtime/goal/workspace-revision.rkt"
+                  current-revision-snapshot
+                  workspace-content-snapshot)
          (only-in "../mission/provider.rkt" sanitize-provider-preview)
          (only-in "../mission/runner.rkt"
                   run-mission/checkout
@@ -107,7 +110,8 @@
          assert-evidence-class-separation!
          aggregate-controlled-records
          redact-evidence
-         build-execution-manifest)
+         build-execution-manifest
+         current-monetary-accounting?)
 
 ;; ------------------------------------------------------------
 ;; Structured refusal
@@ -263,8 +267,14 @@
     (raise-controlled! 'identity-incomplete "provider and model identity must be strings" #f))
   ident)
 
+;; Subscription-only campaigns disable monetary accounting entirely. In that
+;; mode no price table is bound and no cost is computed or reported; spend is
+;; therefore not a real ceiling. The default preserves legacy priced behavior.
+(define current-monetary-accounting? (make-parameter #t))
+
 ;; Ceilings must be explicit: a missing ceiling is a refusal, not an implicit
-;; unbounded allowance. #f therefore does not satisfy this check.
+;; unbounded allowance. #f therefore does not satisfy this check unless spend
+;; accounting has been explicitly disabled for a subscription-only campaign.
 (define (valid-ceiling? v)
   (and (real? v) (not (negative? v))))
 
@@ -273,7 +283,7 @@
     (raise-controlled! 'ceilings-missing "ceiling config missing" #f))
   (for ([name (in-list ceiling-field-names)])
     (define v (hash-ref (ceilings-record ceilings) name #f))
-    (unless (valid-ceiling? v)
+    (unless (or (and (eq? name 'spend-usd) (not (current-monetary-accounting?))) (valid-ceiling? v))
       (raise-controlled! 'invalid-ceiling
                          (format "~a ceiling must be an explicit nonnegative real" name)
                          name)))
@@ -302,7 +312,8 @@
                        (controlled-config-evidence-class cfg)))
   (check-identity! (controlled-config-identity cfg))
   (check-ceilings! (controlled-config-ceilings cfg))
-  (when (and (controlled-ceilings-spend-usd (controlled-config-ceilings cfg))
+  (when (and (current-monetary-accounting?)
+             (controlled-ceilings-spend-usd (controlled-config-ceilings cfg))
              (not (current-coding-price-table)))
     (raise-controlled! 'spend-ceiling-unpriced
                        "spend ceiling requires current-coding-price-table"
@@ -400,11 +411,12 @@
   (define calls (unbox (usage-state-calls-box st)))
   (define retries (unbox (usage-state-retries-box st)))
   (define elapsed (- (current-inexact-milliseconds) (unbox (usage-state-start-box st))))
-  (define spend (or (compute-cost-usd model in out) 0))
+  (define spend (and (current-monetary-accounting?) (or (compute-cost-usd model in out) 0)))
   (enforce-ceiling! 'input-tokens in (controlled-ceilings-input-tokens c))
   (enforce-ceiling! 'output-tokens out (controlled-ceilings-output-tokens c))
   (enforce-ceiling! 'provider-quota calls (controlled-ceilings-provider-quota c))
-  (enforce-ceiling! 'spend-usd spend (controlled-ceilings-spend-usd c))
+  (when spend
+    (enforce-ceiling! 'spend-usd spend (controlled-ceilings-spend-usd c)))
   (enforce-ceiling! 'retries retries (controlled-ceilings-retries c))
   (enforce-ceiling! 'wall-ms elapsed (controlled-ceilings-wall-ms c)))
 
@@ -920,9 +932,11 @@
   (authorize-controlled-run! cfg)
   (set! task (behavioral-coding-task (coding-task-id task)))
   (define dirs-box (box #f))
+  (define project-box (box #f))
   (define-values (observe report) (make-economy dir))
   (define retries '())
   (define (factory spec project sessions)
+    (set-box! project-box project)
     (set!-values (observe report) (make-economy project))
     ((make-controlled-provider-factory cfg make-impl #:dirs-box dirs-box) spec project sessions))
   (define caught (box #f))
@@ -934,6 +948,10 @@
                                                   (remove-mission-dirs (car d) (cdr d)))
                                                 (values #f #f #f '()))])
       (parameterize ([current-provider-factory factory]
+                     ;; Bind completion evidence to the actual isolated mission
+                     ;; workspace discovered by the factory, not the checkout.
+                     [current-revision-snapshot
+                      (lambda () (workspace-content-snapshot (or (unbox project-box) dir)))]
                      [current-committed-tool-observer (lambda (name args) (observe name args))]
                      [current-mission-retry (lambda (r)
                                               (when (< (length retries) 17)
