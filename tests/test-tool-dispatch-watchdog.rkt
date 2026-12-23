@@ -320,7 +320,10 @@
                   (hasheq 'tool-call (lambda (_payload) (hook-block "blocked for testing")))))
       (define log-path (make-temporary-file "q-blocked-~a.log"))
       (define outcome
-        (parameterize ([current-tool-dispatch-timeout-ms 50])
+        ;; W5 (#10370) adds trusted-evidence context setup to every batch.
+        ;; This control only needs a deadline above host/JIT noise; the stall
+        ;; tests keep their short 100-250 ms deadlines.
+        (parameterize ([current-tool-dispatch-timeout-ms 2000])
           (handle-tool-calls-pending/outcome (list (make-assistant-msg-with-call "count"))
                                              '()
                                              ext-reg

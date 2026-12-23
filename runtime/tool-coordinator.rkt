@@ -34,8 +34,14 @@
                   config-project-dir)
          (only-in "../util/tool/tool-types.rkt" tool-call?)
          (only-in "layer-adapters.rkt" tool-result? tool-registry?)
-         ;; v1.03.11 W2 (#10366): single trusted channel for completion evidence.
-         (only-in "context-assembly/trusted-evidence.rkt" trusted-completion-metadata)
+         ;; v1.03.11 W2 (#10366): single trusted channel for completion evidence,
+         ;; plus the corrective W5 (#10370) production wiring.
+         (only-in "context-assembly/trusted-evidence.rkt"
+                  trusted-completion-metadata
+                  current-completion-verification-runtime
+                  call-with-completion-evidence-context
+                  produce-completion-evidence!
+                  clear-completion-evidence!)
          (only-in "../util/content/content-parts.rkt" make-tool-result-part tool-call-part?)
          (only-in "../util/event/event.rkt" make-event)
          ;; Pure extraction utilities (moved to util/tool/tool-extract.rkt)
@@ -135,6 +141,14 @@
                              (#:permission-config (or/c permission-config? #f))
                              tool-batch-outcome?)]))
 (provide (struct-out tool-batch-outcome))
+
+;; v1.03.11 W5 (#10370): a completion decision is any set-task-state call with
+;; a task-complete event. Only the event/name are read from the call; NEVER the
+;; tool arguments for evidence. Tool arguments cannot forge a verification.
+(define (task-complete-tool-call? tc)
+  (and (equal? (tool-call-name tc) "set-task-state")
+       (let ([args (parse-tool-call-args (tool-call-arguments tc))])
+         (and (hash? args) (member (hash-ref args 'event #f) '("task-complete" task-complete))))))
 
 ;; D1 (#9351): pre-start dispatch deadline for tool batches, in milliseconds.
 ;; 0 or #f disables the watchdog (legacy behavior).
@@ -325,6 +339,21 @@
   ;; Permission-blocked batches never enter this phase (they claim via the
   ;; blocked-claimed? path in run-phases instead).
   (define dispatch-claimed? (claim-dispatch))
+  ;; W5 (#10370): produce trusted completion evidence at the real decision
+  ;; boundary — after dispatch is claimed (so check subprocess time is not
+  ;; charged to the dispatch watchdog) and before the immutable exec-context
+  ;; metadata snapshot below. The producer no-ops unless the runtime record
+  ;; explicitly enables the gate; any check failure is fail-closed.
+  (define gate-runtime (current-completion-verification-runtime))
+  (when (and (eq? (and (hash? gate-runtime) (hash-ref gate-runtime 'enabled? #f)) #t)
+             dispatch-claimed?
+             reg
+             (ormap task-complete-tool-call? tool-calls-to-run))
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log-warning "completion evidence production failed: ~a"
+                                              (exn-message e))
+                                 (clear-completion-evidence!))])
+      (produce-completion-evidence!)))
   (define sched-result
     (cond
       [(or (not dispatch-claimed?) (not reg)) (scheduler-result '() (hasheq))]
@@ -617,11 +646,30 @@
                               effective-current-calls
                               validated-msgs)
           'dispatch-revoked)))
-  (thread (lambda ()
-            (define msg
-              (with-handlers ([exn:fail? (lambda (e) (list 'exn e))])
-                (list 'ok (run-phases))))
-            (sync (channel-put-evt result-ch msg) retire-sem)))
+  ;; W5 (#10370): every tool batch runs in its own thread-local evidence
+  ;; context with a fresh attempt counter. Parameters inherited from the
+  ;; caller are deliberately replaced here so concurrent sessions/batches
+  ;; cannot share evidence, attempts or bindings.
+  (define rt (current-completion-verification-runtime))
+  (define exec-directory
+    (or (config-project-dir config)
+        (and (path-string? log-path) (path-only log-path))
+        (current-directory)))
+  ;; Establish the batch-local evidence parameters BEFORE spawning so the
+  ;; worker inherits them at creation. No setup work is added inside the
+  ;; worker ahead of phase 1, preserving the pre-start watchdog deadline.
+  (call-with-completion-evidence-context
+   rt
+   #:session-id (or session-id "unknown")
+   #:turn-id (or (latest-assistant-message-id new-msgs) "unknown")
+   #:directory exec-directory
+   #:log-path log-path
+   (lambda ()
+     (thread (lambda ()
+               (define msg
+                 (with-handlers ([exn:fail? (lambda (e) (list 'exn e))])
+                   (list 'ok (run-phases))))
+               (sync (channel-put-evt result-ch msg) retire-sem)))))
   (define (claim->revoke!)
     (box-cas! dispatch-authority 'pending 'revoked))
   (define signal
