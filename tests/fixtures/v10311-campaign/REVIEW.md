@@ -2,7 +2,7 @@
 
 Decision: APPROVED
 
-Manifest SHA-256: 75aae3717e43223a5690dc1be68899e94a39b7457a491f89f16e0b5dd6330882
+Manifest SHA-256: dddaf1be56016acb1c4cf326a98e3c1ee4c277406cf6691816707cccb02edb1f
 Exact head: 339e1a60fdf0b7d97e1563f641c7f353fbc88618
 
 The reviewer confirms the 18-run schedule, backend pins, accounting ceilings,

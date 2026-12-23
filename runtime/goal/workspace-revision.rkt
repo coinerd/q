@@ -18,13 +18,17 @@
 ;; trusted-evidence.rkt.
 
 (require racket/file
+         racket/list
+         racket/path
          racket/port
          racket/string
-         racket/system)
+         racket/system
+         "../../util/sha256.rkt")
 
 (provide current-repo-base-sha
          current-working-tree-hash
          workspace-revision-digest
+         workspace-content-snapshot
          current-revision-snapshot
          revision-snapshot)
 
@@ -34,6 +38,25 @@
 
 (define (revision-snapshot base tree)
   (cons base tree))
+
+;; Content digest for a non-git workspace (for example an isolated mission
+;; checkout). It is deterministic over path names and file bytes, so a change
+;; to any decision input invalidates previously bound completion evidence.
+(define (workspace-content-snapshot dir)
+  (define files
+    (sort (for/list ([p (in-directory dir)]
+                     #:when (file-exists? p))
+            p)
+          string<?
+          #:key (lambda (p) (path->string (find-relative-path dir p)))))
+  (define payload
+    (apply bytes-append
+           (for/list ([p (in-list files)])
+             (bytes-append (string->bytes/utf-8 (path->string (find-relative-path dir p)))
+                           (bytes 0)
+                           (file->bytes p)
+                           (bytes 0)))))
+  (cons "v10311-workspace" (sha256-hex (open-input-bytes payload))))
 
 (define git-path (or (find-executable-path "git") "git"))
 
@@ -65,14 +88,24 @@
                     (when (file-exists? idx)
                       (delete-file idx))))))
 
-(define (current-repo-base-sha)
+;; A snapshot may be a literal cons, or a thunk returning one. The thunk form
+;; lets a harness bind the revision channel before it learns the isolated
+;; workspace path, which is then supplied by the provider factory.
+(define (revision-snapshot-value)
   (define snap (current-revision-snapshot))
+  (cond
+    [(procedure? snap) (snap)]
+    [(pair? snap) snap]
+    [else #f]))
+
+(define (current-repo-base-sha)
+  (define snap (revision-snapshot-value))
   (if snap
       (car snap)
       (compute-base-sha)))
 
 (define (current-working-tree-hash)
-  (define snap (current-revision-snapshot))
+  (define snap (revision-snapshot-value))
   (if snap
       (cdr snap)
       (let ([base (compute-base-sha)]

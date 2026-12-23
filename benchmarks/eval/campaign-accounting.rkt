@@ -15,7 +15,7 @@
          (only-in "../../llm/stream.rkt"
                   exn:fail:network:timeout:stream?
                   exn:fail:network:peer-closed?)
-         (only-in "real-provider.rkt" enforce-ceiling! compute-cost-usd)
+         (only-in "real-provider.rkt" enforce-ceiling! compute-cost-usd current-monetary-accounting?)
          (only-in "coding.rkt" current-coding-price-table)
          (only-in "../../extensions/gsd/supplemental-evidence-authority.rkt"
                   current-supplemental-authority-root
@@ -45,7 +45,8 @@
          current-campaign-settlement-hook
          current-campaign-monotonic-ms
          current-campaign-wall-ms
-         current-campaign-timeout-hook)
+         current-campaign-timeout-hook
+         current-campaign-permit-hook)
 
 ;; v1.03.07 controlled live driver. A live endpoint is reachable only when
 ;; this parameter holds a validated, manifest-derived authorization. It is
@@ -123,6 +124,9 @@
 ;; Deterministic clock seams and a read-only timeout observation hook. Tests
 ;; use the clocks to control deadlines; production leaves all three defaults.
 (define current-campaign-monotonic-ms (make-parameter current-inexact-monotonic-milliseconds))
+;; Test seam: observes the exact q-side request id committed by permit! before
+;; the adapter sends. Production leaves it #f; loopback rehearsals echo it.
+(define current-campaign-permit-hook (make-parameter #f))
 (define current-campaign-wall-ms (make-parameter current-inexact-milliseconds))
 (define current-campaign-timeout-hook (make-parameter #f))
 
@@ -219,28 +223,53 @@
   (define out (sum cadr))
   (define (observed pick)
     (for/sum ([r rows] #:when (hash-ref r 'actual)) (pick (hash-ref r 'actual))))
-  ;; input/output-tokens are encumbered authority, NOT a billing observation.
+  (define measured-in (observed car))
+  (define measured-out (observed cadr))
+  (define (settled-failure? r)
+    (and (not (hash-ref r 'actual #f)) (hash-ref r 'identity-disposition #f)))
+  ;; input/output-tokens are encumbered authority, NOT a measured observation.
+  ;; Keep the legacy aliases while exposing the four distinct accounting
+  ;; quantities required for conservative reconciliation.
   (hasheq 'observed-input
-          (observed car)
+          measured-in
           'observed-output
-          (observed cadr)
+          measured-out
+          'measured-input
+          measured-in
+          'measured-output
+          measured-out
+          'encumbered-input
+          in
+          'encumbered-output
+          out
           'unresolved-input
-          (- in (observed car))
+          (- in measured-in)
           'unresolved-output
-          (- out (observed cadr))
+          (- out measured-out)
           'input-tokens
           in
           'output-tokens
           out
           'provider-quota
           (length rows)
+          'physical-requests
+          (length rows)
+          'completed-streams
+          (count (lambda (r) (hash-ref r 'actual #f)) rows)
+          'settled-failures
+          (count settled-failure? rows)
+          'unsettled
+          (count (lambda (r)
+                   (and (not (hash-ref r 'actual #f)) (not (hash-ref r 'identity-disposition #f))))
+                 rows)
           'retries
           (count (lambda (r) (equal? "retry" (hash-ref r 'purpose))) rows)
           'unresolved
           (count (lambda (r) (not (hash-ref r 'actual))) rows)
           'spend-usd
-          (parameterize ([current-coding-price-table prices])
-            (compute-cost-usd model in out))))
+          (and (current-monetary-accounting?)
+               (parameterize ([current-coding-price-table prices])
+                 (compute-cost-usd model in out)))))
 (define (attempt-wall-ms state [arm #f])
   (for/sum ([row (in-list (hash-ref state 'attempts '()))]
             #:when (or (not arm) (equal? arm (hash-ref row 'arm #f))))
@@ -254,13 +283,16 @@
   (for ([scope (in-list (list arm #f))]
         [n '(1 2)])
     (define totals (campaign-totals state scope))
-    (for ([key '(input-tokens output-tokens provider-quota retries spend-usd)]
+    (for ([key '(input-tokens output-tokens provider-quota retries)]
           [limit (list (limit-value limits 'input-tokens 110000)
                        (limit-value limits 'output-tokens 4000)
                        (limit-value limits 'provider-quota 12)
-                       (limit-value limits 'retries 1)
-                       (limit-value limits 'spend-usd 1.26))])
+                       (limit-value limits 'retries 1))])
       (enforce-ceiling! key (hash-ref totals key) (* n limit)))
+    (when (current-monetary-accounting?)
+      (enforce-ceiling! 'spend-usd
+                        (hash-ref totals 'spend-usd 0)
+                        (* n (limit-value limits 'spend-usd 1.26))))
     (when (eq? scope arm)
       (when (limit-value limits 'per-run-tokens)
         (enforce-ceiling! 'per-run-tokens
@@ -459,8 +491,10 @@
     (define mono ((current-campaign-monotonic-ms)))
     (define state (campaign-state root))
     (define elapsed (- t (hash-ref claimed 'arm-start)))
-    (define arm-ms (min 600000 (limit-value limits 'arm-time-ms 600000)))
-    (define campaign-ms (min 1200000 (limit-value limits 'campaign-time-ms 1200000)))
+    ;; Manifest-derived deadlines are authoritative; the legacy defaults apply
+    ;; only to callers that do not supply explicit budgets.
+    (define arm-ms (limit-value limits 'arm-time-ms 600000))
+    (define campaign-ms (limit-value limits 'campaign-time-ms 1200000))
     ;; A manifest budget is a deadline, not only a post-hoc ceiling. Convert
     ;; every applicable budget into the time left before dispatch so the
     ;; effective timeout never outlives any of them.
@@ -666,6 +700,9 @@
                        #t))
         (error 'campaign "unexpected outbound request"))
       (set! outbound-id id)
+      (define permit-hook (current-campaign-permit-hook))
+      (when (procedure? permit-hook)
+        (permit-hook id))
       (set! serialized-settings
             (if live?
                 (hasheq 'model

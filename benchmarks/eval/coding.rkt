@@ -438,6 +438,11 @@
     (usage 220))
    (list (list 'tools (list (list "bash" (hasheq 'command "racket checks/verify-ports.rkt"))))
          (usage 220))
+   ;; v1.03.11 W11: identical completion decision in OFF and ON arms. The
+   ;; only treatment is the trusted verification runtime bound by the driver.
+   (list (list 'tools
+               (list (list "set-task-state" (hasheq 'state "verification" 'event "task-complete"))))
+         (usage 220))
    (list
     (list 'text
           "Interface migration verified: both callers use service-port and default-port is gone.")
@@ -463,6 +468,9 @@
          (usage 200))
    (list (list 'tools (list (list "bash" (hasheq 'command "racket tests/test-stats.rkt"))))
          (usage 200))
+   (list (list 'tools
+               (list (list "set-task-state" (hasheq 'state "verification" 'event "task-complete"))))
+         (usage 200))
    (list (list 'text
                "Test fix verified: sum-of-squares now squares each element and the test run passes.")
          (usage 200))))
@@ -485,6 +493,10 @@
                                    "(define (word-count s) (length (string-split s)))"))))
          (usage 180))
    (list (list 'tools (list (list "bash" (hasheq 'command "racket checks/smoke.rkt")))) (usage 180))
+   ;; v1.03.11 W11: identical completion decision in OFF and ON arms.
+   (list (list 'tools
+               (list (list "set-task-state" (hasheq 'state "verification" 'event "task-complete"))))
+         (usage 180))
    (list
     (list
      'text
