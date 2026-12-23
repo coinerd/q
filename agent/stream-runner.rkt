@@ -210,15 +210,14 @@
                                                            #:delta
                                                            (stream-chunk-delta-thinking chunk))
                                #:state state))
-          (when (stream-chunk-delta-tool-call chunk)
-            (define tc-delta (stream-chunk-delta-tool-call chunk))
+          (for ([tc-delta (in-list (stream-chunk-tool-call-deltas chunk))])
             (streaming-message-append-tool-call! sm tc-delta)
             (emit-typed-event! bus
                                (make-stream-tool-call-delta-event #:session-id session-id
                                                                   #:turn-id turn-id
                                                                   #:delta-tool-call tc-delta)
                                #:state state)
-            ;; Dispatch message-update hook for tool-call delta
+            ;; Dispatch message-update hook for each tool-call delta
             (when hook-dispatcher
               (define update-result
                 (safe-hook-dispatch hook-dispatcher

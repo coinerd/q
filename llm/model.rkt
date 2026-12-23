@@ -147,7 +147,8 @@
                            #:delta-tool-calls [delta-tool-calls #f]
                            #:provenance [provenance #f])
   (when delta-tool-calls
-    (unless (and (pair? delta-tool-calls)
+    (unless (and provenance
+                 (pair? delta-tool-calls)
                  (andmap hash? delta-tool-calls)
                  (equal? (car delta-tool-calls) delta-tool-call))
       (error 'make-stream-chunk "invalid tool-call delta batch")))
