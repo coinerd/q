@@ -10,20 +10,24 @@
 (require json
          racket/file
          racket/port
+         racket/runtime-path
          rackunit
          "../benchmarks/eval/v10311-driver.rkt"
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook)
          "helpers/v10311-loopback.rkt")
 
-(define fixture (build-path (current-directory) "tests" "fixtures" "v10311-campaign"))
+(define-runtime-path fixture "fixtures/v10311-campaign")
 (define manifest-path (build-path fixture "MANIFEST.json"))
 (define auth-path (build-path fixture "AUTHORIZATION.json"))
 (define review-path (build-path fixture "REVIEW.md"))
+(define auth (call-with-input-file auth-path read-json))
 
 (define (fixed-clock)
   1798025071000)
-(define (pinned-ancestry _impl-sha _head)
-  (equal? _head "9bf99f6abd01bd25e207c25110b41d9d4a792b1d"))
+(define (pinned-ancestry sha head)
+  (and (equal? sha (hash-ref auth 'qualified_implementation_sha256))
+       (string? head)
+       (regexp-match? #px"^[0-9a-f]{40}$" head)))
 
 (define (fresh-path suffix)
   (define p
