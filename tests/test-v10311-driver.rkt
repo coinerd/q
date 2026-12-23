@@ -12,7 +12,15 @@
                   current-v10311-ancestry-check
                   live-reconciliation-extras
                   v10311-verify-settings)
-         (only-in "../benchmarks/eval/campaign-accounting.rkt" initialize-campaign!))
+         (only-in "../benchmarks/eval/campaign-accounting.rkt" initialize-campaign!)
+         (only-in "../benchmarks/eval/real-provider.rkt"
+                  controlled-config-ceilings
+                  controlled-ceilings-spend-usd
+                  controlled-ceilings-input-tokens
+                  controlled-ceilings-output-tokens
+                  controlled-ceilings-provider-quota
+                  controlled-ceilings-retries
+                  controlled-ceilings-wall-ms))
 
 (define-runtime-path fixture-dir "fixtures/v10311-campaign")
 (define manifest-path (build-path fixture-dir "MANIFEST.json"))
@@ -133,3 +141,16 @@
 (test-case "v10311 live settings carry the manifest thinking and effort pins"
   (define settings (v10311-verify-settings (hash-ref (read-json-file manifest-path) 'backend)))
   (check-equal? settings (hasheq 'thinking (hasheq 'type "enabled") 'reasoning-effort "low")))
+
+(test-case "v10311 subscription config uses a non-limiting USD sentinel but keeps hard ceilings"
+  (define ceilings (controlled-config-ceilings (make-v10311-cfg 'controlled-real-model)))
+  (check-equal? (controlled-ceilings-spend-usd ceilings) 1000000000)
+  (check-equal? (controlled-ceilings-input-tokens ceilings) 100000)
+  (check-equal? (controlled-ceilings-output-tokens ceilings) 100000)
+  (check-equal? (controlled-ceilings-provider-quota ceilings) 15)
+  (check-equal? (controlled-ceilings-retries ceilings) 0)
+  (check-equal? (controlled-ceilings-wall-ms ceilings) 1080000)
+  (define limits (v10311-manifest-limits (hash-ref (read-json-file manifest-path) 'ceilings) '() 0))
+  (check-equal? (hash-ref limits 'spend-usd) 1000000000)
+  (check-equal? (hash-ref limits 'total-tokens) 1800000)
+  (check-equal? (hash-ref limits 'total-requests) 270))
