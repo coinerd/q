@@ -20,7 +20,7 @@
 (require racket/contract
          racket/list
          racket/string
-         (only-in "../goal/goal-checks.rkt" execute-all-checks)
+         (only-in "../goal/goal-checks.rkt" execute-all-checks validate-check-safety)
          (only-in "../goal/goal-state.rkt" goal-check? goal-check-command goal-check-label)
          (only-in "../goal/goal-state.rkt"
                   check-result?
@@ -37,6 +37,7 @@
          (only-in "../session/session-store-goal-task.rkt" append-completion-evidence!))
 
 (provide current-verification-config
+         current-completion-verification-runtime
          current-trusted-completion-evidence
          current-completion-attempts
          current-completion-evidence-log-path
@@ -44,6 +45,7 @@
          verification-check-digest
          verification-expected-binding
          trusted-completion-metadata
+         call-with-completion-evidence-context
          produce-completion-evidence!
          clear-completion-evidence!)
 
@@ -53,6 +55,14 @@
 (define current-verification-config
   (make-parameter
    (hasheq 'task-id #f 'session-id #f 'turn-id #f 'scope #f 'checks '() 'directory #f)))
+
+;; Runtime-owned completion-verification configuration. This is the ONLY
+;; production source of gate enablement, task identity and checks. It is set by
+;; an orchestrator (goal runner / audited campaign driver), never from tool
+;; arguments or model output. Default #f keeps the gate OFF byte-identically.
+;; Required keys when enabled: 'enabled? #t, 'task-id string, 'checks non-empty
+;; list of goal-check?. Optional: 'scope, 'directory, 'timeout, 'log-path.
+(define current-completion-verification-runtime (make-parameter #f))
 
 ;; The single trusted evidence record (or #f when none has been produced).
 (define current-trusted-completion-evidence (make-parameter #f))
@@ -111,10 +121,108 @@
      'pass]
     [else 'fail]))
 
+;; A runtime record is usable only when it is explicitly enabled and carries
+;; a non-empty, safety-validated check list plus a task identity. An absent or
+;; malformed record is indistinguishable from feature-off to the producer.
+(define (runtime-completion-enabled? rt)
+  (and (hash? rt) (eq? (hash-ref rt 'enabled? #f) #t)))
+
+(define (runtime-completion-checks rt)
+  (define checks
+    (if (hash? rt)
+        (hash-ref rt 'checks '())
+        '()))
+  (if (and (list? checks)
+           (pair? checks)
+           (andmap goal-check? checks)
+           (null? (validate-check-safety checks)))
+      checks
+      '()))
+
+;; A binding is complete only when every identity field is a real runtime
+;; value. Incomplete bindings are refused *before* any check subprocess runs.
+(define (completion-config-complete? cfg)
+  (and (hash? cfg)
+       (let ([turn-id (hash-ref cfg 'turn-id #f)])
+         (and (string? (hash-ref cfg 'task-id #f))
+              (string? (hash-ref cfg 'session-id #f))
+              (or (string? turn-id) (exact-integer? turn-id))
+              (not (eq? (hash-ref cfg 'scope #f) #f))
+              (pair? (hash-ref cfg 'checks '()))
+              (andmap goal-check? (hash-ref cfg 'checks '()))))))
+
+;; Establish a fresh, thread-local evidence context for one completion batch.
+;; Every concurrent batch gets its own attempts box and config; nothing is
+;; written to a process-wide default. The gate is OFF unless the runtime
+;; record explicitly enables it.
+(define (call-with-completion-evidence-context rt
+                                               #:session-id session-id
+                                               #:turn-id turn-id
+                                               #:directory directory
+                                               #:log-path log-path
+                                               thunk)
+  (define enabled? (runtime-completion-enabled? rt))
+  (define cfg
+    (hasheq 'task-id
+            (and enabled? (hash-ref rt 'task-id #f))
+            'session-id
+            session-id
+            'turn-id
+            turn-id
+            'scope
+            (or (and (hash? rt) (hash-ref rt 'scope #f)) 'task-complete)
+            'checks
+            (if enabled?
+                (runtime-completion-checks rt)
+                '())
+            'directory
+            directory))
+  (define timeout
+    (let ([v (and (hash? rt) (hash-ref rt 'timeout #f))])
+      (if (and v (exact-positive-integer? v)) v 30)))
+  (define evidence-log (or (and (hash? rt) (hash-ref rt 'log-path #f)) log-path #f))
+  (parameterize ([current-completion-verification-enabled enabled?]
+                 [current-completion-attempts (box 0)]
+                 [current-verification-config cfg]
+                 [current-verification-timeout timeout]
+                 [current-completion-evidence-log-path evidence-log])
+    (clear-completion-evidence!)
+    (thunk)))
+
+(define (make-completion-evidence #:checks checks
+                                  #:cfg cfg
+                                  #:attempts attempts
+                                  #:result result
+                                  #:base-sha base-sha
+                                  #:tree-hash tree-hash)
+  (hash 'evidence-id
+        (generate-id)
+        'result
+        result
+        'check-digest
+        (verification-check-digest checks)
+        'scope
+        (hash-ref cfg 'scope #f)
+        'task-id
+        (hash-ref cfg 'task-id #f)
+        'session-id
+        (hash-ref cfg 'session-id #f)
+        'turn-id
+        (hash-ref cfg 'turn-id #f)
+        'base-sha
+        base-sha
+        'tree-hash
+        tree-hash
+        'captured-at
+        (now-epoch-ms)
+        'attempts
+        attempts))
+
 ;; Produce and store trusted completion evidence. Returns the evidence hash
-;; (or #f when the feature is off). `#:execute? #f` is a test seam that still
-;; builds a well-formed record from supplied check results without running
-;; subprocesses; production always uses the default #t.
+;; (or #f when the feature is off). All fail-closed preconditions — attempt
+;; budget, complete binding, revision identity, check safety — are evaluated
+;; BEFORE any check subprocess is launched. `#:execute? #f` is a test seam that
+;; builds a record from supplied results; production always executes checks.
 (define (produce-completion-evidence! #:config [cfg (current-verification-config)]
                                       #:execute? [execute? #t]
                                       #:check-results [supplied-results #f])
@@ -124,50 +232,41 @@
      #f]
     [else
      (define attempts-box (current-completion-attempts))
-     (set-box! attempts-box (add1 (unbox attempts-box)))
-     (define attempts (unbox attempts-box))
+     (define attempts (add1 (unbox attempts-box)))
+     (set-box! attempts-box attempts)
      (define checks (hash-ref cfg 'checks '()))
      (define directory (hash-ref cfg 'directory #f))
+     (define base-sha (current-repo-base-sha))
+     (define tree-hash (current-working-tree-hash))
+     ;; Fail-closed preflight: no subprocess runs for any of these cases.
+     (define preflight-result
+       (cond
+         [(verification-budget-exhausted? attempts) 'budget-exhausted]
+         [(not (completion-config-complete? cfg)) 'incomplete-binding]
+         [(not (and (string? base-sha) (string? tree-hash))) 'revision-unavailable]
+         [(not (null? (validate-check-safety checks))) 'unsafe-check]
+         [else #f]))
      (define crs
-       (if supplied-results
-           supplied-results
-           (and execute?
-                (pair? checks)
-                (execute-all-checks checks
-                                    #:timeout (current-verification-timeout)
-                                    #:directory directory))))
+       (if preflight-result
+           #f
+           (if supplied-results
+               supplied-results
+               (and execute?
+                    (execute-all-checks checks
+                                        #:timeout (current-verification-timeout)
+                                        #:directory directory)))))
      (define result
        (cond
-         [(verification-budget-exhausted? attempts) 'unavailable]
-         ;; No workspace revision identity => no trustworthy binding: fail
-         ;; closed even if the declared checks exited successfully.
-         [(not (and (string? (current-repo-base-sha)) (string? (current-working-tree-hash))))
-          'unavailable]
+         [preflight-result 'unavailable]
          [(or (not crs) (null? crs)) 'unavailable]
          [else (checks->result crs)]))
      (define ev
-       (hash 'evidence-id
-             (generate-id)
-             'result
-             result
-             'check-digest
-             (verification-check-digest checks)
-             'scope
-             (hash-ref cfg 'scope #f)
-             'task-id
-             (hash-ref cfg 'task-id #f)
-             'session-id
-             (hash-ref cfg 'session-id #f)
-             'turn-id
-             (hash-ref cfg 'turn-id #f)
-             'base-sha
-             (current-repo-base-sha)
-             'tree-hash
-             (current-working-tree-hash)
-             'captured-at
-             (now-epoch-ms)
-             'attempts
-             attempts))
+       (make-completion-evidence #:checks checks
+                                 #:cfg cfg
+                                 #:attempts attempts
+                                 #:result result
+                                 #:base-sha base-sha
+                                 #:tree-hash tree-hash))
      (current-trusted-completion-evidence ev)
      (define log-path (current-completion-evidence-log-path))
      (when (and log-path (path-string? log-path))

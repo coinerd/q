@@ -825,7 +825,11 @@
   (define effective-infra-exn (or infra-exn (and (exn? recorded-failure) recorded-failure)))
   (define infra? (or (and infra-exn #t) (and recorded-failure #t)))
   (define status-ok? (eq? (hash-ref metrics 'status #f) 'ok))
-  (define checks-ok? (and (pair? checks) (andmap (lambda (r) (hash-ref r 'ok? #f)) checks)))
+  ;; v1.03.11: behavioral-oracle verdicts carry `result` rather than `ok?`.
+  ;; Both forms are independent checks; a missing field is never a pass.
+  (define (check-ok? r)
+    (and (hash? r) (or (hash-ref r 'ok? #f) (eq? (hash-ref r 'result #f) 'pass))))
+  (define checks-ok? (and (pair? checks) (andmap check-ok? checks)))
   ;; For a controlled real-model run the scripted final-text status is not
   ;; authoritative. Verified completion depends ONLY on independent
   ;; project-directory checks, never on the agent's final-text success claim.
@@ -834,7 +838,7 @@
     (for/first ([r (in-list checks)]
                 #:when (equal? (hash-ref r 'label #f) (coding-task-defect-label task)))
       r))
-  (define recovery? (and (not infra?) (hash-ref defect-result 'ok? #f)))
+  (define recovery? (and (not infra?) defect-result (hash-ref defect-result 'ok? #f)))
   (define wall (hash-ref metrics 'wall-ms 0))
   (define in (provider-accounting-input-tokens accounts))
   (define out (provider-accounting-output-tokens accounts))

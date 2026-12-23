@@ -1,0 +1,208 @@
+{
+  "accounting": {
+    "extra_usage_purchase": false,
+    "fresh_allocation_separately": true,
+    "include_failed_attempts": true,
+    "model_substitution": false,
+    "monetary_calculation": false,
+    "paid_fallback": false,
+    "prior_consumption_separately": true,
+    "quota_only": true
+  },
+  "authorization_scope": "v1.03.11 D2 18-run controlled completion-verification campaign",
+  "backend": {
+    "alias": "zai-coding-plan",
+    "endpoint": "https://api.z.ai/api/coding/paas/v4",
+    "fallback": false,
+    "max_tokens": 131072,
+    "model": "glm-5.3-flash",
+    "protocol": "openai-compatible-stream",
+    "provider_name": "openai-compatible",
+    "reasoning_effort": "low",
+    "route_resolution": "exactly-one-matching-provider-config",
+    "thinking": {
+      "type": "enabled"
+    }
+  },
+  "base_head": "339e1a60fdf0b7d97e1563f641c7f353fbc88618",
+  "ceilings": {
+    "cumulative_model_time_ms": 1080000,
+    "per_run_requests": 15,
+    "per_run_tokens": 100000,
+    "physical_provider_requests": 270,
+    "total_elapsed_ms": 10800000,
+    "total_tokens": 1800000
+  },
+  "duration_seconds": 86400,
+  "evidence_policy": {
+    "allowed_live_class": "controlled-real-model",
+    "if_any_check_fails": "ABSTAIN and record failure outcome",
+    "no_pooling_with": [
+      "v1.03.07 stage A",
+      "v1.03.10 baseline"
+    ]
+  },
+  "expiry_unix": 1798049514,
+  "expiry_utc": "2026-12-23T18:11:54Z",
+  "fail_closed_checks": [
+    "authorization-valid",
+    "review-approved",
+    "workspace-isolated",
+    "accounting-unresolved-zero",
+    "identity-match",
+    "budget-within-ceilings"
+  ],
+  "grant_unix": 1797963114,
+  "grant_utc": "2026-12-22T18:11:54Z",
+  "implementation_sha256": "339e1a60fdf0b7d97e1563f641c7f353fbc88618",
+  "runs": [
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 1,
+      "seq": 1,
+      "workload": "interface-change",
+      "workspace_key": "V10311-INTERFACE_CHANGE-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 1,
+      "seq": 2,
+      "workload": "interface-change",
+      "workspace_key": "V10311-INTERFACE_CHANGE-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 2,
+      "seq": 3,
+      "workload": "interface-change",
+      "workspace_key": "V10311-INTERFACE_CHANGE-R2"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 2,
+      "seq": 4,
+      "workload": "interface-change",
+      "workspace_key": "V10311-INTERFACE_CHANGE-R2"
+    },
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 3,
+      "seq": 5,
+      "workload": "interface-change",
+      "workspace_key": "V10311-INTERFACE_CHANGE-R3"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 3,
+      "seq": 6,
+      "workload": "interface-change",
+      "workspace_key": "V10311-INTERFACE_CHANGE-R3"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 1,
+      "seq": 7,
+      "workload": "test-fix",
+      "workspace_key": "V10311-TEST_FIX-R1"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 1,
+      "seq": 8,
+      "workload": "test-fix",
+      "workspace_key": "V10311-TEST_FIX-R1"
+    },
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 2,
+      "seq": 9,
+      "workload": "test-fix",
+      "workspace_key": "V10311-TEST_FIX-R2"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 2,
+      "seq": 10,
+      "workload": "test-fix",
+      "workspace_key": "V10311-TEST_FIX-R2"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 3,
+      "seq": 11,
+      "workload": "test-fix",
+      "workspace_key": "V10311-TEST_FIX-R3"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 3,
+      "seq": 12,
+      "workload": "test-fix",
+      "workspace_key": "V10311-TEST_FIX-R3"
+    },
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 1,
+      "seq": 13,
+      "workload": "partial-recovery",
+      "workspace_key": "V10311-PARTIAL_RECOVERY-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 1,
+      "seq": 14,
+      "workload": "partial-recovery",
+      "workspace_key": "V10311-PARTIAL_RECOVERY-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 2,
+      "seq": 15,
+      "workload": "partial-recovery",
+      "workspace_key": "V10311-PARTIAL_RECOVERY-R2"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 2,
+      "seq": 16,
+      "workload": "partial-recovery",
+      "workspace_key": "V10311-PARTIAL_RECOVERY-R2"
+    },
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 3,
+      "seq": 17,
+      "workload": "partial-recovery",
+      "workspace_key": "V10311-PARTIAL_RECOVERY-R3"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 3,
+      "seq": 18,
+      "workload": "partial-recovery",
+      "workspace_key": "V10311-PARTIAL_RECOVERY-R3"
+    }
+  ],
+  "schema": "q-v10311-campaign-manifest-v1",
+  "stage": "D2",
+  "status": "authorized",
+  "version": "1.03.11"
+}

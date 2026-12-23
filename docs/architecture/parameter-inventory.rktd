@@ -40,6 +40,11 @@
  ;; never from tool args or model output. Fail-closed default.
  ("runtime/context-assembly/trusted-evidence.rkt"
   (current-verification-config . CONFIGURATION))
+ ;; Corrective W5 (#10370): runtime-owned completion-verification binding.
+ ;; Bound at orchestration setup and rebound per tool batch; never derived
+ ;; from tool arguments or model output.
+ ("runtime/context-assembly/trusted-evidence.rkt"
+  (current-completion-verification-runtime . CONFIGURATION))
  ;; Single evidence record and bounded attempt counter, rebound for one
  ;; completion decision/prompt and unwound afterward; never cross-turn state.
  ("runtime/context-assembly/trusted-evidence.rkt"

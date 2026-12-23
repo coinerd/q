@@ -10,6 +10,8 @@
          "campaign-accounting.rkt"
          "../mission/provider.rkt"
          "../mission/missions.rkt"
+         (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
+                  current-completion-verification-runtime)
          (only-in "../mission/runner.rkt" current-mission-config-extras current-mission-retry)
          "../../llm/provider.rkt"
          "../../llm/model.rkt")
@@ -198,7 +200,9 @@
                                 #:endpoint [target #f]
                                 #:arms [arms '(B T)]
                                 #:settings [settings #f]
-                                #:evidence-class [evidence-class 'deterministic-fixture])
+                                #:evidence-class [evidence-class 'deterministic-fixture]
+                                #:gate-runtimes [gate-runtimes (hasheq)]
+                                #:config [campaign-cfg #f])
   (when (and port (not (and (eq? purpose 'task) (exact-integer? port) (<= 1 port 65535))))
     (error 'fixture "invalid loopback schedule"))
   (when (and port target)
@@ -212,7 +216,7 @@
                (or (= 1 (length arms)) (not (eq? (car arms) (cadr arms)))))
     (error 'fixture "invalid arm order"))
   (define endpoint (or target (and port (format "http://127.0.0.1:~a/api/coding/paas/v4" port))))
-  (define cfg (make-cfg evidence-class))
+  (define cfg (or campaign-cfg (make-cfg evidence-class)))
   (define records
     (for/list ([arm arms]
                [index (in-naturals)])
@@ -223,58 +227,59 @@
                             "ready"
                             (string-append (symbol->string (car arms)) "-done"))
        (lambda (dispatch)
-         (parameterize ([current-coding-price-table (hash model (cons 10 40))]
-                        [current-request-child-scripts (hasheq)]
-                        [current-mission-config-extras
-                         (hasheq 'task-ledger-enabled?
-                                 (eq? arm 'T)
-                                 'context-selection-authority-enabled?
-                                 #f
-                                 'compaction-entity-preservation-enabled?
-                                 #f
-                                 'memory-staleness-filter-enabled?
-                                 #f
-                                 'contribution-acceptance-enabled?
-                                 #f)])
-           (define expected 0)
-           (define (register! n)
-             (unless (and (zero? expected) (<= 1 n 12))
-               (error 'fixture "unscheduled worker or attempt"))
-             (set! expected n))
-           (define assemblies '())
-           (define (make-producer observe)
-             (producer dispatch
-                       purpose
-                       (lambda (req)
-                         (set! assemblies (cons (assembly req) assemblies))
-                         (observe req))
-                       register!
-                       endpoint
-                       #:settings settings))
-           (define raw (run arm cfg make-producer))
-           (define state (campaign-state root))
-           (define name (symbol->string arm))
-           (define rows
-             (filter (lambda (r) (equal? name (hash-ref r 'arm))) (hash-ref state 'attempts)))
-           (when endpoint
-             (define totals (campaign-totals state name))
-             (define completed (hash-ref raw 'completed-streams))
-             (unless (and (<= 1 completed expected)
-                          (zero? (hash-ref totals 'unresolved))
-                          (for/and ([key '(observed-input observed-output)])
-                            (= (hash-ref totals key) (hash-ref raw key))))
-               (error 'fixture "adapter reconciliation failed"))
-             (set! expected completed))
-           (unless (= (length assemblies) expected)
-             (error 'fixture "assembly coverage"))
-           (define record (hash-set raw 'assemblies (reverse assemblies)))
-           (define result (hash-set* record 'arm (symbol->string arm) 'requests rows))
-           (unless (and (= expected (length rows))
-                        (null? (hash-ref (hash-ref result 'economy) 'retry-classes))
-                        (<= (bytes-length (jsexpr->bytes result)) 131072)
-                        (hash-ref (hash-ref result 'economy) 'complete))
-             (error 'fixture "incomplete evidence"))
-           result)))))
+         (parameterize ([current-completion-verification-runtime (hash-ref gate-runtimes arm #f)])
+           (parameterize ([current-coding-price-table (hash model (cons 10 40))]
+                          [current-request-child-scripts (hasheq)]
+                          [current-mission-config-extras
+                           (hasheq 'task-ledger-enabled?
+                                   (eq? arm 'T)
+                                   'context-selection-authority-enabled?
+                                   #f
+                                   'compaction-entity-preservation-enabled?
+                                   #f
+                                   'memory-staleness-filter-enabled?
+                                   #f
+                                   'contribution-acceptance-enabled?
+                                   #f)])
+             (define expected 0)
+             (define (register! n)
+               (unless (and (zero? expected) (<= 1 n 12))
+                 (error 'fixture "unscheduled worker or attempt"))
+               (set! expected n))
+             (define assemblies '())
+             (define (make-producer observe)
+               (producer dispatch
+                         purpose
+                         (lambda (req)
+                           (set! assemblies (cons (assembly req) assemblies))
+                           (observe req))
+                         register!
+                         endpoint
+                         #:settings settings))
+             (define raw (run arm cfg make-producer))
+             (define state (campaign-state root))
+             (define name (symbol->string arm))
+             (define rows
+               (filter (lambda (r) (equal? name (hash-ref r 'arm))) (hash-ref state 'attempts)))
+             (when endpoint
+               (define totals (campaign-totals state name))
+               (define completed (hash-ref raw 'completed-streams))
+               (unless (and (<= 1 completed expected)
+                            (zero? (hash-ref totals 'unresolved))
+                            (for/and ([key '(observed-input observed-output)])
+                              (= (hash-ref totals key) (hash-ref raw key))))
+                 (error 'fixture "adapter reconciliation failed"))
+               (set! expected completed))
+             (unless (= (length assemblies) expected)
+               (error 'fixture "assembly coverage"))
+             (define record (hash-set raw 'assemblies (reverse assemblies)))
+             (define result (hash-set* record 'arm (symbol->string arm) 'requests rows))
+             (unless (and (= expected (length rows))
+                          (null? (hash-ref (hash-ref result 'economy) 'retry-classes))
+                          (<= (bytes-length (jsexpr->bytes result)) 131072)
+                          (hash-ref (hash-ref result 'economy) 'complete))
+               (error 'fixture "incomplete evidence"))
+             result))))))
   (hasheq 'version
           2
           'evidence-class

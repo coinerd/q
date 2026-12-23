@@ -204,7 +204,30 @@
       (parameterize ([current-revision-snapshot (cons #f #f)])
         (check-equal?
          (classify-bound-completion-verification no-rev (verification-expected-binding #:config c))
-         'verification-unavailable)))))
+         'verification-unavailable)))
+
+    (test-case "exhausted attempt budget refuses before running any check"
+      (define repo (make-mini-repo! "attempts"))
+      (mini-commit-file! repo "counter.txt" "" "init")
+      (define counter (build-path repo "counter.txt"))
+      (define c (mk-cfg #:checks (list (mk-check "echo x >> counter.txt" "counter"))))
+      (define attempts (box 0))
+      (define (produce)
+        (parameterize ([current-directory repo]
+                       [current-environment-variables (hermetic-git-env)]
+                       [current-revision-snapshot stable-revision]
+                       [current-completion-verification-enabled #t]
+                       [current-completion-attempts attempts]
+                       [current-verification-config c])
+          (produce-completion-evidence! #:config c)))
+      (for ([i (in-range 3)])
+        (check-equal? (hash-ref (produce) 'result) 'pass))
+      (check-equal? (length (file->lines counter)) 3)
+      (check-equal? (hash-ref (produce) 'result) 'unavailable)
+      (check-equal? (unbox attempts) 4)
+      (check-equal? (length (file->lines counter))
+                    3
+                    "the fourth attempt must not execute any check"))))
 
 (module+ main
   (exit (run-tests suite 'verbose)))
