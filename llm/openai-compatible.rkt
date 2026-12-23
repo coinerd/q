@@ -11,6 +11,7 @@
 
 (define-logger q-openai)
 (require racket/contract
+         racket/list
          "timing.rkt"
          (only-in "model-defaults.rkt" OPENAI-DEFAULT-MODEL)
          racket/match
@@ -51,9 +52,12 @@
          openai-wrap-stream-error
          ;; v0.99.84: Stream chunk normalization moved from llm/stream.rkt
          ;; Provider-specific OpenAI wire-format parsing belongs in the adapter.
-         (contract-out
-          [normalize-openai-chunk (->* (hash?) (#:requested-model (or/c string? #f)) stream-chunk?)]
-          [normalize-openai-chunks (-> (listof hash?) (listof (or/c stream-chunk? any/c)))]))
+         (contract-out [normalize-openai-chunk
+                        (->* (hash?)
+                             (#:requested-model (or/c string? #f) #:transport (or/c hash? #f))
+                             stream-chunk?)]
+                       [normalize-openai-chunks
+                        (-> (listof hash?) (listof (or/c stream-chunk? any/c)))]))
 
 ;; ============================================================
 ;; Stream chunk normalization (moved from llm/stream.rkt in v0.99.84)
@@ -86,21 +90,30 @@
       (for/and ([k keys]
                 #:when (hash-has-key? raw k))
         (and (field k) (equal? expected (field k)))))
-    ;; The normalized contract carries only one tool delta per frame. Never
-    ;; settle strict evidence after silently projecting away extra output.
+    ;; A frame may carry multiple indexed tool-call deltas, including
+    ;; fragmented or interleaved arguments. Validate every delta explicitly;
+    ;; never project away sibling calls or accept an unbounded batch.
+    (define (valid-tool-delta? call)
+      (and (hash? call)
+           (let ([idx (hash-ref call 'index #f)]
+                 [f (hash-ref call 'function #f)])
+             (and (exact-nonnegative-integer? idx)
+                  (< idx 256)
+                  (equal? (hash-ref call 'type "function") "function")
+                  (string? (hash-ref call 'id ""))
+                  (hash? f)
+                  (or (hash-has-key? f 'name) (hash-has-key? f 'arguments))
+                  (string? (hash-ref f 'name ""))
+                  (string? (hash-ref f 'arguments ""))))))
     (define (valid-tool-deltas? calls)
-      (match calls
-        ['() #t]
-        [(list (? hash? call))
-         (define f (hash-ref call 'function #f))
-         (and (exact-nonnegative-integer? (hash-ref call 'index #f))
-              (equal? (hash-ref call 'type "function") "function")
-              (string? (hash-ref call 'id ""))
-              (hash? f)
-              (or (hash-has-key? f 'name) (hash-has-key? f 'arguments))
-              (string? (hash-ref f 'name ""))
-              (string? (hash-ref f 'arguments "")))]
-        [_ #f]))
+      (cond
+        [(null? calls) #t]
+        [(and (list? calls) (<= (length calls) 64) (andmap valid-tool-delta? calls))
+         (define indices
+           (for/list ([call (in-list calls)])
+             (hash-ref call 'index)))
+         (= (length indices) (length (remove-duplicates indices)))]
+        [else #f]))
     (define (valid-choice? choice)
       (and (hash? choice)
            (equal? (hash-ref choice 'index 0) 0)
@@ -178,19 +191,18 @@
     (if delta
         (let ([rt (hash-ref delta 'reasoning_content #f)]) (if (string? rt) rt #f))
         #f))
-  (define delta-tool-call
+  (define delta-tool-calls
     (if delta
-        (let ([tcs (hash-ref delta 'tool_calls #f)])
-          (if (and tcs (pair? tcs))
-              (car tcs)
-              #f))
+        (let ([tcs (hash-ref delta 'tool_calls #f)]) (if (and (list? tcs) (pair? tcs)) tcs #f))
         #f))
+  (define delta-tool-call (and delta-tool-calls (car delta-tool-calls)))
   (make-stream-chunk delta-text
                      delta-tool-call
                      usage
                      (and (string? finish-reason) #t)
                      #:delta-thinking delta-thinking
                      #:finish-reason finish-reason
+                     #:delta-tool-calls delta-tool-calls
                      #:provenance provenance))
 
 ;; ============================================================

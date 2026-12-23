@@ -3000,14 +3000,14 @@
         {
           "class": "B",
           "disposition": "retained-canary",
-          "line": 157,
+          "line": 219,
           "reason": "v1.03.11 W11: bounded 10ms poll interval in take-request-id! waiting for the campaign permit hook to publish the committed request id in the shared box; exits as soon as the id is observable (or after 500 attempts / 5s with a fixed loopback-request fallback), before any SSE frame is emitted.",
           "text": "(sleep 0.01)"
         },
         {
           "class": "C",
           "disposition": "retained-canary",
-          "line": 182,
+          "line": 250,
           "reason": "v1.03.11 W11: bounded 3s stalled-peer timeout fault injection; the client must fail closed without inventing usage because no stream terminator is emitted; no completion event exists for a stalled peer.",
           "text": "(sleep 3)"
         }

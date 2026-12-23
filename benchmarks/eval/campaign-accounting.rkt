@@ -33,8 +33,10 @@
                   stream-chunk-finish-reason
                   stream-chunk-delta-text
                   stream-chunk-delta-thinking
-                  stream-chunk-delta-tool-call))
+                  stream-chunk-delta-tool-call
+                  stream-chunk-tool-call-deltas))
 (provide initialize-campaign!
+         limit-value
          campaign-state
          call-with-campaign-arm
          campaign-totals
@@ -178,6 +180,10 @@
        [(string-contains? m "ambiguous stream") "stream-ambiguous"]
        [(string-contains? m "unaccounted reasoning") "stream-unaccounted-reasoning"]
        [(string-contains? m "unexpected tool batch") "stream-unexpected-tool-batch"]
+       [(string-contains? m "tool-batch-malformed") "stream-tool-batch-malformed"]
+       [(string-contains? m "tool-batch-conflict") "stream-tool-batch-conflict"]
+       [(string-contains? m "tool-batch-incomplete") "stream-tool-batch-incomplete"]
+       [(string-contains? m "tool-batch-unbounded") "stream-tool-batch-unbounded"]
        [(string-contains? m "unsupported usage metadata") "usage-metadata"]
        [(string-contains? m "uncertain usage details") "usage-details"]
        [(string-contains? m "missing usage") "usage-missing"]
@@ -389,16 +395,98 @@
 ;; llm/stream.rkt, so a chatty peer cannot grow memory without bound.
 (define stream-fixed-frames 4)
 (define max-stream-payload-chars (* 10 1024 1024))
+(define max-tool-call-index 256)
+(define max-tool-call-arguments-chars (* 1024 1024))
 
 (define (stream-chunk-payload-chars c)
   (+ (string-length (or (stream-chunk-delta-text c) ""))
      (string-length (or (stream-chunk-delta-thinking c) ""))))
+
+;; Validate and assemble indexed tool-call deltas across frames. Multiple
+;; calls per frame, fragmented arguments and interleaved indices are
+;; legitimate; conflicting identity, malformed deltas, incomplete calls and
+;; unbounded batches are rejected before any tool execution occurs.
+(define (consume-tool-deltas! deltas groups finished?)
+  (define seen-indices (make-hasheqv))
+  (for ([delta (in-list deltas)])
+    (when finished?
+      (error 'campaign "ambiguous stream: post-finish-delta"))
+    (define idx (hash-ref delta 'index #f))
+    (define fn (hash-ref delta 'function #f))
+    (define id (hash-ref delta 'id #f))
+    (unless (and (exact-nonnegative-integer? idx)
+                 (< idx max-tool-call-index)
+                 (equal? (hash-ref delta 'type "function") "function")
+                 (string? id)
+                 (hash? fn)
+                 (or (hash-has-key? fn 'name) (hash-has-key? fn 'arguments))
+                 (string? (hash-ref fn 'name ""))
+                 (string? (hash-ref fn 'arguments "")))
+      (error 'campaign "ambiguous stream: tool-batch-malformed"))
+    (when (hash-ref seen-indices idx #f)
+      (error 'campaign "ambiguous stream: tool-batch-conflict"))
+    (hash-set! seen-indices idx #t)
+    (when (non-empty-string? id)
+      (for ([(other-idx g) (in-hash groups)]
+            #:unless (equal? other-idx idx))
+        (when (string=? id (hash-ref g 'id ""))
+          (error 'campaign "ambiguous stream: tool-batch-conflict"))))
+    (when (> (hash-count groups) max-tool-call-index)
+      (error 'campaign "ambiguous stream: tool-batch-unbounded"))
+    (define name (hash-ref fn 'name ""))
+    (define args (hash-ref fn 'arguments ""))
+    (define (unbounded? acc)
+      (> (+ (string-length acc) (string-length args)) max-tool-call-arguments-chars))
+    (cond
+      [(hash-has-key? groups idx)
+       (define g (hash-ref groups idx))
+       (when (and (non-empty-string? id)
+                  (non-empty-string? (hash-ref g 'id))
+                  (not (string=? id (hash-ref g 'id))))
+         (error 'campaign "ambiguous stream: tool-batch-conflict"))
+       (when (and (non-empty-string? name)
+                  (non-empty-string? (hash-ref g 'name))
+                  (not (string=? name (hash-ref g 'name))))
+         (error 'campaign "ambiguous stream: tool-batch-conflict"))
+       (when (unbounded? (hash-ref g 'arguments))
+         (error 'campaign "ambiguous stream: tool-batch-unbounded"))
+       (hash-set! g
+                  'id
+                  (if (non-empty-string? id)
+                      id
+                      (hash-ref g 'id)))
+       (hash-set! g
+                  'name
+                  (if (non-empty-string? name)
+                      name
+                      (hash-ref g 'name)))
+       (hash-set! g 'arguments (string-append (hash-ref g 'arguments) args))]
+      [else
+       (unless (non-empty-string? id)
+         (error 'campaign "ambiguous stream: tool-batch-incomplete"))
+       (when (unbounded? "")
+         (error 'campaign "ambiguous stream: tool-batch-unbounded"))
+       (hash-set! groups
+                  idx
+                  (make-hasheq (list (cons 'id id) (cons 'name name) (cons 'arguments args))))])))
+
+(define (validate-tool-batch! groups)
+  (unless (zero? (hash-count groups))
+    (for ([(idx g) (in-hash groups)])
+      (unless (and (non-empty-string? (hash-ref g 'id)) (non-empty-string? (hash-ref g 'name)))
+        (error 'campaign "ambiguous stream: tool-batch-incomplete"))
+      (define parsed
+        (with-handlers ([exn:fail? (lambda (_) #f)])
+          (string->jsexpr (hash-ref g 'arguments))))
+      (unless (hash? parsed)
+        (error 'campaign "ambiguous stream: tool-batch-malformed")))))
 
 (define (consume-stream next endpoint cap reject! [outbound-id #f])
   (define ids (make-hasheq))
   (when outbound-id
     (hash-set! ids 'q-request-id outbound-id))
   (define matched? #f)
+  (define tool-groups (make-hasheqv))
   ;; Fixed, redacted diagnostic tokens. Every one keeps the shared
   ;; "ambiguous stream" prefix so transport classification stays stable, but
   ;; each predicate is independently identifiable in a failure record.
@@ -416,6 +504,7 @@
          (reject! "unavailable"))
        (unless (and finished? usage)
          (error 'campaign "incomplete stream"))
+       (validate-tool-batch! tool-groups)
        (when (for/or ([chunk chunks])
                (positive? (string-length (or (stream-chunk-delta-thinking chunk) ""))))
          (define details (hash-ref usage 'completion_tokens_details #f))
@@ -443,10 +532,8 @@
                       (equal? (hash-ref p 'identity-disposition) "match"))
            (reject! "mismatch"))
          (set! matched? #t))
-       ;; R is serial: one logical tool call per response, possibly fragmented.
-       (define delta (stream-chunk-delta-tool-call c))
-       (when (and outbound-id delta (not (equal? (hash-ref delta 'index #f) 0)))
-         (error 'campaign "unexpected tool batch"))
+       (define deltas (stream-chunk-tool-call-deltas c))
+       (consume-tool-deltas! deltas tool-groups finished?)
        (define final? (stream-chunk-done? c))
        (define u (stream-chunk-usage c))
        (define next-frames (add1 frames))
@@ -463,7 +550,7 @@
                    final?
                    (stream-chunk-delta-text c)
                    (stream-chunk-delta-thinking c)
-                   (stream-chunk-delta-tool-call c)))
+                   (pair? deltas)))
           (ambiguous! "post-finish-delta")]
          [else (void)])
        (loop (cons c chunks) (or finished? final?) u next-frames next-chars)])))
@@ -597,7 +684,7 @@
       (error 'campaign "ceiling reached before send"))
     (unless (and (exact-nonnegative-integer? in)
                  (exact-nonnegative-integer? out)
-                 (<= out 1024)
+                 (<= out (limit-value limits 'per-send-output-tokens 1024))
                  (if wire?
                      (and (eq? bound 'remaining)
                           (memq purpose '(task retry))
@@ -816,14 +903,16 @@
         ;; row exists. Keep that inside the settlement boundary too.
         (unless wire?
           (reserve!))
-        (bounded (min 60 (remaining))
-                 (if endpoint
-                     (lambda ()
-                       (define next (thunk))
-                       (unless ticket
-                         (error 'campaign "missing send permit"))
-                       (consume-stream next endpoint out reject! outbound-id))
-                     thunk))))
+        (bounded
+         (min (max 1 (quotient (limit-value (current-campaign-limits) 'arm-time-ms 600000) 1000))
+              (remaining))
+         (if endpoint
+             (lambda ()
+               (define next (thunk))
+               (unless ticket
+                 (error 'campaign "missing send permit"))
+               (consume-stream next endpoint out reject! outbound-id))
+             thunk))))
     (define result
       (with-handlers ([exn:fail? settle-accounting-failure!])
         (define actual (usage-pair usage))

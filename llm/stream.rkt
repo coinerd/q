@@ -309,29 +309,28 @@
   ;; We use a mutable hash keyed by index to accumulate.
   (define groups (make-hash))
 
-  (for ([ch (in-list chunks)])
-    (define tc (stream-chunk-delta-tool-call ch))
-    (when tc
-      (define idx (hash-ref tc 'index 0))
-      (define fn (hash-ref tc 'function (hash)))
-      (define maybe-id (hash-ref tc 'id #f))
-      (define maybe-name (hash-ref fn 'name #f))
-      (define args-delta (hash-ref fn 'arguments ""))
+  (for* ([ch (in-list chunks)]
+         [tc (in-list (stream-chunk-tool-call-deltas ch))])
+    (define idx (hash-ref tc 'index 0))
+    (define fn (hash-ref tc 'function (hash)))
+    (define maybe-id (hash-ref tc 'id #f))
+    (define maybe-name (hash-ref fn 'name #f))
+    (define args-delta (hash-ref fn 'arguments ""))
 
-      (cond
-        [(hash-has-key? groups idx)
-         ;; Accumulate into existing entry
-         (define existing (hash-ref groups idx))
-         (define prev-id (tool-call-accum-id existing))
-         (define prev-name (tool-call-accum-name existing))
-         (define prev-args (tool-call-accum-arguments existing))
-         (hash-set! groups
-                    idx
-                    (tool-call-accum (or maybe-id prev-id)
-                                     (or maybe-name prev-name)
-                                     (string-append prev-args args-delta)))]
-        ;; New tool call
-        [else (hash-set! groups idx (tool-call-accum maybe-id maybe-name args-delta))])))
+    (cond
+      [(hash-has-key? groups idx)
+       ;; Accumulate into existing entry
+       (define existing (hash-ref groups idx))
+       (define prev-id (tool-call-accum-id existing))
+       (define prev-name (tool-call-accum-name existing))
+       (define prev-args (tool-call-accum-arguments existing))
+       (hash-set! groups
+                  idx
+                  (tool-call-accum (if (non-empty-string? maybe-id) maybe-id prev-id)
+                                   (if (non-empty-string? maybe-name) maybe-name prev-name)
+                                   (string-append prev-args args-delta)))]
+      ;; New tool call
+      [else (hash-set! groups idx (tool-call-accum maybe-id maybe-name args-delta))]))
 
   ;; Build finalized tool calls in index order
   (define sorted-indices (sort (hash-keys groups) <))

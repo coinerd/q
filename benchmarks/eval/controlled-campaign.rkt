@@ -59,6 +59,16 @@
                                   code
                                   detail)))
 
+;; Manifest-derived request and per-send output bounds. Historical offline
+;; callers keep the legacy defaults, while the live driver binds the reviewed
+;; manifest ceilings through current-campaign-limits.
+(define (request-limit)
+  (or (limit-value (current-campaign-limits) 'per-run-requests) 12))
+(define (send-output-cap)
+  (limit-value (current-campaign-limits) 'per-send-output-tokens 1024))
+(define (frame-limit)
+  (or (limit-value (current-campaign-limits) 'per-send-output-tokens) 64))
+
 (define (campaign-ceilings-check! totals campaign _cfg)
   (for ([field ceiling-field-names]
         #:unless (and (eq? field 'spend-usd) (not (current-monetary-accounting?))))
@@ -101,7 +111,7 @@
           '()
           ((mission-spec-script spec) project)))
     (register! (if endpoint
-                   12
+                   (request-limit)
                    (length script)))
     (for ([turn script])
       (for ([item turn]
@@ -113,7 +123,7 @@
       (and (not endpoint) (scripted-provider-impl (make-scripted-provider script #:name model))))
     (define remaining
       (if endpoint
-          12
+          (request-limit)
           (length script)))
     (define (send req thunk)
       (unless (positive? remaining)
@@ -124,7 +134,11 @@
       (set! remaining 0)
       (on-request req)
       (begin0 (if endpoint
-                  (dispatch purpose 'remaining 1024 (inject req) #:stream-endpoint endpoint)
+                  (dispatch purpose
+                            'remaining
+                            (send-output-cap)
+                            (inject req)
+                            #:stream-endpoint endpoint)
                   (dispatch purpose 1024 256 thunk))
         (set! remaining (sub1 prior))))
     (make-provider
@@ -158,7 +172,7 @@
                         (error 'fixture "partial stream"))
                       (values (reverse prior) usage)]
                      [(or done?
-                          (>= (length prior) 64)
+                          (>= (length prior) (+ 4 (frame-limit)))
                           (and (stream-chunk-usage c) (not (stream-chunk-done? c))))
                       (error 'fixture "ambiguous stream")]
                      [else (loop (cons c prior) (stream-chunk-done? c) (stream-chunk-usage c))])))))
@@ -256,7 +270,7 @@
                                    #f)])
              (define expected 0)
              (define (register! n)
-               (unless (and (zero? expected) (<= 1 n 12))
+               (unless (and (zero? expected) (<= 1 n (request-limit)))
                  (error 'fixture "unscheduled worker or attempt"))
                (set! expected n))
              (define assemblies '())

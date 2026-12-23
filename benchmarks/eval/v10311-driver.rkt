@@ -361,8 +361,13 @@
           (hash-ref ceilings 'per_run_model_time_ms)
           'campaign-time-ms
           (hash-ref ceilings 'total_elapsed_ms)
+          ;; Derive the per-send output cap from the reviewed manifest's
+          ;; per-run token and request ceilings, leaving headroom for both
+          ;; input and multiple sequential sends within one arm.
           'per-send-output-tokens
-          8192))
+          (max 1024
+               (quotient (hash-ref ceilings 'per_run_tokens)
+                         (* 2 (hash-ref ceilings 'per_run_requests))))))
 
 (define (make-v10311-cfg evidence-class)
   (make-controlled-config
