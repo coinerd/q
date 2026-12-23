@@ -439,6 +439,9 @@
   ;; provider-error and timeout:stream.
   (cond
     [(provider-error? e) (raise e)]
+    ;; W13: preserve typed local-protocol diagnostics (parse/validation/
+    ;; request-id/etc.) instead of flattening them into a generic 'parse class.
+    [(exn:fail:q-local-protocol? e) (raise e)]
     [(exn:fail:network:timeout:stream? e) (raise e)]
     [(exn:fail:network:peer-closed? e) (raise e)]
     [(or (exn:fail:network? e)

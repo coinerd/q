@@ -10,7 +10,11 @@
          racket/runtime-path
          rackunit
          "helpers/v10311-loopback.rkt"
-         (only-in "../llm/openai-compatible.rkt" exn:fail:q-local-protocol)
+         (only-in "../llm/openai-compatible.rkt"
+                  exn:fail:q-local-protocol
+                  exn:fail:q-local-protocol?
+                  exn:fail:q-local-protocol-diagnostic-class
+                  openai-wrap-stream-error)
          (only-in "../llm/provider-errors.rkt" provider-error)
          (only-in "../benchmarks/eval/campaign-accounting.rkt"
                   transport-diagnostic-class
@@ -97,6 +101,15 @@
   (check-not-equal? (failure-stage local-msg) "provider-network")
   (check-not-equal? (transport-diagnostic-class local-msg) "genuine-transport")
   (check-equal? (transport-diagnostic-origin local-msg) "campaign-local")
+  (define typed
+    (exn:fail:q-local-protocol "redacted validation failure"
+                               (current-continuation-marks)
+                               'validation
+                               'openai-stream))
+  (define preserved
+    (with-handlers ([exn:fail:q-local-protocol? values])
+      (openai-wrap-stream-error typed)))
+  (check-equal? (exn:fail:q-local-protocol-diagnostic-class preserved) 'validation)
   (check-equal? (hash-ref V10311-CONTINUATION-POLICY 'no-retries) #t)
   (check-equal? (hash-ref V10311-CONTINUATION-POLICY 'no-replacement-runs) #t))
 
@@ -112,6 +125,10 @@
   (set! baseline-count count))
 
 (define (check-isolated-rehearsal position label)
+  (unless baseline-count
+    (define-values (_root _consumption result count) (run-rehearsal))
+    (check-equal? (car result) 'ok)
+    (set! baseline-count count))
   (define fault-at
     (case position
       [(early) 1]
