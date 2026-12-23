@@ -39,7 +39,24 @@
          v10311-manifest-limits
          current-v10311-clock
          current-v10311-head
-         current-v10311-ancestry-check)
+         current-v10311-ancestry-check
+         live-reconciliation-extras)
+
+;; For a live wire pair, controlled-campaign reconciles each arm record against
+;; the authoritative campaign ledger. The thin driver previously returned only
+;; the condensed offline record, so the live path failed before the first send.
+;; Derive the required fields from the same ledger the harness uses for its
+;; cumulative checks; the live path binds them into every arm record.
+(define (live-reconciliation-extras root ledger-arm)
+  (define state (campaign-state root))
+  (define name (symbol->string ledger-arm))
+  (define totals (campaign-totals state name))
+  (hasheq 'completed-streams
+          (hash-ref totals 'provider-quota)
+          'observed-input
+          (hash-ref totals 'observed-input)
+          'observed-output
+          (hash-ref totals 'observed-output)))
 
 ;; ------------------------------------------------------------
 ;; Immutable pins (owner-authorized via HANDOFF.md section 9)
@@ -498,15 +515,28 @@
                (run-controlled-coding-task task 0 run-cfg (make-producer void) #:repo-dir repo-dir))
              ;; Keep the sealed ledger result JSON-safe, as run-campaign does:
              ;; the full controlled record carries cfg ceilings (floats) that
-             ;; the canonical evidence subset deliberately rejects.
-             (hasheq 'task
-                     (symbol->string (coding-task-id task))
-                     'verified
-                     (hash-ref rec 'verified-completion? #f)
-                     'economy
-                     (hash-ref rec 'economy (hasheq))
-                     'infra-failure?
-                     (and (hash-ref rec 'infra-failure? #f) #t))))
+             ;; the canonical evidence subset deliberately rejects. The live
+             ;; path additionally carries the ledger reconciliation fields that
+             ;; call-with-offline-pair requires whenever an endpoint is bound.
+             (define condensed
+               (hasheq 'task
+                       (symbol->string (coding-task-id task))
+                       'verified
+                       (hash-ref rec 'verified-completion? #f)
+                       'economy
+                       (hash-ref rec 'economy (hasheq))
+                       'infra-failure?
+                       (and (hash-ref rec 'infra-failure? #f) #t)))
+             (if endpoint
+                 (hash-set*
+                  condensed
+                  'completed-streams
+                  (hash-ref (live-reconciliation-extras pair-root ledger-arm) 'completed-streams)
+                  'observed-input
+                  (hash-ref (live-reconciliation-extras pair-root ledger-arm) 'observed-input)
+                  'observed-output
+                  (hash-ref (live-reconciliation-extras pair-root ledger-arm) 'observed-output))
+                 condensed)))
          #:endpoint endpoint
          #:arms ledger-arms
          #:evidence-class evidence-class

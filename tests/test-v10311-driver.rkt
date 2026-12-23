@@ -8,7 +8,10 @@
          racket/runtime-path
          rackunit
          "../benchmarks/eval/v10311-driver.rkt"
-         (only-in "../benchmarks/eval/v10311-driver.rkt" current-v10311-ancestry-check))
+         (only-in "../benchmarks/eval/v10311-driver.rkt"
+                  current-v10311-ancestry-check
+                  live-reconciliation-extras)
+         (only-in "../benchmarks/eval/campaign-accounting.rkt" initialize-campaign!))
 
 (define-runtime-path fixture-dir "fixtures/v10311-campaign")
 (define manifest-path (build-path fixture-dir "MANIFEST.json"))
@@ -116,3 +119,12 @@
   (define consumption (temp-consumption))
   (run-fixture-campaign #:consumption consumption)
   (check-exn exn:fail? (lambda () (run-fixture-campaign #:consumption consumption))))
+
+(test-case "v10311 live reconciliation extras come from the campaign ledger"
+  (define root (temp-root))
+  (file-or-directory-permissions root #o700)
+  (initialize-campaign! root)
+  (define extras (live-reconciliation-extras root 'B))
+  (check-equal? (hash-ref extras 'completed-streams) 0)
+  (check-equal? (hash-ref extras 'observed-input) 0)
+  (check-equal? (hash-ref extras 'observed-output) 0))
