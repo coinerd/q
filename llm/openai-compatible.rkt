@@ -107,7 +107,7 @@
                   (string? (hash-ref f 'arguments ""))))))
     (define (valid-tool-deltas? calls)
       (cond
-        [(or (null? calls) (eq? calls 'null)) #t]
+        [(null? calls) #t]
         [(and (list? calls) (<= (length calls) 64) (andmap valid-tool-delta? calls))
          (define indices
            (for/list ([call (in-list calls)])

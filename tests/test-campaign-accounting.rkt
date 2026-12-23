@@ -218,7 +218,8 @@
                                            (jsexpr->string (campaign-state d))))
                (unless result
                  (blocked d)))))
-  (define tool (hasheq 'index 0 'function (hasheq 'arguments "{}")))
+  (define tool
+    (hasheq 'index 0 'id "call-a" 'type "function" 'function (hasheq 'name "read" 'arguments "{}")))
   (define (tool-frame calls)
     (hasheq 'choices (list (hasheq 'delta (hasheq 'tool_calls calls)))))
   (fixture (lambda (d)
@@ -239,7 +240,13 @@
                      last-frame
                      'done))
              (check-equal? (stream-chunk-delta-tool-call (second (exercise-stream d trace))) tool)))
-  (for ([calls (list (list tool (hash-set tool 'index 1)) tool (list #f) (list (hasheq)) 'null)])
+  (for ([calls (list (list tool (hash-set tool 'index 1))
+                     (list (hash-remove tool 'id))
+                     (list (hash-set tool 'function (hasheq 'arguments "{}")))
+                     (list (hash-set tool 'function (hasheq 'name "read")))
+                     (list #f)
+                     (list (hasheq))
+                     'null)])
     (fixture (lambda (d)
                (check-false (exercise-stream d (cons (tool-frame calls) good)))
                (check-false (hash-ref (first (rows d)) 'actual))

@@ -426,6 +426,11 @@
     (when (hash-ref seen-indices idx #f)
       (error 'campaign "ambiguous stream: tool-batch-conflict"))
     (hash-set! seen-indices idx #t)
+    (when (non-empty-string? id)
+      (for ([(other-idx g) (in-hash groups)]
+            #:unless (equal? other-idx idx))
+        (when (string=? id (hash-ref g 'id ""))
+          (error 'campaign "ambiguous stream: tool-batch-conflict"))))
     (when (> (hash-count groups) max-tool-call-index)
       (error 'campaign "ambiguous stream: tool-batch-unbounded"))
     (define name (hash-ref fn 'name ""))
