@@ -50,6 +50,9 @@
          v10311-verify-settings
          make-v10311-cfg
          V10311-CONTINUATION-POLICY
+         BUDGET-EXHAUSTION-CONTINUATION-POLICY
+         remaining-quota?
+         budget-exhaustion-continuable?
          failure-classification
          failure-stage)
 
@@ -368,15 +371,21 @@
           (hash-ref ceilings 'per_run_model_time_ms)
           'campaign-time-ms
           (hash-ref ceilings 'total_elapsed_ms)
-          ;; Derive the per-send output cap from the reviewed manifest's
-          ;; per-run token and request ceilings, leaving headroom for both
-          ;; input and multiple sequential sends within one arm.
+          ;; W15: the per-send output cap is an explicit reviewed ceiling.
+          ;; It must NOT scale with per_run_tokens: the r8 revision raises the
+          ;; per-run token ceiling to 150000 but freezes this cap at 3333.
+          ;; Legacy manifests (r1-r7) did not carry the field; those runs used
+          ;; the then-equivalent derived value of 100000/(2*15) = 3333.
           'per-send-output-tokens
-          (max 1024
-               (quotient (hash-ref ceilings 'per_run_tokens)
-                         (* 2 (hash-ref ceilings 'per_run_requests))))))
+          (or (hash-ref ceilings 'per_send_output_tokens #f) 3333)))
 
-(define (make-v10311-cfg evidence-class)
+(define (make-v10311-cfg evidence-class [ceilings #f])
+  ;; All ceilings used by the harness come from the reviewed manifest. The
+  ;; defaults preserve historical r1-r7 fixture behavior when no manifest is
+  ;; supplied (offline tests only).
+  (define per-run (or (and ceilings (hash-ref ceilings 'per_run_tokens #f)) 100000))
+  (define requests (or (and ceilings (hash-ref ceilings 'per_run_requests #f)) 15))
+  (define wall-ms (or (and ceilings (hash-ref ceilings 'per_run_model_time_ms #f)) 60000))
   (make-controlled-config
    #:authorized? #t
    #:evidence-class evidence-class
@@ -386,14 +395,14 @@
                                         #:effective-model MODEL
                                         #:requested-reasoning "thinking=enabled;reasoning_effort=low"
                                         #:effective-reasoning "thinking=enabled;reasoning_effort=low")
-   #:ceilings (make-controlled-ceilings #:input-tokens 100000
-                                        #:output-tokens 100000
-                                        #:provider-quota 15
+   #:ceilings (make-controlled-ceilings #:input-tokens per-run
+                                        #:output-tokens per-run
+                                        #:provider-quota requests
                                         ;; Subscription-only D2: no price table and no
                                         ;; monetary calculation of any kind.
                                         #:spend-usd #f
                                         #:retries 0
-                                        #:wall-ms 60000)
+                                        #:wall-ms wall-ms)
    ;; set-task-state is present in both arms so the only treatment is the
    ;; trusted completion-verification runtime, not tool availability.
    #:tool-set '("read" "edit" "write" "bash" "set-task-state")))
@@ -694,6 +703,28 @@
 (define CONTINUABLE-CLASSES
   '("genuine-transport" "provider-timeout" "provider-response" "provider-other"))
 
+;; W15: a conclusively accounted per-run budget exhaustion is a distinct
+;; experimental outcome. Independent scheduled pairs continue only while the
+;; cumulative quota and every safety precondition remain conclusive; cumulative
+;; exhaustion stops the campaign fail-closed. Never a retry or replacement.
+(define BUDGET-EXHAUSTION-CONTINUATION-POLICY
+  (hasheq 'mode
+          "record-per-run-exhaustion-continue-independent-pairs"
+          'require-conclusive-accounting
+          #t
+          'require-identity-clean
+          #t
+          'require-authorization-valid
+          #t
+          'require-isolation-intact
+          #t
+          'require-remaining-cumulative-quota
+          #t
+          'no-retries
+          #t
+          'no-replacement-runs
+          #t))
+
 (define (run-diagnostic-class e ctx)
   (define base (transport-diagnostic-class e))
   (if (and (equal? base "unclassified") (exn:fail:controlled-run? e))
@@ -741,6 +772,19 @@
        (<= (+ used-requests 2) (hash-ref ceiling 'physical_provider_requests))
        (< used-model-ms (hash-ref ceiling 'cumulative_model_time_ms))
        (< elapsed (hash-ref ceiling 'total_elapsed_ms))))
+
+;; Pure continuation decision for a conclusively accounted per-run exhaustion.
+;; Every precondition is explicit so the offline rehearsal can assert exactly
+;; what the live driver will do; cumulative quota is checked by the caller.
+(define (budget-exhaustion-continuable? budget-exhaustion? conclusive? cumulative-quota?)
+  (and budget-exhaustion?
+       conclusive?
+       cumulative-quota?
+       (hash-ref BUDGET-EXHAUSTION-CONTINUATION-POLICY 'require-conclusive-accounting)
+       (hash-ref BUDGET-EXHAUSTION-CONTINUATION-POLICY 'require-identity-clean)
+       (hash-ref BUDGET-EXHAUSTION-CONTINUATION-POLICY 'require-authorization-valid)
+       (hash-ref BUDGET-EXHAUSTION-CONTINUATION-POLICY 'require-isolation-intact)
+       (hash-ref BUDGET-EXHAUSTION-CONTINUATION-POLICY 'require-remaining-cumulative-quota)))
 
 (define (identity-clean? state model [simulated? #f])
   (and (for/and ([row (in-list (hash-ref state 'attempts '()))])
@@ -805,6 +849,7 @@
   (define skipped-reports '())
   (define transport-failure-count 0)
   (define consecutive-transport-failures 0)
+  (define budget-exhaustion-count 0)
 
   ;; Progress and per-pair checkpoints live inside the existing pair roots so
   ;; campaign-root isolation inventory remains exactly the 9 pair workspaces.
@@ -819,6 +864,8 @@
                                                            (length skipped-reports)
                                                            'transport-failure-count
                                                            transport-failure-count
+                                                           'budget-exhaustion-count
+                                                           budget-exhaustion-count
                                                            'continuation-policy
                                                            V10311-CONTINUATION-POLICY
                                                            'pairs
@@ -962,7 +1009,7 @@
                #:arms ledger-arms
                #:settings (and (not simulated?) (v10311-verify-settings backend))
                #:evidence-class evidence-class
-               #:config (make-v10311-cfg evidence-class)
+               #:config (make-v10311-cfg evidence-class ceiling)
                #:gate-runtimes gate-runtimes))))
         (for ([rec (in-list (hash-ref pair-result 'records))])
           (when (hash-ref rec 'infra-failure? #f)
@@ -1012,49 +1059,59 @@
                [cls (run-diagnostic-class e ctx)]
                [origin (transport-diagnostic-origin e)]
                [conclusive? (and failed-state (conclusive-accounting? failed-state))]
+               [budget-exhaustion? (equal? cls "budget-exhaustion")]
                [isolated-transport?
                 (and (member stage CONTINUABLE-STAGES) (member cls CONTINUABLE-CLASSES) conclusive?)]
                [more-pairs? (< pair-index (length pairs))]
-               [continuable?
-                (and isolated-transport?
-                     more-pairs?
-                     (<= (+ consecutive-transport-failures 1)
-                         (hash-ref V10311-CONTINUATION-POLICY 'max-consecutive-transport-failures))
-                     (<= (+ transport-failure-count 1)
-                         (hash-ref V10311-CONTINUATION-POLICY 'max-total-transport-failures))
-                     (for/and ([s (in-list prior-states)])
+               [states-for-quota (if failed-state
+                                     (cons failed-state prior-states)
+                                     prior-states)]
+               [cumulative-quota? (remaining-quota? states-for-quota ceiling started-ms)]
+               [safety-preconditions?
+                (and (for/and ([s (in-list prior-states)])
                        (conclusive-accounting? s))
                      (if failed-state
                          (identity-clean? failed-state MODEL simulated?)
                          #f)
-                     (remaining-quota? (if failed-state
-                                           (cons failed-state prior-states)
-                                           prior-states)
-                                       ceiling
-                                       started-ms)
+                     cumulative-quota?
                      (with-handlers ([exn:fail? (lambda (_) #f)])
                        (validate-authorization! (read-json-file authorization-path)
                                                 manifest
                                                 manifest-sha
                                                 review-path)
                        (equal? root (absolute-root! root))))]
-               [stop-reason (cond
-                              [continuable? #f]
-                              [(not conclusive?) "ambiguous-accounting"]
-                              [(equal? cls "budget-exhaustion") "predictable-budget-exhaustion"]
-                              [(not isolated-transport?)
-                               (if (string-prefix? stage "local-")
-                                   "local-protocol-failure"
-                                   "non-transport-or-identity-failure")]
-                              [(not more-pairs?) "no-remaining-pairs"]
-                              [(> (+ consecutive-transport-failures 1)
-                                  (hash-ref V10311-CONTINUATION-POLICY
-                                            'max-consecutive-transport-failures))
-                               "systemic-infrastructure"]
-                              [else "safety-precondition-unconclusive"])])
+               [budget-continuable?
+                (budget-exhaustion-continuable? budget-exhaustion? conclusive? cumulative-quota?)]
+               [continuable? (and more-pairs?
+                                  safety-preconditions?
+                                  (or (and isolated-transport?
+                                           (<= (+ consecutive-transport-failures 1)
+                                               (hash-ref V10311-CONTINUATION-POLICY
+                                                         'max-consecutive-transport-failures))
+                                           (<= (+ transport-failure-count 1)
+                                               (hash-ref V10311-CONTINUATION-POLICY
+                                                         'max-total-transport-failures)))
+                                      budget-continuable?))]
+               [stop-reason
+                (cond
+                  [continuable? #f]
+                  [(not conclusive?) "ambiguous-accounting"]
+                  [(and budget-exhaustion? (not cumulative-quota?)) "cumulative-exhaustion"]
+                  [(equal? cls "budget-exhaustion") "predictable-budget-exhaustion"]
+                  [(not isolated-transport?)
+                   (if (string-prefix? stage "local-")
+                       "local-protocol-failure"
+                       "non-transport-or-identity-failure")]
+                  [(not more-pairs?) "no-remaining-pairs"]
+                  [(> (+ consecutive-transport-failures 1)
+                      (hash-ref V10311-CONTINUATION-POLICY 'max-consecutive-transport-failures))
+                   "systemic-infrastructure"]
+                  [else "safety-precondition-unconclusive"])])
           (when isolated-transport?
             (set! transport-failure-count (add1 transport-failure-count))
             (set! consecutive-transport-failures (add1 consecutive-transport-failures)))
+          (when budget-exhaustion?
+            (set! budget-exhaustion-count (add1 budget-exhaustion-count)))
           (set-box! (current-v10311-failure-context)
                     (hash-set* (unbox (current-v10311-failure-context))
                                'diagnostic-class
@@ -1082,6 +1139,10 @@
                     origin
                     'accounting-conclusive?
                     conclusive?
+                    'outcome
+                    (if budget-exhaustion? "per-run-budget-exhaustion" "incomplete")
+                    'stop-reason
+                    stop-reason
                     'totals
                     (and failed-state (campaign-totals failed-state))))
           (set! skipped-reports (cons skipped skipped-reports))
@@ -1128,6 +1189,8 @@
       (* 2 incomplete-pairs)
       'transport-failure-count
       transport-failure-count
+      'budget-exhaustion-count
+      budget-exhaustion-count
       'attrition
       (exact->inexact (/ incomplete-pairs (length pairs)))
       'uncertainty
@@ -1138,6 +1201,8 @@
       "observed measured usage only; reservations and encumbrance never counted as usage")
      'continuation-policy
      V10311-CONTINUATION-POLICY
+     'budget-exhaustion-continuation-policy
+     BUDGET-EXHAUSTION-CONTINUATION-POLICY
      'ceilings
      ceiling
      'elapsed-ms
