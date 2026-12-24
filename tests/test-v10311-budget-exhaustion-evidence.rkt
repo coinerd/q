@@ -109,7 +109,9 @@
                                                            #:simulated? #t
                                                            #:rehearsal-endpoint endpoint)))
                                  #:usage-sequence r7-usage
-                                 #:count-box count)
+                                 #:count-box count
+                                 #:id-box (box (for/list ([i (in-range 5000)])
+                                                 (format "loopback-request-~a" i))))
       #f))
   (check-true (exn:fail? exn))
   (check-true (file-exists? failure))
