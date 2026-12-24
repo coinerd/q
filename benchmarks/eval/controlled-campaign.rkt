@@ -250,6 +250,17 @@
                             "ready"
                             (string-append (symbol->string (car arms)) "-done"))
        (lambda (dispatch)
+         ;; W14: record local admission rejections separately from physical
+         ;; sends. A rejected request never becomes an attempt row, so it
+         ;; must be traced here for strict reconciliation.
+         ;; Share an ambient log when the caller (e.g. the driver) binds one,
+         ;; so a locally rejected request stays visible to durable failure
+         ;; classification; otherwise use a local box.
+         (define ambient-log (current-campaign-admission-log))
+         (define admission-log
+           (if (box? ambient-log)
+               ambient-log
+               (box '())))
          (parameterize ([current-completion-verification-runtime (hash-ref gate-runtimes arm #f)])
            ;; Experimental control: both arms receive identical non-treatment
            ;; settings. The ledger arm is only a sequence label; enabling the
@@ -267,7 +278,8 @@
                                    'memory-staleness-filter-enabled?
                                    #f
                                    'contribution-acceptance-enabled?
-                                   #f)])
+                                   #f)]
+                          [current-campaign-admission-log admission-log])
              (define expected 0)
              (define (register! n)
                (unless (and (zero? expected) (<= 1 n (request-limit)))
@@ -284,6 +296,10 @@
                          endpoint
                          #:settings settings))
              (define raw (run arm cfg make-producer))
+             ;; A rejection is observed before any physical send. The ledger
+             ;; therefore contains only physical requests; the log contains
+             ;; locally rejected assemblies.
+             (define rejections (reverse (unbox admission-log)))
              (define state (campaign-state root))
              (define name (symbol->string arm))
              (define rows
@@ -319,10 +335,29 @@
                                             (hash-ref raw 'observed-input #f)
                                             'reported-output
                                             (hash-ref raw 'observed-output #f))))
-               (set! expected completed))
-             (unless (= (length assemblies) expected)
+               ;; Rows are physical requests: completed streams plus settled
+               ;; failures. Locally rejected assemblies are not rows.
+               (set! expected (+ completed (hash-ref totals 'settled-failures 0)))
+               ;; Strict reconciliation: every assembled request is exactly
+               ;; one of a completed stream, a settled physical failure, or a
+               ;; local admission rejection. Nothing may disappear silently.
+               (unless (= (length assemblies)
+                          (+ completed (hash-ref totals 'settled-failures 0) (length rejections)))
+                 (error 'fixture "assembly coverage")))
+             ;; Simulated runs have no completed-stream evidence and keep the
+             ;; scheduled-request coverage check.
+             (unless (or endpoint (= (length assemblies) expected))
                (error 'fixture "assembly coverage"))
-             (define record (hash-set raw 'assemblies (reverse assemblies)))
+             (define record
+               (hash-set* raw
+                          'assemblies
+                          (reverse assemblies)
+                          'local-rejections
+                          rejections
+                          'physical-sends
+                          expected
+                          'admission-outcome
+                          (if (pair? rejections) "budget-exhaustion" "complete")))
              (define result (hash-set* record 'arm (symbol->string arm) 'requests rows))
              (unless (and (= expected (length rows))
                           (null? (hash-ref (hash-ref result 'economy) 'retry-classes))

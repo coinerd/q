@@ -36,6 +36,7 @@
                   stream-chunk-delta-tool-call
                   stream-chunk-tool-call-deltas)
          (only-in "../../llm/openai-compatible.rkt"
+                  exn:fail:q-local-protocol
                   exn:fail:q-local-protocol?
                   exn:fail:q-local-protocol-diagnostic-class
                   exn:fail:q-local-protocol-origin))
@@ -53,6 +54,7 @@
          current-campaign-wall-ms
          current-campaign-timeout-hook
          current-campaign-permit-hook
+         current-campaign-admission-log
          transport-diagnostic-class
          transport-diagnostic-origin
          transport-failure-stage)
@@ -136,6 +138,18 @@
 ;; Test seam: observes the exact q-side request id committed by permit! before
 ;; the adapter sends. Production leaves it #f; loopback rehearsals echo it.
 (define current-campaign-permit-hook (make-parameter #f))
+
+;; W14: an optional observer for locally rejected requests. Each rejection is
+;; a redacted, bounded event; it is never an attempt row and never a physical
+;; send. Enforcement remains byte-based and unchanged: this only makes the
+;; rejection visible so reconciliation can distinguish it from a transport
+;; failure and from a completed stream.
+(define current-campaign-admission-log
+  (make-parameter #f
+                  (lambda (v)
+                    (unless (or (not v) (box? v))
+                      (error 'campaign "invalid admission log"))
+                    v)))
 (define current-campaign-wall-ms (make-parameter current-inexact-milliseconds))
 (define current-campaign-timeout-hook (make-parameter #f))
 
@@ -159,6 +173,7 @@
        [(status) "local-status"]
        [(timeout) "local-timeout"]
        [(accounting) "local-accounting"]
+       [(budget-exhaustion) "budget-exhaustion"]
        [else "local-internal"])]
     [(provider-error? e)
      (case (provider-error-category e)
@@ -221,6 +236,7 @@
        [(status) "local-status"]
        [(timeout) "local-timeout"]
        [(accounting) "local-accounting"]
+       [(budget-exhaustion) "budget-exhaustion"]
        [else "local-internal"])]
     [(exn:fail:network:timeout:stream? e) "network-timeout"]
     [(exn:fail:network:peer-closed? e) "network-peer-closed"]
@@ -823,8 +839,16 @@
       (void))
     (define (permit! url bs id)
       (define body (bytes->jsexpr bs))
+      (define size (bytes-length bs))
+      ;; A size rejection is local admission exhaustion, not a provider
+      ;; failure. Record it before raising so callers can reconcile it.
+      (when (and (> size in) (box? (current-campaign-admission-log)))
+        (define log (current-campaign-admission-log))
+        (set-box! log
+                  (append (unbox log)
+                          (list (hasheq 'reason "admission-bound" 'wire-bytes size 'bound in)))))
       (unless (and (equal? url (string-append endpoint "/chat/completions"))
-                   (<= (bytes-length bs) in)
+                   (<= size in)
                    (for/and ([k (in-hash-keys body)])
                      (if live?
                          (memq k
@@ -845,7 +869,15 @@
                             (equal? (hash-ref body 'reasoning_effort #f)
                                     (hash-ref live 'reasoning-effort-field)))
                        #t))
-        (error 'campaign "unexpected outbound request"))
+        (if (> size in)
+            (raise (exn:fail:q-local-protocol
+                    (format "campaign admission bound: ~a serialized bytes exceed ~a remaining tokens"
+                            size
+                            in)
+                    (current-continuation-marks)
+                    'budget-exhaustion
+                    'campaign-admission))
+            (error 'campaign "unexpected outbound request")))
       (set! outbound-id id)
       (define permit-hook (current-campaign-permit-hook))
       (when (procedure? permit-hook)
