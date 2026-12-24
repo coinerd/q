@@ -1,3 +1,92 @@
+## v1.03.11 — 2026-12-24
+
+Released 2026-12-24.
+
+> **Trusted execution evidence and verified task completion** (milestone #928). This release makes
+> the existing opt-in completion-verification path operational with runtime-owned trusted evidence,
+> adds indexed multi-tool streaming compatibility, and hardens campaign accounting, diagnostics and
+> resilience. A single controlled real-model D2 evaluation was executed and reconciled with 18/18
+> verified tasks and nine complete paired ties; the outcome is ABSTAIN. **Not demonstrated**:
+> incremental effectiveness, statistical significance, productivity improvement, or any activation
+> recommendation. Trusted completion verification remains opt-in and OFF by default. G1–G34,
+> ADR-0015 `#:opaque`, #10270, sandbox/approval boundaries, frozen thresholds, historical verdicts
+> and all `v1.activation.*` defaults are unchanged.
+>
+> **Activated**: runtime-owned trusted evidence and opt-in completion verification (still OFF by
+> default), indexed multi-tool streaming compatibility, revised campaign accounting/admission and
+> ceilings, redacted diagnostics and the offline corrected evaluation artifact. **Not activated**:
+> any capability-effectiveness claim, any `v1.activation.*` default, default gate enablement, new
+> live campaign, marker consumption, evidence pooling, publication or tag.
+
+### User-Visible Changes
+
+- **Trusted runtime execution evidence and opt-in completion verification.** A single verification
+  authority, content-based workspace revision identity, immutable exec-context metadata and a
+  runtime-owned evidence producer now feed the completion gate. Evidence is appended to the existing
+  session record; no new persistence format is introduced. The gate remains OFF by default, fails
+  closed when enabled but unavailable, and never accepts model-written tool arguments as proof of
+  completion. No second verifier, no LLM verifier and no capability promotion was added.
+- **Indexed multi-tool streaming compatibility.** Multi-tool stream identity is preserved through
+  indexed compatibility handling without weakening the existing retry-classification contract.
+- **Improved campaign accounting, admission and resilience.** Physical requests, completed streams,
+  measured usage and encumbered reservations are separated; local rejections are explicit; strict
+  assembly accounting is preserved. Revised per-run and cumulative ceilings keep the independent
+  per-send output cap at `3333`, mark serialized-byte admission as authoritative, and distinguish
+  continuable per-run budget exhaustion from fail-closed cumulative exhaustion. Typed transport
+  diagnostics permit bounded continuation only for isolated transport failures with conclusive
+  accounting and intact identity/isolation.
+- **Redacted diagnostics and offline measurement correction.** A passive tool-outcome observer,
+  scheduler operation-stage notes and bounded economy fields make campaign failures diagnosable
+  without retaining raw arguments, payloads, messages, paths or rationales. A separate offline
+  corrected evaluation repairs five W16 measurement interpretations without editing immutable
+  campaign records. Gate exercise, gate attempts, verification overhead and premature claims are
+  reported as unavailable rather than fabricated; the underlying measured quantities retain honest
+  names.
+
+### Verification and Limitations
+
+- The D2 r9 campaign was consumed once under `single_use` and completed with `accounting-integrity
+  #t`, 18/18 verified tasks and 9/9 paired oracle-verified ties. r8 remains fail-closed incomplete
+  evidence and was never relaunched; no r8/r9 record was edited, regenerated or reinterpreted as a
+  new measurement.
+- The primary outcome is saturated and the retained evidence does not include a durable trusted
+  gate-verification record, so neither ADOPT nor REJECT is supportable. No statistical significance
+  is claimed and no default activation follows. Details are in
+  `.planning/v10311-campaign/W17-FINAL-EVALUATION.md`.
+- Results are specific to the qualified model/backend and workload set. The 39 denials observed in
+  12 arms are non-interactive approval safeguards; mistake versus friction attribution is
+  unavailable from redacted evidence.
+
+### Breaking / Behavior Changes
+
+- None. Session JSONL remains append-only; tool contracts, CLI/TUI/RPC surfaces, sandbox/approval
+  boundaries, Typed Racket boundaries, frozen thresholds and activation defaults are unchanged.
+
+### Migration Notes
+
+- None. Existing deployments keep v1.03.10 behavior with no session rewrite, configuration
+  migration or ledger rewrite. Completion verification only affects callers that explicitly enable
+  it, and no production caller enables it by default.
+
+### Testing
+
+- Focused and impact-selected suites for trusted evidence, completion verification, streaming
+  compatibility, admission accounting, transport diagnostics, budget exhaustion, evidence
+  diagnostics and offline evaluation passed during W11–W17. Protected CI on the implementation PRs
+  was green with zero failed checks; exact-head and final-report independent reviews were
+  APPROVED. `./qt quick` was used only as local reproduction; protected CI remains authoritative.
+- Release-candidate generated surfaces, regression qualification, protected CI and merge evidence
+  are recorded in `.planning/V1.03.11-RC-REPORT.md`.
+
+### Operational / Release
+
+- All 18 milestone #928 issues are closed with merge or disposition evidence; milestone #928 itself
+  remains open pending separate owner authorization for publication. Closure of closeout issues is
+  administrative, not an effectiveness finding.
+- No live provider request, additional allocation, relaunch, replacement, probe, fallback, model
+  substitution, publication, tag, capability promotion, default change or release-policy change was
+  made by the release candidate. Verify installation with `bin/q --version`.
+
 ## v1.03.10 — 2026-12-22
 
 Released 2026-12-22.

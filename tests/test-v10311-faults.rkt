@@ -1,6 +1,6 @@
 #lang racket
 
-;; tests/test-v10311-faults.rkt — v1.03.11 W11
+;; tests/test-v10311-faults.rkt — W11
 ;; @timeout 300
 ;;
 ;; Deterministic fault injection against the PRODUCTION campaign driver.

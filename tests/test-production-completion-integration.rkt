@@ -7,7 +7,7 @@
 ;; @suite default
 ;; @boundary integration
 
-;; tests/test-production-completion-integration.rkt — v1.03.11 W5 (#10370)
+;; tests/test-production-completion-integration.rkt — W5 (#10370)
 ;;
 ;; Genuine production-orchestration controls: a real tool batch through
 ;; handle-tool-calls-pending/outcome dispatches the real set-task-state tool.

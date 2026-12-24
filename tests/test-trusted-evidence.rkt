@@ -8,7 +8,7 @@
 ;; @suite default
 ;; @boundary unit
 
-;; tests/test-trusted-evidence.rkt — v1.03.11 W1/W2 (#10365/#10366)
+;; tests/test-trusted-evidence.rkt — W1/W2 (#10365/#10366)
 ;; Positive and negative end-to-end controls for the trusted completion
 ;; evidence producer. `result` is derived only from real subprocess exit
 ;; codes / timeouts captured by the shared goal-flow check runner; no stdout

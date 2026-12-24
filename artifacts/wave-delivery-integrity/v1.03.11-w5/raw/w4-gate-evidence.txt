@@ -1,0 +1,1 @@
+W4 #10368: qualification and frozen-threshold regression; preflight found the missing trusted-producer caller and authorized driver, corrected by PR #10373 before any provider request.
