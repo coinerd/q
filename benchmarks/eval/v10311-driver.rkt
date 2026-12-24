@@ -32,6 +32,7 @@
                   current-live-authorization
                   current-campaign-limits
                   current-campaign-monotonic-ms
+                  current-campaign-admission-log
                   transport-failure-stage
                   transport-diagnostic-class
                   transport-diagnostic-origin)
@@ -521,6 +522,7 @@
        [(isolation) "isolation"]
        [(accounting) "accounting"]
        [(identity) "identity"]
+       [(budget-exhaustion) "budget-exhaustion"]
        [(infrastructure) "provider-network"]
        ;; A pair reconciliation failure can wrap a genuine settled transport
        ;; failure; classify from the authoritative ledger evidence rather than
@@ -698,6 +700,7 @@
       (case (exn:fail:controlled-run-code e)
         [(infrastructure) "genuine-transport"]
         [(accounting) "local-accounting"]
+        [(budget-exhaustion) "budget-exhaustion"]
         [else "local-validation"])
       (let ([rows (hash-ref ctx 'failed-rows '())])
         (or (for/first ([r (in-list rows)]
@@ -877,78 +880,100 @@
 
     (define outcome
       (with-handlers ([exn:fail? (lambda (e) (list 'failed e))])
+        (define admission-log (box '()))
         (define pair-result
-          (parameterize ([current-live-authorization
-                          (and (not simulated?) (live-authorization manifest-sha api-key #f))]
-                         [current-campaign-limits
-                          (if simulated?
-                              (current-campaign-limits)
-                              (v10311-manifest-limits ceiling prior-states started started-ms))]
-                         [current-campaign-monotonic-ms current-inexact-monotonic-milliseconds]
-                         [current-monetary-accounting? #f])
-            (call-with-offline-pair
-             pair-root
-             'task
-             (lambda (ledger-arm run-cfg make-producer)
-               (define task
-                 (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
-               (set-box! (current-v10311-failure-context)
-                         (hash-set (unbox (current-v10311-failure-context)) 'phase "run"))
-               (parameterize ([current-coding-price-table #f]
-                              [current-request-child-scripts (hasheq)]
-                              ;; Sole OFF/ON treatment: completion-verification runtime. Every
-                              ;; other producer setting is identical in both arms.
-                              [current-mission-config-extras
-                               (hasheq 'task-ledger-enabled?
-                                       #f
-                                       'context-selection-authority-enabled?
-                                       #f
-                                       'compaction-entity-preservation-enabled?
-                                       #f
-                                       'memory-staleness-filter-enabled?
-                                       #f
-                                       'contribution-acceptance-enabled?
-                                       #f)])
-                 (define rec
-                   (run-controlled-coding-task task
-                                               0
-                                               run-cfg
-                                               (make-producer void)
-                                               #:repo-dir repo-dir))
-                 (define condensed
-                   (hasheq 'task
-                           (symbol->string (coding-task-id task))
-                           'verified
-                           (hash-ref rec 'verified-completion? #f)
-                           'economy
-                           (hash-ref rec 'economy (hasheq))
-                           'infra-failure?
-                           (and (hash-ref rec 'infra-failure? #f) #t)))
-                 (if endpoint
-                     (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
-                       (hash-set* condensed
-                                  'completed-streams
-                                  (hash-ref extras 'completed-streams)
-                                  'observed-input
-                                  (hash-ref extras 'observed-input)
-                                  'observed-output
-                                  (hash-ref extras 'observed-output)
-                                  'physical-requests
-                                  (hash-ref extras 'physical-requests)
-                                  'settled-failures
-                                  (hash-ref extras 'settled-failures)
-                                  'unsettled
-                                  (hash-ref extras 'unsettled)))
-                     condensed)))
-             #:endpoint endpoint
-             #:arms ledger-arms
-             #:settings (and (not simulated?) (v10311-verify-settings backend))
-             #:evidence-class evidence-class
-             #:config (make-v10311-cfg evidence-class)
-             #:gate-runtimes gate-runtimes)))
+          (with-handlers ([exn:fail?
+                           (lambda (e)
+                             ;; A locally rejected request can surface as a
+                             ;; generic fixture completion error. Only when
+                             ;; the admission log proves the cause do we
+                             ;; reclassify; all other failures propagate.
+                             (if (and (pair? (unbox admission-log))
+                                      (regexp-match? #px"incomplete evidence|assembly coverage"
+                                                     (exn-message e)))
+                                 (fail 'budget-exhaustion
+                                       "controlled run exhausted its admission bound"
+                                       (hasheq 'local-rejections (length (unbox admission-log))))
+                                 (raise e)))])
+            (parameterize ([current-live-authorization
+                            (and (not simulated?) (live-authorization manifest-sha api-key #f))]
+                           [current-campaign-limits
+                            (if simulated?
+                                (current-campaign-limits)
+                                (v10311-manifest-limits ceiling prior-states started started-ms))]
+                           [current-campaign-monotonic-ms current-inexact-monotonic-milliseconds]
+                           [current-campaign-admission-log admission-log]
+                           [current-monetary-accounting? #f])
+              (call-with-offline-pair
+               pair-root
+               'task
+               (lambda (ledger-arm run-cfg make-producer)
+                 (define task
+                   (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
+                 (set-box! (current-v10311-failure-context)
+                           (hash-set (unbox (current-v10311-failure-context)) 'phase "run"))
+                 (parameterize ([current-coding-price-table #f]
+                                [current-request-child-scripts (hasheq)]
+                                ;; Sole OFF/ON treatment: completion-verification runtime. Every
+                                ;; other producer setting is identical in both arms.
+                                [current-mission-config-extras
+                                 (hasheq 'task-ledger-enabled?
+                                         #f
+                                         'context-selection-authority-enabled?
+                                         #f
+                                         'compaction-entity-preservation-enabled?
+                                         #f
+                                         'memory-staleness-filter-enabled?
+                                         #f
+                                         'contribution-acceptance-enabled?
+                                         #f)])
+                   (define rec
+                     (run-controlled-coding-task task
+                                                 0
+                                                 run-cfg
+                                                 (make-producer void)
+                                                 #:repo-dir repo-dir))
+                   (define condensed
+                     (hasheq 'task
+                             (symbol->string (coding-task-id task))
+                             'verified
+                             (hash-ref rec 'verified-completion? #f)
+                             'economy
+                             (hash-ref rec 'economy (hasheq))
+                             'infra-failure?
+                             (and (hash-ref rec 'infra-failure? #f) #t)))
+                   (if endpoint
+                       (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
+                         (hash-set* condensed
+                                    'completed-streams
+                                    (hash-ref extras 'completed-streams)
+                                    'observed-input
+                                    (hash-ref extras 'observed-input)
+                                    'observed-output
+                                    (hash-ref extras 'observed-output)
+                                    'physical-requests
+                                    (hash-ref extras 'physical-requests)
+                                    'settled-failures
+                                    (hash-ref extras 'settled-failures)
+                                    'unsettled
+                                    (hash-ref extras 'unsettled)))
+                       condensed)))
+               #:endpoint endpoint
+               #:arms ledger-arms
+               #:settings (and (not simulated?) (v10311-verify-settings backend))
+               #:evidence-class evidence-class
+               #:config (make-v10311-cfg evidence-class)
+               #:gate-runtimes gate-runtimes))))
         (for ([rec (in-list (hash-ref pair-result 'records))])
           (when (hash-ref rec 'infra-failure? #f)
-            (fail 'infrastructure "controlled run reported an infrastructure failure")))
+            ;; A locally rejected request is bounded admission exhaustion, not
+            ;; an infrastructure failure. It stops fail-closed and is reported
+            ;; as a separately classified experimental outcome.
+            (if (pair? (unbox admission-log))
+                (fail 'budget-exhaustion
+                      "controlled run exhausted its admission bound"
+                      (hasheq 'local-rejections (length (unbox admission-log))))
+                (fail 'infrastructure "controlled run reported an infrastructure failure"))))
         (list 'ok pair-result)))
 
     (if (eq? (car outcome) 'ok)
@@ -1016,6 +1041,7 @@
                [stop-reason (cond
                               [continuable? #f]
                               [(not conclusive?) "ambiguous-accounting"]
+                              [(equal? cls "budget-exhaustion") "predictable-budget-exhaustion"]
                               [(not isolated-transport?)
                                (if (string-prefix? stage "local-")
                                    "local-protocol-failure"

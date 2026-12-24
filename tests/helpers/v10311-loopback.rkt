@@ -219,7 +219,15 @@
        (sleep 0.01)
        (loop (add1 attempts))])))
 
-(define (serve-request in out request-number state faults count-box id-box stream-mode)
+(define (serve-request in
+                       out
+                       request-number
+                       state
+                       faults
+                       count-box
+                       id-box
+                       stream-mode
+                       [usage-sequence #f])
   (define body (read-request in))
   (define rid (take-request-id! id-box))
   (set-box! count-box (add1 (unbox count-box)))
@@ -233,10 +241,25 @@
         fault
         stream-mode))
   (define next-state (hash-set state key (add1 idx)))
+  ;; W14: optional deterministic usage sequence reproduces r7's growing
+  ;; input-token history offline without any credential or remote peer.
+  (define usage
+    (if usage-sequence
+        (let ([pair (list-ref usage-sequence
+                              (min (sub1 request-number) (sub1 (length usage-sequence))))])
+          (hasheq 'prompt_tokens
+                  (car pair)
+                  'completion_tokens
+                  (cadr pair)
+                  'inputTokens
+                  (car pair)
+                  'outputTokens
+                  (cadr pair)))
+        (default-usage turn)))
   (define frames
     (append (map sse-frame
                  (append (tool-call-frames turn rid #:stream-mode effective-mode)
-                         (list (final-frame rid turn))))
+                         (list (final-frame rid turn #:usage usage))))
             (list done-frame)))
   (cond
     [(eq? fault 'http-500)
@@ -284,7 +307,8 @@
                                    #:faults [faults (hasheq)]
                                    #:count-box [count-box (box 0)]
                                    #:id-box [id-box (box '())]
-                                   #:stream-mode [stream-mode 'indexed])
+                                   #:stream-mode [stream-mode 'indexed]
+                                   #:usage-sequence [usage-sequence #f])
   (define listener (tcp-listen 0 16 #t "127.0.0.1"))
   (define port
     (call-with-values (lambda () (tcp-addresses listener #t))
@@ -308,7 +332,8 @@
                                              faults
                                              count-box
                                              id-box
-                                             stream-mode))
+                                             stream-mode
+                                             usage-sequence))
                     (close-output-port out)
                     (close-input-port in))
                   (loop))))))
