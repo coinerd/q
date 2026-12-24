@@ -31,7 +31,10 @@
                   campaign-totals
                   current-live-authorization
                   current-campaign-limits
-                  current-campaign-monotonic-ms)
+                  current-campaign-monotonic-ms
+                  transport-failure-stage
+                  transport-diagnostic-class
+                  transport-diagnostic-origin)
          "controlled-campaign.rkt"
          "../mission/provider.rkt"
          (only-in "../mission/runner.rkt" current-mission-config-extras))
@@ -44,7 +47,10 @@
          current-v10311-ancestry-check
          live-reconciliation-extras
          v10311-verify-settings
-         make-v10311-cfg)
+         make-v10311-cfg
+         V10311-CONTINUATION-POLICY
+         failure-classification
+         failure-stage)
 
 ;; Every live outbound body must carry the manifest-pinned thinking and
 ;; reasoning-effort fields. The pair harness injects these when `#:settings`
@@ -485,10 +491,14 @@
              ceiling
              field
              stage
+             diagnostic-class
+             diagnostic-origin
              pair
              workload
              ledger-arms
-             phase))
+             phase
+             stop-reason
+             continuation))
 
 (define (sanitize-controlled-detail detail)
   (if (hash? detail)
@@ -497,33 +507,72 @@
         (values k (jsonable v)))
       (hasheq)))
 
-;; Classify plain exceptions without exporting their free-form messages. The
-;; message is inspected only to choose a closed set of stage codes.
-(define (failure-stage e)
+;; v1.03.11 W13: classify via structured exception types and allowlisted stage
+;; tokens. Free-form messages are never exported to durable reports; in
+;; particular a local message containing "incomplete" must never be mistaken
+;; for a provider transport failure.
+(define (failure-stage e [ctx #f])
   (define m (exn-message e))
   (cond
     [(regexp-match? #px"(?i:authorization|review|consume-once|single.use)" m) "authorization"]
-    [(regexp-match? #px"(?i:adapter.reconciliation|reconciliation)" m) "adapter-reconciliation"]
-    [(regexp-match? #px"(?i:stream|network|timeout|malformed|incomplete|unexpected tool)" m)
-     "provider-network"]
-    [(regexp-match? #px"(?i:ceiling|budget|spend|usage|tokens|account|inactive or pending)" m)
-     "accounting"]
-    [(regexp-match? #px"(?i:isolation|simulated|rehearsal|endpoint)" m) "isolation"]
-    [else "unclassified"]))
+    [(exn:fail:controlled-run? e)
+     (case (exn:fail:controlled-run-code e)
+       [(authorization authorization-expired review credential lineage) "authorization"]
+       [(isolation) "isolation"]
+       [(accounting) "accounting"]
+       [(identity) "identity"]
+       [(infrastructure) "provider-network"]
+       ;; A pair reconciliation failure can wrap a genuine settled transport
+       ;; failure; classify from the authoritative ledger evidence rather than
+       ;; the generic local reconciliation exception.
+       [(adapter-reconciliation)
+        (define cls (run-diagnostic-class e (or ctx (hasheq))))
+        (if (member cls CONTINUABLE-CLASSES)
+            (if (equal? cls "provider-network") "provider-network" "provider-response")
+            "local-validation")]
+       [else "local-validation"])]
+    [else
+     (define stage (transport-failure-stage e))
+     (define cls (transport-diagnostic-class e))
+     (cond
+       [(string-prefix? stage "local-") stage]
+       [(regexp-match? #px"(?i:isolation|simulated|rehearsal|endpoint)" m) "isolation"]
+       [(regexp-match? #px"(?i:ceiling|budget|spend|usage|tokens|account|inactive or pending)" m)
+        "accounting"]
+       [(and (string=? cls "genuine-transport") (string-prefix? stage "network-")) "provider-network"]
+       [(or (string=? cls "genuine-transport") (string=? cls "provider-timeout")) "provider-network"]
+       [(or (string=? cls "provider-response")
+            (string=? cls "provider-other")
+            (string-prefix? stage "http-")
+            (string-prefix? stage "provider-"))
+        (if (string-prefix? stage "provider-network") "provider-network" "provider-response")]
+       [else "unclassified"])]))
 
 (define (failure-classification e ctx)
+  (define stage (failure-stage e ctx))
+  (define cls (run-diagnostic-class e ctx))
   (if (exn:fail:controlled-run? e)
       (hasheq 'code
               (symbol->string (exn:fail:controlled-run-code e))
               'detail
-              (sanitize-controlled-detail (exn:fail:controlled-run-detail e)))
+              (sanitize-controlled-detail (hash-set* (exn:fail:controlled-run-detail e)
+                                                     'diagnostic-class
+                                                     cls
+                                                     'stop-reason
+                                                     (hash-ref ctx 'stop-reason #f)
+                                                     'continuation
+                                                     (hash-ref ctx 'continuation #f))))
       (hasheq 'code
-              (failure-stage e)
+              stage
               'detail
               (sanitize-controlled-detail (hasheq 'kind
                                                   "exception"
                                                   'stage
-                                                  (failure-stage e)
+                                                  stage
+                                                  'diagnostic-class
+                                                  cls
+                                                  'diagnostic-origin
+                                                  (transport-diagnostic-origin e)
                                                   'phase
                                                   (hash-ref ctx 'phase #f)
                                                   'pair
@@ -531,11 +580,24 @@
                                                   'workload
                                                   (hash-ref ctx 'workload #f))))))
 
+;; W13: campaign.json is the authoritative ledger. Preserve settled rows even
+;; when ledger.jsonl is absent or a later settlement is incomplete.
 (define (safe-ledger-evidence ctx)
   (define root (hash-ref ctx 'ledger-root #f))
-  (if (and root (file-exists? (build-path (string->path root) "ledger.jsonl")))
-      (with-handlers ([exn:fail? (lambda (_) (hasheq 'available? #t 'rows '()))])
-        (define state (campaign-state (string->path root)))
+  (define p (and root (string->path root)))
+  (define campaign-json (and p (build-path p "campaign.json")))
+  (define ledger-jsonl (and p (build-path p "ledger.jsonl")))
+  (if (and p
+           (or (and campaign-json (file-exists? campaign-json))
+               (and ledger-jsonl (file-exists? ledger-jsonl))))
+      (with-handlers
+          ([exn:fail?
+            (lambda (_)
+              (with-handlers ([exn:fail? (lambda (__)
+                                           (hasheq 'available? #t 'partial? #t 'rows '()))])
+                (define s (read-json-file campaign-json))
+                (hasheq 'available? #t 'partial? #t 'rows (jsonable (hash-ref s 'attempts '())))))])
+        (define state (campaign-state p))
         (hasheq 'available?
                 #t
                 'rows
@@ -589,6 +651,110 @@
 ;; box so nested pair/run updates survive changes of continuation.
 (define current-v10311-failure-context (make-parameter (box (hasheq))))
 
+;; ------------------------------------------------------------
+;; W13 pre-registered resilient execution policy
+;; ------------------------------------------------------------
+;; Isolated genuine transport failures are recorded as incomplete pairs and
+;; the campaign continues to the next planned pair. There are never hidden
+;; retries or replacement runs. Continuation is permitted only when every
+;; safety condition is conclusive; otherwise the campaign stops fail-closed
+;; with durable redacted evidence.
+(define V10311-CONTINUATION-POLICY
+  (hasheq 'mode
+          "skip-isolated-transport-failure-continue-next-pair"
+          'max-consecutive-transport-failures
+          1
+          'max-total-transport-failures
+          2
+          'no-retries
+          #t
+          'no-replacement-runs
+          #t
+          'require-conclusive-accounting
+          #t
+          'require-identity-clean
+          #t
+          'require-authorization-valid
+          #t
+          'require-isolation-intact
+          #t
+          'require-remaining-quota
+          #t
+          'stop-on-local-protocol-failure
+          #t
+          'stop-on-ambiguous-accounting
+          #t
+          'stop-on-systemic-infrastructure
+          #t))
+
+(define CONTINUABLE-STAGES '("provider-network" "provider-response" "provider-timeout"))
+
+(define CONTINUABLE-CLASSES
+  '("genuine-transport" "provider-timeout" "provider-response" "provider-other"))
+
+(define (run-diagnostic-class e ctx)
+  (define base (transport-diagnostic-class e))
+  (if (and (equal? base "unclassified") (exn:fail:controlled-run? e))
+      (case (exn:fail:controlled-run-code e)
+        [(infrastructure) "genuine-transport"]
+        [(accounting) "local-accounting"]
+        [else "local-validation"])
+      (let ([rows (hash-ref ctx 'failed-rows '())])
+        (or (for/first ([r (in-list rows)]
+                        #:when (hash-ref r 'diagnostic-class #f))
+              (hash-ref r 'diagnostic-class))
+            base))))
+
+(define (row-conclusively-settled? r)
+  (or (hash-ref r 'actual #f)
+      (and (hash-ref r 'identity-disposition #f)
+           (hash-ref r 'failure-stage #f)
+           (hash-ref r 'diagnostic-class #f))))
+
+(define (conclusive-accounting? state)
+  (define totals (campaign-totals state))
+  (and (zero? (hash-ref totals 'unsettled))
+       (for/and ([r (in-list (hash-ref state 'attempts '()))])
+         (and (row-conclusively-settled? r) #t))
+       #t))
+
+(define (state-model-ms state)
+  (for/sum ([row (in-list (hash-ref state 'attempts '()))])
+           (define a (hash-ref row 'start-ms #f))
+           (define b (hash-ref row 'end-ms #f))
+           (if (and (integer? a) (integer? b) (>= b a))
+               (- b a)
+               0)))
+
+(define (remaining-quota? states ceiling started-ms)
+  (define totals (map campaign-totals states))
+  (define used-tokens
+    (for/sum ([t (in-list totals)])
+             (+ (hash-ref t 'encumbered-input) (hash-ref t 'encumbered-output))))
+  (define used-requests (for/sum ([t (in-list totals)]) (hash-ref t 'physical-requests)))
+  (define used-model-ms (for/sum ([s (in-list states)]) (state-model-ms s)))
+  (define elapsed (- (current-inexact-monotonic-milliseconds) started-ms))
+  (and (< used-tokens (hash-ref ceiling 'total_tokens))
+       (<= (+ used-requests 2) (hash-ref ceiling 'physical_provider_requests))
+       (< used-model-ms (hash-ref ceiling 'cumulative_model_time_ms))
+       (< elapsed (hash-ref ceiling 'total_elapsed_ms))))
+
+(define (identity-clean? state model [simulated? #f])
+  (and (for/and ([row (in-list (hash-ref state 'attempts '()))])
+         (define s (hash-ref row 'serialized #f))
+         (or (and (not s) #t)
+             (and (equal? (hash-ref s 'model #f) model)
+                  (or simulated?
+                      (and (equal? (hash-ref s 'thinking #f) (hasheq 'type "enabled"))
+                           (equal? (hash-ref s 'reasoning-effort #f) "low"))))))
+       #t))
+
+(define (write-checkpoint! pair-root data)
+  (define target (build-path pair-root "pair-report.json"))
+  (call-with-output-file target
+                         (lambda (o) (write-json (jsonable data) o))
+                         #:exists 'truncate/replace))
+
 (define (run-v10311-campaign/core #:manifest manifest-path
                                   #:authorization authorization-path
                                   #:review review-path
@@ -633,12 +799,38 @@
   (define started-ms (current-inexact-monotonic-milliseconds))
   (define prior-states '())
   (define pair-reports '())
+  (define skipped-reports '())
+  (define transport-failure-count 0)
+  (define consecutive-transport-failures 0)
+
+  ;; Progress and per-pair checkpoints live inside the existing pair roots so
+  ;; campaign-root isolation inventory remains exactly the 9 pair workspaces.
+  (define (persist-progress!)
+    (define progress-path
+      (build-path root (hash-ref (first (first pairs)) 'workspace_key) "campaign-progress.json"))
+    (call-with-output-file progress-path
+                           (lambda (o)
+                             (write-json (jsonable (hasheq 'complete-pairs
+                                                           (length pair-reports)
+                                                           'incomplete-pairs
+                                                           (length skipped-reports)
+                                                           'transport-failure-count
+                                                           transport-failure-count
+                                                           'continuation-policy
+                                                           V10311-CONTINUATION-POLICY
+                                                           'pairs
+                                                           (append (reverse pair-reports)
+                                                                   (reverse skipped-reports))))
+                                         o))
+                           #:exists 'truncate/replace)
+    (void))
 
   ;; A rehearsal must not enter the live wire path even with a valid-looking
   ;; authorization hash; only a live campaign binds one. The rehearsal uses a
   ;; loopback endpoint but still runs every message through the production
   ;; controlled provider, streaming adapter and ledger.
-  (for ([pair (in-list pairs)])
+  (for ([pair (in-list pairs)]
+        [pair-index (in-naturals 1)])
     ;; First desired arm is ledger B, second is ledger T. The runtime gate is
     ;; bound per ledger arm from the immutable schedule (counterbalanced).
     (define ledger-arms
@@ -656,158 +848,282 @@
     (make-directory* pair-root)
     (file-or-directory-permissions pair-root #o700)
     (initialize-campaign! pair-root)
-    (set-box! (current-v10311-failure-context)
-              (hasheq 'pair
-                      (hash-ref (first pair) 'workspace_key)
-                      'workload
-                      (hash-ref (first pair) 'workload)
-                      'ledger-arms
-                      ledger-arms
-                      'ledger-root
-                      (path->string pair-root)
-                      'prior-runs
-                      (length prior-states)
-                      'phase
-                      "pair-start"))
-    ;; Live wire access exists only under a validated, manifest-derived
-    ;; authorization; a rehearsal binds no live authorization. The
-    ;; manifest-derived limits clamp every physical send, including retries,
-    ;; and carry prior-run totals into cumulative checks. All clock-dependent
-    ;; ceilings use one monotonic domain.
-    (define pair-result
-      (parameterize ([current-live-authorization (and (not simulated?)
-                                                      (live-authorization manifest-sha api-key #f))]
-                     [current-campaign-limits
-                      (if simulated?
-                          (current-campaign-limits)
-                          (v10311-manifest-limits ceiling prior-states started started-ms))]
-                     [current-campaign-monotonic-ms current-inexact-monotonic-milliseconds]
-                     [current-monetary-accounting? #f])
-        (call-with-offline-pair
-         pair-root
-         'task
-         (lambda (ledger-arm run-cfg make-producer)
-           (define task (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
-           (set-box! (current-v10311-failure-context)
-                     (hash-set (unbox (current-v10311-failure-context)) 'phase "run"))
-           (parameterize ([current-coding-price-table #f]
-                          [current-request-child-scripts (hasheq)]
-                          ;; Sole OFF/ON treatment: completion-verification runtime. Every
-                          ;; other producer setting is identical in both arms.
-                          [current-mission-config-extras
-                           (hasheq 'task-ledger-enabled?
-                                   #f
-                                   'context-selection-authority-enabled?
-                                   #f
-                                   'compaction-entity-preservation-enabled?
-                                   #f
-                                   'memory-staleness-filter-enabled?
-                                   #f
-                                   'contribution-acceptance-enabled?
-                                   #f)])
-             (define rec
-               (run-controlled-coding-task task 0 run-cfg (make-producer void) #:repo-dir repo-dir))
-             ;; Keep the sealed ledger result JSON-safe, as run-campaign does:
-             ;; the full controlled record carries cfg ceilings (floats) that
-             ;; the canonical evidence subset deliberately rejects. The live
-             ;; path additionally carries the ledger reconciliation fields that
-             ;; call-with-offline-pair requires whenever an endpoint is bound.
-             (define condensed
-               (hasheq 'task
-                       (symbol->string (coding-task-id task))
-                       'verified
-                       (hash-ref rec 'verified-completion? #f)
-                       'economy
-                       (hash-ref rec 'economy (hasheq))
-                       'infra-failure?
-                       (and (hash-ref rec 'infra-failure? #f) #t)))
-             (if endpoint
-                 (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
-                   (hash-set* condensed
-                              'completed-streams
-                              (hash-ref extras 'completed-streams)
-                              'observed-input
-                              (hash-ref extras 'observed-input)
-                              'observed-output
-                              (hash-ref extras 'observed-output)
-                              'physical-requests
-                              (hash-ref extras 'physical-requests)
-                              'settled-failures
-                              (hash-ref extras 'settled-failures)
-                              'unsettled
-                              (hash-ref extras 'unsettled)))
-                 condensed)))
-         #:endpoint endpoint
-         #:arms ledger-arms
-         #:settings (and (not simulated?) (v10311-verify-settings backend))
-         #:evidence-class evidence-class
-         ;; Rehearsal uses the same production config (including tool set) so
-         ;; it exercises the real gate and accounting seams, never a reduced
-         ;; scripted stand-in.
-         #:config (make-v10311-cfg evidence-class)
-         #:gate-runtimes gate-runtimes)))
-    ;; Fail closed on infrastructure failures and unresolved accounting.
-    (for ([rec (in-list (hash-ref pair-result 'records))])
-      (when (hash-ref rec 'infra-failure? #f)
-        (fail 'infrastructure "controlled run reported an infrastructure failure")))
-    (define state (campaign-state pair-root))
-    (define totals (campaign-totals state))
-    (unless (zero? (hash-ref totals 'unresolved))
-      (fail 'accounting "unresolved accounting rows"))
-    (when (and (not simulated?)
-               (for/or ([row (in-list (hash-ref state 'attempts '()))])
-                 (define s (hash-ref row 'serialized #f))
-                 (or (not s)
-                     (not (equal? (hash-ref s 'model #f) MODEL))
-                     (not (equal? (hash-ref s 'thinking #f) (hasheq 'type "enabled")))
-                     (not (equal? (hash-ref s 'reasoning-effort #f) "low")))))
-      (fail 'identity "outbound serialized identity mismatch"))
-    (set! prior-states (cons state prior-states))
-    (set! pair-reports
-          (cons (hasheq 'workspace-key
-                        (hash-ref (first pair) 'workspace_key)
-                        'runs
-                        (map (lambda (r a)
-                               (hasheq 'workload
-                                       (hash-ref r 'workload)
-                                       'replicate
-                                       (hash-ref r 'replicate)
-                                       'arm
-                                       (hash-ref r 'arm)
-                                       'ledger-arm
-                                       (symbol->string a)))
-                             pair
-                             ledger-arms)
-                        'evidence-class
-                        (hash-ref pair-result 'evidence-class)
-                        'totals
-                        totals)
-                pair-reports)))
+    (define pair-context
+      (hasheq 'pair
+              (hash-ref (first pair) 'workspace_key)
+              'workload
+              (hash-ref (first pair) 'workload)
+              'ledger-arms
+              ledger-arms
+              'ledger-root
+              (path->string pair-root)
+              'prior-runs
+              (length prior-states)
+              'phase
+              "pair-start"))
+    (set-box! (current-v10311-failure-context) pair-context)
+    (define pair-description
+      (map (lambda (r a)
+             (hasheq 'workload
+                     (hash-ref r 'workload)
+                     'replicate
+                     (hash-ref r 'replicate)
+                     'arm
+                     (hash-ref r 'arm)
+                     'ledger-arm
+                     (symbol->string a)))
+           pair
+           ledger-arms))
+
+    (define outcome
+      (with-handlers ([exn:fail? (lambda (e) (list 'failed e))])
+        (define pair-result
+          (parameterize ([current-live-authorization
+                          (and (not simulated?) (live-authorization manifest-sha api-key #f))]
+                         [current-campaign-limits
+                          (if simulated?
+                              (current-campaign-limits)
+                              (v10311-manifest-limits ceiling prior-states started started-ms))]
+                         [current-campaign-monotonic-ms current-inexact-monotonic-milliseconds]
+                         [current-monetary-accounting? #f])
+            (call-with-offline-pair
+             pair-root
+             'task
+             (lambda (ledger-arm run-cfg make-producer)
+               (define task
+                 (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
+               (set-box! (current-v10311-failure-context)
+                         (hash-set (unbox (current-v10311-failure-context)) 'phase "run"))
+               (parameterize ([current-coding-price-table #f]
+                              [current-request-child-scripts (hasheq)]
+                              ;; Sole OFF/ON treatment: completion-verification runtime. Every
+                              ;; other producer setting is identical in both arms.
+                              [current-mission-config-extras
+                               (hasheq 'task-ledger-enabled?
+                                       #f
+                                       'context-selection-authority-enabled?
+                                       #f
+                                       'compaction-entity-preservation-enabled?
+                                       #f
+                                       'memory-staleness-filter-enabled?
+                                       #f
+                                       'contribution-acceptance-enabled?
+                                       #f)])
+                 (define rec
+                   (run-controlled-coding-task task
+                                               0
+                                               run-cfg
+                                               (make-producer void)
+                                               #:repo-dir repo-dir))
+                 (define condensed
+                   (hasheq 'task
+                           (symbol->string (coding-task-id task))
+                           'verified
+                           (hash-ref rec 'verified-completion? #f)
+                           'economy
+                           (hash-ref rec 'economy (hasheq))
+                           'infra-failure?
+                           (and (hash-ref rec 'infra-failure? #f) #t)))
+                 (if endpoint
+                     (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
+                       (hash-set* condensed
+                                  'completed-streams
+                                  (hash-ref extras 'completed-streams)
+                                  'observed-input
+                                  (hash-ref extras 'observed-input)
+                                  'observed-output
+                                  (hash-ref extras 'observed-output)
+                                  'physical-requests
+                                  (hash-ref extras 'physical-requests)
+                                  'settled-failures
+                                  (hash-ref extras 'settled-failures)
+                                  'unsettled
+                                  (hash-ref extras 'unsettled)))
+                     condensed)))
+             #:endpoint endpoint
+             #:arms ledger-arms
+             #:settings (and (not simulated?) (v10311-verify-settings backend))
+             #:evidence-class evidence-class
+             #:config (make-v10311-cfg evidence-class)
+             #:gate-runtimes gate-runtimes)))
+        (for ([rec (in-list (hash-ref pair-result 'records))])
+          (when (hash-ref rec 'infra-failure? #f)
+            (fail 'infrastructure "controlled run reported an infrastructure failure")))
+        (list 'ok pair-result)))
+
+    (if (eq? (car outcome) 'ok)
+        (let* ([pair-result (cadr outcome)]
+               [state (campaign-state pair-root)]
+               [totals (campaign-totals state)])
+          (unless (or (zero? (hash-ref totals 'unresolved)) (conclusive-accounting? state))
+            (fail 'accounting "unresolved or ambiguous accounting rows"))
+          (when (and (not simulated?) (not (identity-clean? state MODEL)))
+            (fail 'identity "outbound serialized identity mismatch"))
+          (set! prior-states (cons state prior-states))
+          (set! consecutive-transport-failures 0)
+          (define report
+            (hasheq 'status
+                    "complete"
+                    'workspace-key
+                    (hash-ref (first pair) 'workspace_key)
+                    'runs
+                    pair-description
+                    'evidence-class
+                    (hash-ref pair-result 'evidence-class)
+                    'totals
+                    totals))
+          (set! pair-reports (cons report pair-reports))
+          (write-checkpoint! pair-root report)
+          (persist-progress!))
+        (let* ([e (cadr outcome)]
+               [ctx (unbox (current-v10311-failure-context))]
+               [failed-state (with-handlers ([exn:fail? (lambda (_) #f)])
+                               (campaign-state pair-root))]
+               [failed-rows (if failed-state
+                                (hash-ref failed-state 'attempts '())
+                                '())]
+               [ctx (hash-set ctx 'failed-rows failed-rows)]
+               [stage (failure-stage e ctx)]
+               [cls (run-diagnostic-class e ctx)]
+               [origin (transport-diagnostic-origin e)]
+               [conclusive? (and failed-state (conclusive-accounting? failed-state))]
+               [isolated-transport?
+                (and (member stage CONTINUABLE-STAGES) (member cls CONTINUABLE-CLASSES) conclusive?)]
+               [more-pairs? (< pair-index (length pairs))]
+               [continuable?
+                (and isolated-transport?
+                     more-pairs?
+                     (<= (+ consecutive-transport-failures 1)
+                         (hash-ref V10311-CONTINUATION-POLICY 'max-consecutive-transport-failures))
+                     (<= (+ transport-failure-count 1)
+                         (hash-ref V10311-CONTINUATION-POLICY 'max-total-transport-failures))
+                     (for/and ([s (in-list prior-states)])
+                       (conclusive-accounting? s))
+                     (if failed-state
+                         (identity-clean? failed-state MODEL simulated?)
+                         #f)
+                     (remaining-quota? (if failed-state
+                                           (cons failed-state prior-states)
+                                           prior-states)
+                                       ceiling
+                                       started-ms)
+                     (with-handlers ([exn:fail? (lambda (_) #f)])
+                       (validate-authorization! (read-json-file authorization-path)
+                                                manifest
+                                                manifest-sha
+                                                review-path)
+                       (equal? root (absolute-root! root))))]
+               [stop-reason (cond
+                              [continuable? #f]
+                              [(not conclusive?) "ambiguous-accounting"]
+                              [(not isolated-transport?)
+                               (if (string-prefix? stage "local-")
+                                   "local-protocol-failure"
+                                   "non-transport-or-identity-failure")]
+                              [(not more-pairs?) "no-remaining-pairs"]
+                              [(> (+ consecutive-transport-failures 1)
+                                  (hash-ref V10311-CONTINUATION-POLICY
+                                            'max-consecutive-transport-failures))
+                               "systemic-infrastructure"]
+                              [else "safety-precondition-unconclusive"])])
+          (when isolated-transport?
+            (set! transport-failure-count (add1 transport-failure-count))
+            (set! consecutive-transport-failures (add1 consecutive-transport-failures)))
+          (set-box! (current-v10311-failure-context)
+                    (hash-set* (unbox (current-v10311-failure-context))
+                               'diagnostic-class
+                               cls
+                               'diagnostic-origin
+                               origin
+                               'stop-reason
+                               stop-reason
+                               'continuation
+                               (if continuable? "continue" "stop")
+                               'failed-rows
+                               failed-rows))
+          (define skipped
+            (hasheq 'status
+                    "incomplete"
+                    'workspace-key
+                    (hash-ref (first pair) 'workspace_key)
+                    'runs
+                    pair-description
+                    'failure-stage
+                    stage
+                    'diagnostic-class
+                    cls
+                    'diagnostic-origin
+                    origin
+                    'accounting-conclusive?
+                    conclusive?
+                    'totals
+                    (and failed-state (campaign-totals failed-state))))
+          (set! skipped-reports (cons skipped skipped-reports))
+          (write-checkpoint! pair-root skipped)
+          (persist-progress!)
+          (unless continuable?
+            (raise e))
+          (when failed-state
+            (set! prior-states (cons failed-state prior-states))))))
 
   (define elapsed (- (current-inexact-monotonic-milliseconds) started-ms))
+  (define complete-pairs (length pair-reports))
+  (define incomplete-pairs (length skipped-reports))
+  (define accounting-integrity
+    (for/and ([s (in-list prior-states)])
+      (conclusive-accounting? s)))
   (define report
-    (hasheq 'evidence-class
-            (symbol->string evidence-class)
-            'manifest-sha256
-            manifest-sha
-            'authorization-sha256
-            auth-sha
-            'run-count
-            RUN-COUNT
-            'runs
-            (reverse pair-reports)
-            'ceilings
-            ceiling
-            'elapsed-ms
-            elapsed
-            'accounting-integrity
-            #t
-            'combine-with-original
-            #f
-            'limitations
-            (if simulated?
-                "offline deterministic rehearsal; no provider consumption"
-                "paired single-model campaign; no statistical significance claimed")))
+    (hasheq
+     'status
+     (if (zero? incomplete-pairs) "completed" "partial")
+     'evidence-class
+     (symbol->string evidence-class)
+     'controlled-real-model-result
+     (if (zero? incomplete-pairs) "complete" "insufficient")
+     'manifest-sha256
+     manifest-sha
+     'authorization-sha256
+     auth-sha
+     'run-count
+     RUN-COUNT
+     'runs
+     (append (reverse pair-reports) (reverse skipped-reports))
+     'summary
+     (hasheq
+      'complete-pairs
+      complete-pairs
+      'incomplete-pairs
+      incomplete-pairs
+      'total-pairs
+      (length pairs)
+      'completed-runs
+      (* 2 complete-pairs)
+      'skipped-runs
+      (* 2 incomplete-pairs)
+      'transport-failure-count
+      transport-failure-count
+      'attrition
+      (exact->inexact (/ incomplete-pairs (length pairs)))
+      'uncertainty
+      (if (zero? incomplete-pairs)
+          "complete-pair comparison; no statistical significance claimed"
+          "incomplete pairs and skipped runs are reported separately; no imputation or replacement")
+      'reporting-bias-control
+      "observed measured usage only; reservations and encumbrance never counted as usage")
+     'continuation-policy
+     V10311-CONTINUATION-POLICY
+     'ceilings
+     ceiling
+     'elapsed-ms
+     elapsed
+     'accounting-integrity
+     accounting-integrity
+     'combine-with-original
+     #f
+     'limitations
+     (if simulated?
+         "offline deterministic rehearsal; no provider consumption"
+         "paired single-model campaign; no statistical significance claimed")))
   (when out-path
     (call-with-output-file out-path
                            (lambda (out) (write-json report out))
