@@ -8,6 +8,7 @@
          "coding.rkt"
          "real-provider.rkt"
          "campaign-accounting.rkt"
+         "evidence-diagnostics.rkt"
          "../mission/provider.rkt"
          "../mission/missions.rkt"
          (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
@@ -359,12 +360,41 @@
                           'admission-outcome
                           (if (pair? rejections) "budget-exhaustion" "complete")))
              (define result (hash-set* record 'arm (symbol->string arm) 'requests rows))
-             (unless (and (= expected (length rows))
-                          (null? (hash-ref (hash-ref result 'economy) 'retry-classes))
-                          (<= (bytes-length (jsexpr->bytes result)) 131072)
-                          (hash-ref (hash-ref result 'economy) 'complete))
-               (error 'fixture "incomplete evidence"))
-             result))))))
+             ;; v1.03.11 W16: every acceptance predicate has an individually
+             ;; identifiable, bounded, redacted diagnostic. Legitimate model
+             ;; mistakes and permission refusals are recorded observations;
+             ;; protocol defects remain typed, fail-closed exceptions.
+             (define economy (hash-ref result 'economy))
+             (define outcome-classes
+               (map (lambda (v)
+                      (if (symbol? v)
+                          v
+                          (string->symbol (format "~a" v))))
+                    (hash-ref economy 'tool-outcome-classes '())))
+             (define bytes (bytes-length (jsexpr->bytes (jsonable result))))
+             (define diag
+               (classify-evidence-diagnostic #:expected-rows expected
+                                             #:rows rows
+                                             #:economy economy
+                                             #:result-bytes bytes
+                                             #:tool-outcomes outcome-classes))
+             (define result*
+               (hash-set* result
+                          'evidence-diagnostic
+                          (jsonable (or diag (hasheq 'code 'clean 'detail (hasheq))))
+                          'operation-stages
+                          (jsonable (tool-outcome-summary outcome-classes))
+                          'evidence-bytes
+                          bytes))
+             (when (and diag (evidence-defect-code? (hash-ref diag 'code)))
+               (raise-controlled! (hash-ref diag 'code)
+                                  "evidence acceptance predicate failed"
+                                  (hash-set (hash-ref diag 'detail)
+                                            'diagnostic-class
+                                            (symbol->string (hash-ref diag 'code))
+                                            'phase
+                                            "run")))
+             result*))))))
   (hasheq 'version
           2
           'evidence-class

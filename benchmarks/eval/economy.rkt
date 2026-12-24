@@ -135,6 +135,21 @@
           (<= (length retries) 16)
           (for/and ([r results])
             (not (equal? (hash-ref r 'result) "unavailable"))))
+     ;; v1.03.11 W16: bounded, individually identifiable completeness reasons.
+     ;; They are diagnostics only; no permission or reconciliation rule changes.
+     'observer-saturated?
+     (not complete?)
+     'observer-attempts
+     starts
+     'observer-commits
+     (length rows)
+     'check-limit-exceeded?
+     (> (length checks) 32)
+     'retry-limit-exceeded?
+     (> (length retries) 16)
+     'oracle-unavailable?
+     (for/or ([r results])
+       (equal? (hash-ref r 'result) "unavailable"))
      'operations
      ordered
      'repeated-operations

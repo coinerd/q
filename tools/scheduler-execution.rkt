@@ -76,9 +76,16 @@
                   safe-mode-invocation-denial))
 
 (require (only-in "../util/tool/tool-types.rkt" tool-result-is-error?))
+(require "../util/tool-outcomes.rkt")
 ;; Trusted, opt-in measurement at the only boundary with the validated,
 ;; approved invocation. Never publish arguments on the event bus.
 (define current-committed-tool-observer (make-parameter #f))
+
+;; v1.03.11 W16: passive, redacted outcome notes for controlled experiments.
+;; The note is advisory only; it never changes authorization or tool results.
+(define (tool-outcome-error class tc-name message)
+  (note-tool-outcome! class tc-name)
+  (make-error-result message))
 (provide current-committed-tool-observer
          tool-pre-hook-payload
          tool-pre-hook-payload?
@@ -205,6 +212,7 @@
   (when ev-pub
     (ev-pub "tool.execution.started"
             (hasheq 'tool-name tc-name 'tool-call-id tc-id 'start-ms tool-start-ms)))
+  (note-tool-outcome! 'attempted tc-name)
 
   ;; BUG-0072: hook payloads at the tool-call-pre seam must be hashes.
   ;; The registered handler (gsd-tool-guard) reads 'tool-name via hash-ref;
@@ -219,6 +227,7 @@
     (if hook-dispatcher
         (with-handlers ([(lambda (_) #t)
                          (lambda (_)
+                           (note-tool-outcome! 'rejected-malformed-authorization tc-name)
                            (log-warning "tool-call-pre authorization dispatch failed")
                            ;; A failed authorization dispatch is not
                            ;; equivalent to having no dispatcher.
@@ -230,22 +239,28 @@
     ;; Defense in depth: plans may be retained or constructed independently,
     ;; so execution rechecks the authority snapshot supplied for this run.
     [(not (capability-authorized? (tool-required-capability t) (exec-context-capabilities exec-ctx)))
-     (make-error-result (format "tool '~a' blocked — required capability '~a' is not authorized"
-                                tc-name
-                                (tool-required-capability t)))]
+     (tool-outcome-error 'denied-capability
+                         tc-name
+                         (format "tool '~a' blocked — required capability '~a' is not authorized"
+                                 tc-name
+                                 (tool-required-capability t)))]
     ;; Legacy dispatchers echo unknown hook payloads unchanged. Only that
     ;; exact object is a no-op; copied or altered hashes still fail closed.
     [(and pre-hook-result
           (not (eq? pre-hook-result pre-payload))
           (or (not (hook-result? pre-hook-result))
               (not (memq (hook-result-action pre-hook-result) '(pass amend block)))))
-     (make-error-result (format "tool '~a' blocked — malformed tool-call-pre authorization result"
-                                tc-name))]
+     (tool-outcome-error 'denied-hook
+                         tc-name
+                         (format "tool '~a' blocked — malformed tool-call-pre authorization result"
+                                 tc-name))]
     [(and (hook-result? pre-hook-result) (eq? (hook-result-action pre-hook-result) 'block))
      ;; Return early with blocked result
-     (make-error-result (format "tool '~a' blocked by tool-call-pre hook: ~a"
-                                tc-name
-                                (safe-denial-reason (hook-result-payload pre-hook-result))))]
+     (tool-outcome-error 'denied-hook
+                         tc-name
+                         (format "tool '~a' blocked by tool-call-pre hook: ~a"
+                                 tc-name
+                                 (safe-denial-reason (hook-result-payload pre-hook-result))))]
     [else
      ;; A declared amendment must contain hash arguments. Malformed amendments
      ;; fail closed rather than silently executing the original invocation.
@@ -264,7 +279,9 @@
 
      (cond
        [(not raw-args)
-        (make-error-result (format "tool '~a' blocked — invalid tool-call-pre amendment" tc-name))]
+        (tool-outcome-error 'rejected-invalid-arguments
+                            tc-name
+                            (format "tool '~a' blocked — invalid tool-call-pre amendment" tc-name))]
        [else
         ;; Construct the complete invocation before approval: hook amendments,
         ;; scheduler timeout, and scheduler CWD are committed together.
@@ -293,7 +310,8 @@
             (validate-tool-args t final-args)
             #f))
         (cond
-          [validation-error (make-error-result (exn-message validation-error))]
+          [validation-error
+           (tool-outcome-error 'rejected-invalid-arguments tc-name (exn-message validation-error))]
           ;; Safe mode is re-asserted against the FINAL invocation. Preflight
           ;; admitted the call before this tool-call-pre hook ran, so without
           ;; this second check an amended 'path (or an extension that amends
@@ -303,11 +321,13 @@
           ;; invocation safe mode already refuses.
           [(safe-mode-invocation-denial tc-name final-args)
            =>
-           (lambda (denial) (make-error-result denial))]
+           (lambda (denial) (tool-outcome-error 'denied-safe-mode tc-name denial))]
           [(worker-tool-denial tc-name final-args policy)
            =>
            (lambda (reason)
-             (make-error-result
+             (tool-outcome-error
+              'denied-worker-policy
+              tc-name
               (format "tool '~a' blocked by worker policy: ~a" tc-name (safe-denial-reason reason))))]
           [else
            ;; G3.4: Permission gate — check if tool needs approval.
@@ -318,12 +338,19 @@
              (define observer (current-committed-tool-observer))
              (define finish
                (and observer
-                    (with-handlers ([exn:fail? (lambda (_) #f)])
+                    (with-handlers ([exn:fail? (lambda (_)
+                                                 (note-tool-outcome! 'observer-failure tc-name)
+                                                 #f)])
                       (observer tc-name final-args))))
+             (when finish
+               (note-tool-outcome! 'committed tc-name))
              (define result (execute-approved-tool))
              (when finish
                (with-handlers ([exn:fail? void])
                  (finish (tool-result-is-error? result))))
+             (note-tool-outcome! 'executed tc-name)
+             (note-tool-outcome! (if (tool-result-is-error? result) 'failed-execution 'completed)
+                                 tc-name)
              result)
            (define (execute-approved-tool)
              ;; R-03/R-22: Use tool-dangerous? metadata instead of hardcoded list.
@@ -382,8 +409,10 @@
                    #f))
              (match post-hook-result
                [(? hook-result? (app hook-result-action 'block))
-                (make-error-result (format "tool '~a' result blocked by tool-result-post hook"
-                                           tc-name))]
+                (tool-outcome-error 'denied-hook
+                                    tc-name
+                                    (format "tool '~a' result blocked by tool-result-post hook"
+                                            tc-name))]
                [(? hook-result? (app hook-result-action 'amend) (app hook-result-payload (? hash?)))
                 (define payload (hook-result-payload post-hook-result))
                 (if (hash-has-key? payload 'result)
@@ -394,7 +423,9 @@
 
            (cond
              [(not (permission-config? perm-cfg))
-              (make-error-result
+              (tool-outcome-error
+               'denied-permission-config
+               tc-name
                (format "tool '~a' blocked — permission gate misconfigured (no config)" tc-name))]
              ;; Tool-owned approval (spawn) executes without the generic
              ;; callback; the handler's internal broker gate remains authoritative.
@@ -412,9 +443,14 @@
                  ;; the same final-args object committed by the callback.
                  (or
                   (call-with-approval-grant approval commitment-digest execute-committed-invocation)
-                  (make-error-result (format "tool '~a' blocked — approval grant invalid" tc-name)))]
+                  (tool-outcome-error 'denied-approval
+                                      tc-name
+                                      (format "tool '~a' blocked — approval grant invalid" tc-name)))]
                 [else
-                 (make-error-result (format "tool '~a' blocked — approval denied" tc-name))])])])])]))
+                 (tool-outcome-error 'denied-approval
+                                     tc-name
+                                     (format "tool '~a' blocked — approval denied"
+                                             tc-name))])])])])]))
 
 ;; ============================================================
 ;; Guarded execution helper (W0-execution: failure symmetry)

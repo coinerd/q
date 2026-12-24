@@ -51,6 +51,8 @@
                   stream-chunk?
                   stream-chunk-usage)
          "economy.rkt"
+         "evidence-diagnostics.rkt"
+         "../../util/tool-outcomes.rkt"
          (only-in "../../tools/scheduler-execution.rkt" current-committed-tool-observer)
          (only-in "../mission/runner.rkt" current-mission-retry)
          (only-in "coding.rkt" behavioral-coding-task)
@@ -940,6 +942,13 @@
     (set!-values (observe report) (make-economy project))
     ((make-controlled-provider-factory cfg make-impl #:dirs-box dirs-box) spec project sessions))
   (define caught (box #f))
+  ;; v1.03.11 W16: passive, redacted operation-stage log. Never stores
+  ;; arguments, payloads, messages, paths, or tool names.
+  (define tool-outcomes (box '()))
+  (define outcome-lock (make-semaphore 1))
+  (define (note-outcome class _name)
+    (call-with-semaphore outcome-lock
+                         (lambda () (set-box! tool-outcomes (cons class (unbox tool-outcomes))))))
   (define-values (metrics project sessions runtimes)
     (with-handlers ([exn:fail:controlled-run? (lambda (e)
                                                 (set-box! caught e)
@@ -953,6 +962,7 @@
                      [current-revision-snapshot
                       (lambda () (workspace-content-snapshot (or (unbox project-box) dir)))]
                      [current-committed-tool-observer (lambda (name args) (observe name args))]
+                     [current-tool-outcome-observer note-outcome]
                      [current-mission-retry (lambda (r)
                                               (when (< (length retries) 17)
                                                 (set! retries (cons r retries))))])
@@ -964,7 +974,10 @@
         (hash-ref (unbox (car runtimes)) 'provider)
         #f))
   (define retries* (reverse retries))
+  (define outcomes (reverse (unbox tool-outcomes)))
+  (define outcome-summary (tool-outcome-summary outcomes))
   (define ops (hash-ref (report '() retries*) 'operations))
+  (define scheduler-starts (length (started-tool-events events)))
   (define checks
     (cond
       [(not (path? project)) '()]
@@ -1009,6 +1022,15 @@
                         (hash-ref record 'abandoned-work)
                         'reused-call-ids
                         (hash-ref record 'repeated-ineffective-tool-calls)
+                        ;; Bounded redacted operation-stage evidence.
+                        'tool-outcome-classes
+                        (map symbol->string (take outcomes (min (length outcomes) 1024)))
+                        'tool-outcomes
+                        outcome-summary
+                        'scheduler-starts
+                        scheduler-starts
+                        'gate-exercised?
+                        (pair? checks)
                         'complete
                         (and (hash-ref economy 'complete)
                              (pair? checks)
