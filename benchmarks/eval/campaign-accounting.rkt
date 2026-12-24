@@ -42,6 +42,7 @@
                   exn:fail:q-local-protocol-origin))
 (provide initialize-campaign!
          limit-value
+         admission-bound
          campaign-state
          call-with-campaign-arm
          campaign-totals
@@ -117,6 +118,28 @@
           0
           'elapsed-start-ms
           #f))
+;; W15: the conservative admission bound is a pure function of the
+;; manifest-derived limits and the ledger's encumbered usage. It is shared by
+;; permit! and by the full 15-position offline rehearsal so the tested
+;; arithmetic is exactly the arithmetic that guards a physical send.
+;; No token estimate participates: serialized bytes remain the authority.
+(define (admission-bound limits used-in used-out wire? bound cap)
+  (if (not wire?)
+      (values bound cap)
+      (let* ([out (min cap
+                       (- (limit-value limits 'output-tokens 4000) used-out)
+                       (limit-value limits 'per-send-output-tokens 1024))]
+             [legacy-in (- (limit-value limits 'input-tokens 110000) used-in)]
+             [per-run (limit-value limits 'per-run-tokens)]
+             [total (limit-value limits 'total-tokens)]
+             [by-run (if per-run
+                         (- per-run (+ used-in used-out out))
+                         legacy-in)]
+             [by-total (if total
+                           (- total (+ (limit-value limits 'prior-tokens 0) used-in used-out out))
+                           legacy-in)])
+        (values (min legacy-in (or by-run legacy-in) (or by-total legacy-in)) out))))
+
 (define (limit-value limits key [default #f])
   (define v (hash-ref limits key default))
   (if (eq? v #f) default v))
@@ -737,25 +760,7 @@
       (if wire?
           (hash-ref totals 'output-tokens)
           0))
-    (define out
-      (if wire?
-          (min cap
-               (- (limit-value limits 'output-tokens 4000) used-out)
-               (limit-value limits 'per-send-output-tokens 1024))
-          cap))
-    (define legacy-in (- (limit-value limits 'input-tokens 110000) used-in))
-    (define in
-      (if wire?
-          (let* ([per-run (limit-value limits 'per-run-tokens)]
-                 [total (limit-value limits 'total-tokens)]
-                 [by-run (if per-run
-                             (- per-run (+ used-in used-out out))
-                             legacy-in)]
-                 [by-total (if total
-                               (- total (+ (limit-value limits 'prior-tokens 0) used-in used-out out))
-                               legacy-in)])
-            (min legacy-in (or by-run legacy-in) (or by-total legacy-in)))
-          bound))
+    (define-values (in out) (admission-bound limits used-in used-out wire? bound cap))
     (when (and wire? (not (and (positive? in) (positive? out))))
       (error 'campaign "ceiling reached before send"))
     (unless (and (exact-nonnegative-integer? in)
