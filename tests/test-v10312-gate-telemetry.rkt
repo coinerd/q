@@ -217,8 +217,30 @@
   (check-equal? (hash-ref claims 'premature-claims) 1)
   (check-equal? (hash-ref claims 'admitted) 1)
   (check-equal? (hash-ref (hash-ref ev 'completion-verification) 'result) "pass")
-  (check-equal? (hash-ref (hash-ref ev 'completion-verification) 'duration-ms) 55)
+  (check-equal? (hash-ref (hash-ref ev 'completion-verification) 'duration-ms) 95)
+  (check-equal? (hash-ref (hash-ref ev 'completion-verification) 'attempts) 3)
   (check-false (hash-ref (completion-gate-evidence-from-events '()) 'completion-verification)))
+
+(test-case "successive 40 ms and 55 ms checks contribute 95 ms total and preserve final result"
+  (define evs
+    (lambda (name fields)
+      (hash-set (make-completion-gate-event name fields) 'name name)))
+  (define events
+    (list (evs "tool.completion-gate.evidence"
+               (hasheq 'attempts 1 'result 'fail 'verification-ms 40
+                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+          (evs "tool.completion-gate.evidence"
+               (hasheq 'attempts 1 'result 'pass 'verification-ms 55
+                       'preflight-reason #f 'checks-count 2 'timed-out-checks 0))))
+  (define ev (completion-gate-evidence-from-events events))
+  (define cv (hash-ref ev 'completion-verification))
+  (check-equal? (hash-ref cv 'duration-ms) 95)
+  (check-equal? (hash-ref cv 'attempts) 2)
+  (check-equal? (hash-ref cv 'result) "pass")
+  (define rec (hasheq 'treatment-arm "ON" 'workload "test-fix"
+                      'completion-gate-telemetry events 'completion-verification cv))
+  (check-equal? (hash-ref (research-metrics-from-records (list rec)) 'verification-overhead) 95)
+  (check-equal? (hash-ref (research-metrics-from-records (list rec)) 'gate-attempts) 2))
 
 (test-case "ON/OFF applicability, per-run non-exercise and refused vs premature claim semantics"
   (define evs
@@ -248,15 +270,53 @@
   ;; OFF arm is not-applicable, never counted as missing evidence.
   (check-equal? (hash-ref m 'gate-attempts) 1)
   (check-equal? (hash-ref m 'gate-exercised-runs) 1)
-  (check-equal? (hash-ref m 'non-exercise-runs) 1)
+  (check-equal? (hash-ref m 'ordinary-non-completion-batch-runs) 1)
+  (check-equal? (hash-ref m 'zero-gate-exercise-runs) 0)
   (check-equal? (hash-ref m 'refused-completions) 1)
   (check-equal? (hash-ref m 'premature-claim-runs) 0)
   (check-equal? (hash-ref m 'verification-overhead) 31)
   (define statuses (hash-ref m 'research-metric-statuses))
-  (for ([k '(gate-attempts gate-exercised-runs non-exercise-runs
+  (for ([k '(gate-attempts gate-exercised-runs
+             ordinary-non-completion-batch-runs zero-gate-exercise-runs
              refused-completions premature-claim-runs verification-overhead)])
     (check-equal? (hash-ref statuses k) "directly-measured"))
   (check-equal? (hash-ref (hash-ref (research-metrics-from-records (list off-rec))
                                    'research-metric-statuses)
                           'gate-attempts)
                 "not-applicable"))
+
+(test-case "zero gate exercise and ordinary non-completion batches are verified independently"
+  (define evs
+    (lambda (name fields)
+      (hash-set (make-completion-gate-event name fields) 'name name)))
+  ;; Run A: only ordinary non-completion tool batches, zero gate exercise.
+  (define ordinary-only
+    (list (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
+          (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))))
+  ;; Run B: no telemetry events at all (unavailable, not zero exercise).
+  ;; Run C: evidence + completion decision (gate exercised).
+  (define exercised
+    (list (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
+          (evs "tool.completion-gate.evidence"
+               (hasheq 'attempts 1 'result 'pass 'verification-ms 40
+                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+          (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #t 'gate-enabled? #t 'evidence-produced? #t))))
+  (define (rec telemetry)
+    (hasheq 'treatment-arm "ON" 'workload "test-fix"
+            'completion-gate-telemetry telemetry))
+  (define a (rec ordinary-only))
+  (define b (rec '()))
+  (define c (rec exercised))
+  (check-equal? (hash-ref (ordinary-non-completion-batch-audit a) 'value) 1)
+  (check-equal? (hash-ref (zero-gate-exercise-audit a) 'value) 1)
+  (check-equal? (hash-ref (zero-gate-exercise-audit b) 'status) "unavailable")
+  (check-equal? (hash-ref (ordinary-non-completion-batch-audit c) 'value) 1)
+  (check-equal? (hash-ref (zero-gate-exercise-audit c) 'value) 0)
+  (define m (research-metrics-from-records (list a c)))
+  (check-equal? (hash-ref m 'ordinary-non-completion-batch-runs) 2)
+  (check-equal? (hash-ref m 'zero-gate-exercise-runs) 1))
+

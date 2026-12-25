@@ -26,24 +26,29 @@ Released 2026-12-25.
 - **Direct bounded gate telemetry and corrected metric semantics.** Allowlisted enum/counter/boolean
   events are persisted through the controlled campaign driver, `campaign.json` and
   `pair-report.json` for ON arms only. Refused completion is distinguished from proven premature
-  claims; non-exercise is counted per run; OFF arms are reported `"not-applicable"` and ON-only
-  verification overhead is aggregated without mixing OFF arms. Historical r1–r9 records without
-  telemetry remain `"unavailable"`.
+  claims; runs with zero gate verification exercise are distinguished from runs containing
+  ordinary non-completion tool batches and verified independently per run. Verification attempts
+  and elapsed verification time are aggregated across all applicable evidence events/batches
+  while preserving the final verification result. OFF arms are reported `"not-applicable"` and
+  ON-only aggregates never mix OFF arms. Historical r1–r9 records without telemetry remain
+  `"unavailable"`.
 - **Policy-aware tool-schema projection prototype (default OFF).** When explicitly enabled in an
   offline or controlled configuration, only tools conclusively unavailable under a strict deny-all
   approval policy are omitted from the provider-facing schema list. Approval-requiring tools,
   auto-approved tools and tool-owned-approval `spawn-*` tools are preserved; the registry,
   extension semantics, dynamic capability checks and execution-time authorization are unchanged.
   Interactive/permissive policies project nothing. Measured offline projection: 36 → 7 tools,
-  26,819 → 7,094 serialized wire bytes, 4,931 estimated tokens saved per request (bytes/4
-  estimate, **not** realized provider usage).
+  26,819 → 7,094 serialized per-tool schema bytes (26,856 → 7,102 bytes for the serialized
+  `tools` array; 19,754 fewer bytes on an identical complete request), 4,931 estimated tokens
+  saved per request (bytes/4 estimate, **not** realized provider usage).
 
 ### Verification and Limitations
 
 - No live provider campaign was executed. Offline loopback rehearsals run the 18 paired runs
-  through the production controlled provider, streaming adapter and ledger; every serialized
-  outbound request was verified for exact tool identities and canonical wire bytes under E3.
-- ≥25% input reduction is promising only in Offline estimated projected-surface terms
+  through the production controlled provider, streaming adapter and ledger. At the receiving
+  loopback HTTP endpoint, after production adapter serialization, projection OFF/ON was verified
+  for exact tool identities, serialized schema sizes and complete request sizes on every request.
+- ≥25% input reduction is promising only in offline estimated projected-surface terms
   (≈690,340 estimated tokens across 140 r9 requests, ~73.2% of measured input) and **unmeasured on
   a real model**. ≥15% request reduction (≥21/140) remains **not demonstrated**. CPU savings,
   serialized-byte reductions, estimated tokens and realized provider usage are reported separately.
@@ -77,6 +82,8 @@ Released 2026-12-25.
 - No live provider request, campaign authorization, marker consumption, activation, default or
   permission expansion, capability promotion, publication, tag or release-policy change was made
   by this release candidate. Verify installation with `bin/q --version`.
+
+---
 
 ---
 

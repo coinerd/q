@@ -18,6 +18,8 @@
          gate-verification-overhead
          bash-tool-starts
          defect-label-audit
+         ordinary-non-completion-batch-audit
+         zero-gate-exercise-audit
          premature-claim-audit
          terminal-outcome-observation
          attempt-model-time
@@ -269,11 +271,14 @@
                             "set-task-state completion-claim record"
                             "Premature claim requires a completion claim plus gate decision."))]))))
 
-;; Per-run non-exercise indicator (0/1), not a count of decision events.
-(define (non-exercise-audit run)
+;; Two independent per-run (0/1) indicators, not counts of decision events:
+;; (a) ordinary non-completion tool batches observed while gate is enabled;
+;; (b) zero gate exercise (no verification evidence and no task-complete
+;;     decision), distinct from merely having ordinary tool batches.
+(define (ordinary-non-completion-batch-audit run)
   (if (gate-inapplicable? run)
       (not-applicable-metric "OFF arm: trusted completion gate disabled"
-                             "Non-exercise applicability is ON-only.")
+                             "Ordinary batch applicability is ON-only.")
       (let ([telemetry (hget run 'completion-gate-telemetry '())])
         (if (not (pair? telemetry))
             (unavailable-metric "bounded completion-gate telemetry events"
@@ -284,8 +289,27 @@
                         (equal? (hget e 'task-complete-call? #f) #f)))
                  1 0)
              "directly-measured"
-             "bounded completion-gate telemetry events"
-             "Per-run indicator that the gate was exercised on a non-task-complete tool call.")))))
+             "bounded completion-gate telemetry events:decision"
+             "Per-run indicator of ordinary non-completion tool batches.")))))
+
+(define (zero-gate-exercise-audit run)
+  (if (gate-inapplicable? run)
+      (not-applicable-metric "OFF arm: trusted completion gate disabled"
+                             "Zero-gate-exercise applicability is ON-only.")
+      (let ([telemetry (hget run 'completion-gate-telemetry '())])
+        (if (not (pair? telemetry))
+            (unavailable-metric "bounded completion-gate telemetry events"
+                                "No durable telemetry retained for this run.")
+            (make-metric
+             (if (and (not (for/or ([e (in-list telemetry)])
+                             (equal? (hget e 'name #f) "tool.completion-gate.evidence")))
+                      (not (for/or ([e (in-list telemetry)])
+                             (and (equal? (hget e 'name #f) "tool.completion-gate.decision")
+                                  (equal? (hget e 'task-complete-call? #f) #t)))))
+                 1 0)
+             "directly-measured"
+             "bounded completion-gate telemetry events:evidence+decision"
+             "Per-run indicator of zero gate verification exercise; independent of ordinary tool batches.")))))
 
 (define (terminal-outcome-observation run)
   (make-metric (hget run 'terminal-outcome "unknown")
@@ -335,8 +359,10 @@
           (premature-claim-audit record)
           'refused-completions
           (refused-completion-audit record)
-          'non-exercise
-          (non-exercise-audit record)
+          'ordinary-non-completion-batch
+          (ordinary-non-completion-batch-audit record)
+          'zero-gate-exercise
+          (zero-gate-exercise-audit record)
           'terminal-outcome
           (terminal-outcome-observation record)
           'observed-input
@@ -455,9 +481,14 @@
      (if (equal? (hash-ref (hash-ref on-run 'gate-overhead) 'status) "directly-measured")
          (hash-ref (hash-ref on-run 'gate-overhead) 'value)
          unavailable)
-     'non-exercise-runs
-     (if (equal? (hash-ref (hash-ref on-run 'non-exercise) 'status) "directly-measured")
-         (hash-ref (hash-ref on-run 'non-exercise) 'value)
+     'ordinary-non-completion-batch-runs
+     (if (equal? (hash-ref (hash-ref on-run 'ordinary-non-completion-batch) 'status)
+                 "directly-measured")
+         (hash-ref (hash-ref on-run 'ordinary-non-completion-batch) 'value)
+         unavailable)
+     'zero-gate-exercise-runs
+     (if (equal? (hash-ref (hash-ref on-run 'zero-gate-exercise) 'status) "directly-measured")
+         (hash-ref (hash-ref on-run 'zero-gate-exercise) 'value)
          unavailable)
      'premature-claim-runs
      (if (equal? (hash-ref (hash-ref on-run 'premature-claim) 'status) "directly-measured")
@@ -476,7 +507,8 @@
 
 (define research-metric-keys
   '(gate-attempts gate-exercised-runs
-                  non-exercise-runs
+                  ordinary-non-completion-batch-runs
+                  zero-gate-exercise-runs
                   oracle-unavailable-runs
                   permission-refusal-runs
                   invalid-argument-runs
@@ -490,7 +522,8 @@
 ;; Trusted gate metrics apply only to ON arms.
 (define on-only-research-metric-keys
   '(gate-attempts gate-exercised-runs
-                  non-exercise-runs
+                  ordinary-non-completion-batch-runs
+                  zero-gate-exercise-runs
                   premature-claim-runs
                   refused-completions
                   verification-overhead))
@@ -543,7 +576,8 @@
                                        (hget (default-defect-labels)
                                              (hget rec 'workload #f)
                                              #f))))
-  (define non-ex (map non-exercise-audit gate-recs))
+  (define non-ex (map ordinary-non-completion-batch-audit gate-recs))
+  (define zero-ex (map zero-gate-exercise-audit gate-recs))
   (define on-only-value
     (lambda (metrics reducer)
       (cond [(and armed? (null? gate-recs)) #f]
@@ -554,8 +588,10 @@
             (on-only-value gate-at sum-measured)
             'gate-exercised-runs
             (on-only-value gate-ex count-true)
-            'non-exercise-runs
+            'ordinary-non-completion-batch-runs
             (on-only-value non-ex sum-measured)
+            'zero-gate-exercise-runs
+            (on-only-value zero-ex sum-measured)
             'oracle-unavailable-runs
             (count (lambda (rec) (equal? (code-of rec) "oracle-unavailable")) recs)
             'permission-refusal-runs
