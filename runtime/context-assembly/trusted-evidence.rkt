@@ -25,6 +25,7 @@
          (only-in "../goal/goal-state.rkt"
                   check-result?
                   check-result-exit-code
+                  check-result-elapsed-ms
                   check-result-timed-out?)
          (only-in "../goal/workspace-revision.rkt" current-repo-base-sha current-working-tree-hash)
          (only-in "completion-verification.rkt"
@@ -194,7 +195,11 @@
                                   #:attempts attempts
                                   #:result result
                                   #:base-sha base-sha
-                                  #:tree-hash tree-hash)
+                                  #:tree-hash tree-hash
+                                  #:preflight-reason [preflight-reason #f]
+                                  #:verification-ms [verification-ms #f]
+                                  #:checks-count [checks-count 0]
+                                  #:timed-out-checks [timed-out-checks 0])
   (hash 'evidence-id
         (generate-id)
         'result
@@ -216,7 +221,15 @@
         'captured-at
         (now-epoch-ms)
         'attempts
-        attempts))
+        attempts
+        'preflight-reason
+        preflight-reason
+        'verification-ms
+        verification-ms
+        'checks-count
+        checks-count
+        'timed-out-checks
+        timed-out-checks))
 
 ;; Produce and store trusted completion evidence. Returns the evidence hash
 ;; (or #f when the feature is off). All fail-closed preconditions — attempt
@@ -260,13 +273,30 @@
          [preflight-result 'unavailable]
          [(or (not crs) (null? crs)) 'unavailable]
          [else (checks->result crs)]))
+     ;; v1.03.12 P1 (T2): duration is the sum of per-check elapsed ms already
+     ;; captured by the shared goal-flow check runner; never shell usage.
+     (define cr-list (if (list? crs) crs '()))
+     (define verification-ms
+       (for/sum ([r (in-list cr-list)]
+                 #:when (and (check-result? r)
+                             (exact-nonnegative-integer? (check-result-elapsed-ms r))))
+         (check-result-elapsed-ms r)))
+     (define checks-count (length cr-list))
+     (define timed-out-checks
+       (for/sum ([r (in-list cr-list)]
+                 #:when (and (check-result? r) (check-result-timed-out? r)))
+         1))
      (define ev
        (make-completion-evidence #:checks checks
                                  #:cfg cfg
                                  #:attempts attempts
                                  #:result result
                                  #:base-sha base-sha
-                                 #:tree-hash tree-hash))
+                                 #:tree-hash tree-hash
+                                 #:preflight-reason preflight-result
+                                 #:verification-ms verification-ms
+                                 #:checks-count checks-count
+                                 #:timed-out-checks timed-out-checks))
      (current-trusted-completion-evidence ev)
      (define log-path (current-completion-evidence-log-path))
      (when (and log-path (path-string? log-path))

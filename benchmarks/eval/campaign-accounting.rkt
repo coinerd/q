@@ -49,8 +49,8 @@
          usage-pair
          current-live-authorization
          current-campaign-limits
-         current-campaign-record-hook
          current-campaign-settlement-hook
+         attempt-model-time
          current-campaign-monotonic-ms
          current-campaign-wall-ms
          current-campaign-timeout-hook
@@ -149,9 +149,16 @@
                     (unless (hash? v)
                       (error 'campaign "invalid campaign limits"))
                     v)))
-;; Test seam: invoked before a durable record with a mutate! procedure. Used
-;; only to prove interrupted-settlement behavior; production never binds it.
-(define current-campaign-record-hook (make-parameter #f))
+;; Single authoritative model-time summation over attempt rows; used by the
+;; driver ceilings/quota and the offline evaluator (v1.03.12 P1 C1).
+(define (attempt-model-time attempts)
+  (for/sum ([row (in-list (if (list? attempts) attempts '()))])
+    (define a (hash-ref row 'start-ms #f))
+    (define b (hash-ref row 'end-ms #f))
+    (if (and (integer? a) (integer? b) (>= b a))
+        (- b a)
+        0)))
+
 ;; Test seam for interrupted settlement: invoked inside the failure handler
 ;; before the forced durable record. Production never binds it.
 (define current-campaign-settlement-hook (make-parameter #f))
@@ -922,9 +929,6 @@
                      [stage #f]
                      #:force? [force? #f]
                      #:diagnostic-class [diagnostic-class #f])
-      (define hook (current-campaign-record-hook))
-      (when (and (not force?) (procedure? hook))
-        (hook (lambda (change) (transition! root change))))
       (transition!
        root
        (lambda (s)

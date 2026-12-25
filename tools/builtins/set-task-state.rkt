@@ -41,9 +41,14 @@
                   classify-completion-verification
                   binding-complete?
                   classify-bound-completion-verification)
+         (only-in "../../runtime/context-assembly/completion-verification.rkt"
+                  verification-budget-exhausted?)
          ;; v1.03.11 W2 (#10366): runtime-owned expected binding.
          (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
-                  verification-expected-binding))
+                  verification-expected-binding)
+         ;; v1.03.12 P1 (T1): bounded/redacted gate decision telemetry.
+         (only-in "../../runtime/context-assembly/completion-gate-telemetry.rkt"
+                  make-completion-gate-event))
 
 ;; State name → singleton mapping
 (define state-lookup
@@ -78,6 +83,15 @@
           task-revisit
           'force-transition
           task-force-transition))
+
+;; Bounded gate telemetry: emitted only when the opt-in gate is enabled and
+;; the call is a completion event. Feature-off behavior stays byte-identical.
+(define (emit-gate-telemetry! ev-pub name fields)
+  (when ev-pub
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log-warning "set-task-state: gate telemetry failed: ~a"
+                                              (exn-message e)))])
+      (ev-pub name (make-completion-gate-event name fields)))))
 
 ;; --------------------------------------------------
 ;; Handler function
@@ -136,6 +150,21 @@
     [else
      (define target-state (hash-ref state-lookup state-sym #f))
      (define event (hash-ref event-lookup event-sym #f))
+     (define ev-pub (and exec-ctx (exec-context-event-publisher exec-ctx)))
+     (define gate-fields
+       (hasheq 'task-complete #t
+               'completion-status completion-status
+               'evidence-present? (if trusted-evidence #t #f)
+               'binding-complete? (if (and trusted-evidence
+                                           (binding-complete? trusted-evidence))
+                                      #t
+                                      #f)
+               'attempts (if (exact-nonnegative-integer? verification-attempts)
+                             verification-attempts
+                             0)
+               'budget-exhausted? (if (verification-budget-exhausted? verification-attempts)
+                                      #t
+                                      #f)))
      (cond
        [(not target-state)
         (make-error-result (format "Unknown state: ~a. Valid: ~a" state-name (task-states-list)))]
@@ -149,15 +178,21 @@
        [(and completion-event?
              (current-completion-verification-enabled)
              (not (eq? completion-status 'independently-verified)))
+        (emit-gate-telemetry! ev-pub
+                              "tool.completion-gate.refused"
+                              (hash-set gate-fields 'admitted? #f))
         (make-error-result (format "Completion requires independent verification: ~a"
                                    completion-status))]
        [else
+        (when (and completion-event? (current-completion-verification-enabled))
+          (emit-gate-telemetry! ev-pub
+                                "tool.completion-gate.admitted"
+                                (hash-set gate-fields 'admitted? #t)))
         ;; v0.76.7 C3: Emit event for session layer to consume
         ;; v0.76.8 I2: Guard event emission against failures
         (with-handlers ([exn:fail? (lambda (e)
                                      (log-warning "set-task-state: event emission failed: ~a"
                                                   (exn-message e)))])
-          (define ev-pub (and exec-ctx (exec-context-event-publisher exec-ctx)))
           (when ev-pub
             (define base-payload
               (hasheq 'target-state

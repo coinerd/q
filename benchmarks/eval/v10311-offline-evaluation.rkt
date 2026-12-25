@@ -5,7 +5,10 @@
 ;; It does not trust W16 summary metrics as behavioral evidence: metrics with no durable
 ;; trusted-completion record are reported as unavailable, not as zero or false.
 
-(require racket/list)
+(require racket/list
+         (only-in "../../runtime/context-assembly/completion-gate-telemetry.rkt"
+                  completion-gate-claims)
+         (only-in "campaign-accounting.rkt" attempt-model-time))
 
 (provide schedule-arms
          verify-schedule
@@ -20,7 +23,10 @@
          attempt-model-time
          run-evaluation
          paired-evaluation
-         default-defect-labels)
+         default-defect-labels
+         research-metric-keys
+         research-metrics-from-records
+         aggregate-research-metrics)
 
 (define unavailable "unavailable")
 
@@ -188,12 +194,18 @@
   (define claim
     (or (hget run 'completion-claim #f)
         (hget run 'tool-completion-claim #f)
-        (hget run 'tool.set-task-state.completed #f)))
+        (hget run 'tool.set-task-state.completed #f)
+        (completion-gate-claims (hget run 'completion-gate-telemetry '()))))
   (cond
     [(not (hash? claim))
      (unavailable-metric "set-task-state completion-claim record"
                          "Terminal outcome alone cannot identify an ungated completion claim."
                          0)]
+    [(integer? (hget claim 'premature-claims #f))
+     (make-metric (> (hget claim 'premature-claims 0) 0)
+                  "directly-measured"
+                  "bounded completion-gate telemetry events"
+                  "Direct count of refused task-complete claims in durable telemetry.")]
     [else
      (define status (or (hget claim 'status #f) (hget claim 'claim-status #f)))
      (define result (or (hget claim 'verification-result #f) (hget claim 'gate-result #f)))
@@ -211,9 +223,6 @@
                "directly-measured"
                "terminal-outcome"
                "Observed terminal classification; not a completion-claim measurement."))
-
-(define (attempt-model-time attempts)
-  (for/sum ([a (in-list attempts)]) (- (hget a 'end-ms 0) (hget a 'start-ms 0))))
 
 (define (default-defect-labels)
   (hasheq 'test-fix "test-fix-defect"))
@@ -379,3 +388,147 @@
          (+ (hash-ref (hash-ref on-run 'gate-overhead) 'value)
             (hash-ref (hash-ref off-run 'gate-overhead) 'value))
          unavailable))))
+
+;; ---------------------------------------------------------------------------
+;; Single authoritative research-metric pipeline (v1.03.12 P1 C2).
+;; All values derived from the readers above; historical r1-r9 records retain
+;; "unavailable" for trusted-gate metrics and are never backfilled.
+;; ---------------------------------------------------------------------------
+
+(define research-metric-keys
+  '(gate-attempts gate-exercised-runs
+                  non-exercise-runs
+                  oracle-unavailable-runs
+                  permission-refusal-runs
+                  invalid-argument-runs
+                  observer-failure-runs
+                  premature-claim-runs
+                  defect-label-mismatch-runs
+                  recovery-success-runs
+                  verification-overhead))
+
+(define stage-keys
+  '(attempted committed
+              executed
+              completed
+              denied
+              rejected
+              observer-failures
+              failed-execution
+              non-committed))
+
+(define (merge-stage-counts a b)
+  (for/fold ([h (if (hash? a) a (hasheq))])
+            ([(k v) (in-hash (if (hash? b) b (hasheq)))]
+             #:when (memq k stage-keys))
+    (hash-update h k (lambda (old) (+ old v)) 0)))
+
+(define (all-measured? metrics)
+  (andmap (lambda (m)
+            (equal? (hash-ref m 'status) "directly-measured"))
+          metrics))
+
+(define (sum-measured metrics)
+  (for/sum ([m (in-list metrics)]) (hash-ref m 'value)))
+
+(define (count-true metrics)
+  (for/sum ([m (in-list metrics)] #:when (hash-ref m 'value)) 1))
+
+(define (code-of rec)
+  (hget (hget rec 'evidence-diagnostic (hasheq)) 'code "clean"))
+
+(define (decision-non-exercise-count rec)
+  (define telemetry (hget rec 'completion-gate-telemetry '()))
+  (and (pair? telemetry)
+       (for/sum ([e (in-list telemetry)]
+                 #:when (and (equal? (hget e 'name #f)
+                                     "tool.completion-gate.decision")
+                             (equal? (hget e 'task-complete-call? #f) #f)))
+         1)))
+
+(define (research-metrics-from-records records)
+  (define recs (if (list? records) records '()))
+  (define gate-ex (map trusted-gate-exercise recs))
+  (define gate-at (map trusted-gate-attempts recs))
+  (define overhead (map gate-verification-overhead recs))
+  (define claims (map premature-claim-audit recs))
+  (define labels (for/list ([rec (in-list recs)])
+                   (defect-label-audit rec
+                                       (hget (default-defect-labels)
+                                             (hget rec 'workload #f)
+                                             #f))))
+  (define non-ex (map decision-non-exercise-count recs))
+  (define metric-values
+    (hasheq 'gate-attempts
+            (if (all-measured? gate-at) (sum-measured gate-at) unavailable)
+            'gate-exercised-runs
+            (if (all-measured? gate-ex) (count-true gate-ex) unavailable)
+            'non-exercise-runs
+            (if (andmap number? non-ex) (apply + non-ex) unavailable)
+            'oracle-unavailable-runs
+            (count (lambda (rec) (equal? (code-of rec) "oracle-unavailable")) recs)
+            'permission-refusal-runs
+            (count (lambda (rec)
+                     (member (code-of rec) '("permission-refusal" "blocked-operation")))
+                   recs)
+            'invalid-argument-runs
+            (count (lambda (rec) (equal? (code-of rec) "invalid-arguments")) recs)
+            'observer-failure-runs
+            (count (lambda (rec) (equal? (code-of rec) "observer-failure")) recs)
+            'premature-claim-runs
+            (if (all-measured? claims) (count-true claims) unavailable)
+            'defect-label-mismatch-runs
+            (for/sum ([m (in-list labels)])
+              (hget (hash-ref m 'value) 'mismatches 0))
+            'recovery-success-runs
+            (count (lambda (rec) (hget rec 'recovery-success? #f)) recs)
+            'verification-overhead
+            (if (all-measured? overhead) (sum-measured overhead) unavailable)))
+  (define statuses
+    (for/hasheq ([k (in-list research-metric-keys)])
+      (values k (if (equal? (hash-ref metric-values k) unavailable)
+                    "unavailable"
+                    "directly-measured"))))
+  (hash-set* metric-values
+             'research-metric-statuses
+             statuses
+             'operation-stages
+             (for/fold ([h (hasheq)]) ([rec (in-list recs)])
+               (merge-stage-counts h (hget rec 'operation-stages (hasheq))))))
+
+(define (aggregate-research-metrics pairs complete-pairs incomplete-pairs)
+  (define keys (append research-metric-keys '(operation-stages)))
+  (define-values (folded statuses)
+    (for/fold ([h (hasheq)]
+               [statuses (hasheq)])
+              ([p (in-list pairs)])
+      (for/fold ([h h]
+                 [statuses statuses])
+                ([k (in-list keys)])
+        (cond
+          [(eq? k 'operation-stages)
+           (values (hash-update h k
+                                (lambda (old)
+                                  (merge-stage-counts old (hget p k (hasheq))))
+                                (hasheq))
+                   statuses)]
+          [else
+           (define v (hget p k unavailable))
+           (define s (hget (hget p 'research-metric-statuses (hasheq)) k
+                           (if (equal? v unavailable) "unavailable" "directly-measured")))
+           (cond
+             [(or (equal? s "unavailable")
+                  (equal? v unavailable)
+                  (equal? (hash-ref statuses k #f) "unavailable"))
+              (values (hash-set h k unavailable)
+                      (hash-set statuses k "unavailable"))]
+             [else
+              (values (hash-update h k (lambda (old) (+ old v)) 0)
+                      (hash-set statuses k "directly-measured"))])]))))
+  (hash-set* folded
+             'research-metric-statuses
+             statuses
+             'complete-pairs
+             complete-pairs
+             'incomplete-pairs
+             incomplete-pairs))

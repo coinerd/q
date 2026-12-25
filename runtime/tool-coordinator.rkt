@@ -42,6 +42,9 @@
                   call-with-completion-evidence-context
                   produce-completion-evidence!
                   clear-completion-evidence!)
+         ;; v1.03.12 P1 (T2/T3): bounded/redacted gate decision telemetry.
+         (only-in "context-assembly/completion-gate-telemetry.rkt"
+                  make-completion-gate-event)
          (only-in "../util/content/content-parts.rkt" make-tool-result-part tool-call-part?)
          (only-in "../util/event/event.rkt" make-event)
          ;; Pure extraction utilities (moved to util/tool/tool-extract.rkt)
@@ -345,15 +348,49 @@
   ;; metadata snapshot below. The producer no-ops unless the runtime record
   ;; explicitly enables the gate; any check failure is fail-closed.
   (define gate-runtime (current-completion-verification-runtime))
-  (when (and (eq? (and (hash? gate-runtime) (hash-ref gate-runtime 'enabled? #f)) #t)
-             dispatch-claimed?
-             reg
-             (ormap task-complete-tool-call? tool-calls-to-run))
+  (define gate-enabled?
+    (eq? (and (hash? gate-runtime) (hash-ref gate-runtime 'enabled? #f)) #t))
+  (define task-complete-call? (ormap task-complete-tool-call? tool-calls-to-run))
+  (define (emit-gate-event! name fields)
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log-warning "completion gate telemetry failed: ~a"
+                                              (exn-message e)))])
+      (emit-session-event! bus session-id name (make-completion-gate-event name fields))))
+  (when (and gate-enabled? dispatch-claimed? reg task-complete-call?)
     (with-handlers ([exn:fail? (lambda (e)
                                  (log-warning "completion evidence production failed: ~a"
                                               (exn-message e))
                                  (clear-completion-evidence!))])
-      (produce-completion-evidence!)))
+      (define ev (produce-completion-evidence!))
+      (emit-gate-event!
+       "tool.completion-gate.evidence"
+       (hasheq 'result
+               (hash-ref ev 'result #f)
+               'preflight-reason
+               (hash-ref ev 'preflight-reason #f)
+               'verification-ms
+               (hash-ref ev 'verification-ms 0)
+               'checks-count
+               (hash-ref ev 'checks-count 0)
+               'timed-out-checks
+               (hash-ref ev 'timed-out-checks 0)
+               'attempts
+               (hash-ref ev 'attempts 0)))
+      (emit-gate-event!
+       "tool.completion-gate.decision"
+       (hasheq 'gate-enabled? #t
+               'task-complete-call? #t
+               'evidence-produced? (if ev #t #f)
+               'preflight-reason? (hash-ref ev 'preflight-reason #f)))))
+  ;; Feature-off emits no telemetry; gate-ON batches without a task-complete
+  ;; call directly measure non-exercise instead of inferring it from checks.
+  (when (and gate-enabled? (not (and dispatch-claimed? reg task-complete-call?)))
+    (emit-gate-event!
+     "tool.completion-gate.decision"
+     (hasheq 'gate-enabled? #t
+             'task-complete-call? #f
+             'evidence-produced? #f
+             'preflight-reason? #f)))
   (define sched-result
     (cond
       [(or (not dispatch-claimed?) (not reg)) (scheduler-result '() (hasheq))]

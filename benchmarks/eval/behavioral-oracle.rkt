@@ -10,7 +10,8 @@
          (only-in "../../sandbox/evaluator.rkt" current-sandbox-memory-limit))
 (provide behavioral-results
          behavior-prompt
-         test-fix-original-test-expected)
+         test-fix-original-test-expected
+         interface-notes-expected)
 
 (define (behavior-prompt task)
   (case task

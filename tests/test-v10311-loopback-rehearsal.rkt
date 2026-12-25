@@ -71,7 +71,17 @@
     (define totals (hash-ref pair 'totals))
     (check-equal? (hash-ref totals 'unresolved) 0)
     (check-equal? (hash-ref totals 'physical-requests) (hash-ref totals 'completed-streams))
-    (check-false (hash-ref totals 'spend-usd))))
+    (check-false (hash-ref totals 'spend-usd)))
+  ;; v1.03.12 P1 (B3): single authoritative metric pipeline with status tags.
+  ;; The loopback fixture has no trusted gate runtime, so gate metrics stay
+  ;; unavailable rather than being substituted with oracle/Bash counts.
+  (define metrics (hash-ref report 'research-metrics))
+  (define statuses (hash-ref metrics 'research-metric-statuses))
+  (for ([k '(gate-attempts gate-exercised-runs premature-claim-runs
+             verification-overhead non-exercise-runs)])
+    (check-equal? (hash-ref statuses k) "unavailable")
+    (check-equal? (hash-ref metrics k) "unavailable"))
+  (check-true (hash? (hash-ref metrics 'operation-stages))))
 
 (test-case "rehearsal endpoint cannot be used without simulated mode"
   (check-exn exn:fail?
