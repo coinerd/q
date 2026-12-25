@@ -1,0 +1,208 @@
+{
+ "acceptance-criteria-sha256": "16546d278c22f44deecd0080ebc67b119393d2f3157623cbb7176e6cf1764427",
+ "baseline": "02d3894fdeab15418c32b5c97e4258872ed61ed7",
+ "checks": {
+  "gate-honesty": "G1-G34, ADR-0015 #:opaque, #10270, W13 resilience, W14 strict accounting, W15 ceilings/continuation, W16 diagnostics and W17 ABSTAIN preserved; frozen thresholds, sandbox/approval boundaries, combine-with-original=false and all v1.activation.* defaults unchanged; no incremental effectiveness or activation claim.",
+  "review": "Independent exact-head reviews APPROVED across PRs #10369-#10396; protected CI clean at each merged head with merge trees identical to reviewed trees; W17 PR #10396 18/18 completed, 0 failed, squashed as fd6a9b48304f; post-merge tree identity a0c20a933ced42be2f843e83dcc41c8607a07173 confirmed."
+ },
+ "implementation": [
+  {
+   "conclusion": "success",
+   "merge": "339e1a60fdf0b7d97e1563f641c7f353fbc88618",
+   "pr": 10369,
+   "pr-ci": "18/18 completed, 0 failed; merge tree identical to reviewed tree",
+   "reviewed": "1f27296a1e5cf2cf69951391290e128b8cfb0d44"
+  },
+  {
+   "conclusion": "success",
+   "merge": "324d70783ebde2a1c02f3e537fb6d40b50dd8379",
+   "pr": 10373,
+   "pr-ci": "clean protected CI; exact-head APPROVED; pre-consumption only",
+   "reviewed": "8585cc4a"
+  },
+  {
+   "conclusion": "success",
+   "merge": "fe58e3245fb3598567ef76df97ad73c908819f74",
+   "pr": 10376,
+   "pr-ci": "19/19 completed, 0 failed; exact-head APPROVED",
+   "reviewed": "fe58e3245fb3598567ef76df97ad73c908819f74"
+  },
+  {
+   "conclusion": "success",
+   "merge": "9bf99f6abd01bd25e207c25110b41d9d4a792b1d",
+   "pr": 10380,
+   "pr-ci": "19/19 completed, 0 failed; exact-head APPROVED",
+   "reviewed": "9bf99f6abd01bd25e207c25110b41d9d4a792b1d"
+  },
+  {
+   "conclusion": "success",
+   "merge": "fed1f39a3e0723ff7889dfdc2d4320681c31fb8b",
+   "pr": 10383,
+   "pr-ci": "18/18 completed, 0 failed; merge tree identical to reviewed tree",
+   "reviewed": "1f27296a1e5cf2cf69951391290e128b8cfb0d44"
+  },
+  {
+   "conclusion": "success",
+   "merge": "8ad854d6712add5ec86a14c90b280e39e5b0b6df",
+   "pr": 10385,
+   "pr-ci": "18/18 completed, 0 failed; exact-head APPROVED",
+   "reviewed": "fed1f39a3e0723ff7889dfdc2d4320681c31fb8b"
+  },
+  {
+   "conclusion": "success",
+   "merge": "2574ca52bc9ffa83ca45071ed3ca950e0d5f065e",
+   "pr": 10388,
+   "pr-ci": "19/19 completed, 0 failed; merge tree identical to reviewed tree",
+   "reviewed": "813734cf6c11bffdde45c2f3f049060c4e5f886c"
+  },
+  {
+   "conclusion": "success",
+   "merge": "f00c40bc1f8ffb866f5eb2259905c74c24da6afe",
+   "pr": 10390,
+   "pr-ci": "18/18 completed, 0 failed; exact-head APPROVED",
+   "reviewed": "2574ca52bc9ffa83ca45071ed3ca950e0d5f065e"
+  },
+  {
+   "conclusion": "success",
+   "merge": "c4b9d179a3be103743ae94a36dc250d47cc989fc",
+   "pr": 10392,
+   "pr-ci": "18/18 completed, 0 failed; merge tree identical to reviewed tree",
+   "reviewed": "f98b151e49dadef997c30df2cb1d63ee7c437fbc"
+  },
+  {
+   "conclusion": "success",
+   "merge": "c384f4fb0d681b159b7a1dc755c40d10035f0919",
+   "pr": 10394,
+   "pr-ci": "18/18 completed, 0 failed; exact-head APPROVED",
+   "reviewed": "25dd60ade790e18e9ed0cae8e8230355d4dcdb8b"
+  },
+  {
+   "conclusion": "success",
+   "merge": "fd6a9b48304f2f742529b7091665a9c66678b25a",
+   "pr": 10396,
+   "pr-ci": "18/18 completed, 0 failed; derived-only head 9e07b4ab5 also APPROVED",
+   "reviewed": "00065ac6aa4b6d4afcaeeeccc91a5e9729573029"
+  }
+ ],
+ "milestone": 928,
+ "plan": "695cd007042a17c9863e76341b145ac1735a931ffbe5f59cfa8bf8c023c879e9",
+ "plan-file": ".planning/PLAN-V1.03.11.md (workspace, repo-external)",
+ "recorded-head": "fd6a9b48304f2f742529b7091665a9c66678b25a",
+ "schema": "artifact-provenance-matrix/1",
+ "validation-sha256": "681dd99e7b840dae8fe5cc105b028bd14841e98e98497c57cbaa7b54d6684432",
+ "version": "1.03.11",
+ "waves": [
+  {
+   "disposition": "Single verification authority and evidence binding schema; trusted-exit evidence only, opt-in completion verification disabled by default.",
+   "issue": 10365,
+   "prs": [
+    10369
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Runtime-owned trusted evidence producer and bounded gate integration; malformed metadata fails closed; no default activation.",
+   "issue": 10366,
+   "prs": [
+    10369
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Offline trustworthy-completion controls in coding evaluation with independent behavioral oracles and negative controls; no model-effectiveness claim.",
+   "issue": 10367,
+   "prs": [
+    10369
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Qualification and frozen-threshold regression; production producer caller and authorized live driver prerequisites verified before any D2 consumption.",
+   "issue": 10368,
+   "prs": [
+    10369
+   ],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Pre-consumption reconciliation fields derived from campaign totals; stopped before any provider request.",
+   "issue": 10370,
+   "prs": [
+    10373
+   ],
+   "wave": "W5"
+  },
+  {
+   "disposition": "Live settings bound from manifest thinking/effort; stopped before any provider request on the resealed rerun.",
+   "issue": 10375,
+   "prs": [
+    10376
+   ],
+   "wave": "W6"
+  },
+  {
+   "disposition": "Zero USD spend ceiling removed while hard token/request/time ceilings remain; no monetary calculation and no paid fallback.",
+   "issue": 10377,
+   "prs": [
+    10380
+   ],
+   "wave": "W7"
+  },
+  {
+   "disposition": "Comprehensive live-path qualification; corrected driver, generated artifacts and wait-audit; exact-head APPROVED before merge.",
+   "issue": 10382,
+   "prs": [
+    10383
+   ],
+   "wave": "W8"
+  },
+  {
+   "disposition": "Indexed multi-tool streaming compatibility for controlled-campaign streams; no production activation or default change.",
+   "issue": 10384,
+   "prs": [
+    10385
+   ],
+   "wave": "W9"
+  },
+  {
+   "disposition": "Typed transport diagnostics and resilient campaign execution; offline rehearsal and fail-closed identity/authorization boundaries.",
+   "issue": 10387,
+   "prs": [
+    10388
+   ],
+   "wave": "W10"
+  },
+  {
+   "disposition": "Strict admission/accounting repair; serialized-byte admission authoritative, local rejections explicit, r7 local cause confirmed without relaunch.",
+   "issue": 10389,
+   "prs": [
+    10390
+   ],
+   "wave": "W11"
+  },
+  {
+   "disposition": "Revised ceilings (150000/15/60000 per run, unchanged cumulative), explicit 3333 output cap, per-run exhaustion continuation policy; r8 single-use only.",
+   "issue": 10391,
+   "prs": [
+    10392
+   ],
+   "wave": "W12"
+  },
+  {
+   "disposition": "Evidence-integrity diagnostics, redacted bounded observer and operation-stage metrics; r9 sealed records reviewed and consumed once.",
+   "issue": 10393,
+   "prs": [
+    10394
+   ],
+   "wave": "W13"
+  },
+  {
+   "disposition": "Offline corrected D2 evaluation: nine verified paired ties, ABSTAIN on incremental effectiveness, unavailable trusted-gate metrics retained honestly; r8/r9 immutable.",
+   "issue": 10395,
+   "prs": [
+    10396
+   ],
+   "wave": "W14"
+  }
+ ]
+}

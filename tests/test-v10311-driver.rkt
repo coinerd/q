@@ -1,6 +1,6 @@
 #lang racket
 
-;; v1.03.11 W6 driver qualification. The live campaign path is never taken:
+;; W6 driver qualification. The live campaign path is never taken:
 ;; every test uses the deterministic fixture and a non-consuming rehearsal.
 
 (require json

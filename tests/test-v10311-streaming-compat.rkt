@@ -1,6 +1,6 @@
 #lang racket
 
-;; tests/test-v10311-streaming-compat.rkt — v1.03.11 W12
+;; tests/test-v10311-streaming-compat.rkt — W12 streaming-compatibility qualification
 ;;
 ;; Offline qualification of indexed multi-tool streaming compatibility:
 ;; single/multiple calls per frame, fragmented and interleaved arguments,

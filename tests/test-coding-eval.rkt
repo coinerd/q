@@ -757,7 +757,7 @@
                            (check-false (subgoal-ok? results 'test-fix-test-file-preserved)))))))
 
 ;; ------------------------------------------------------------
-;; v1.03.11 W3 (#10367): trustworthy-completion controls
+;; W3 (#10367): trustworthy-completion controls
 ;; ------------------------------------------------------------
 ;; Exercise the single production authority end-to-end:
 ;; real check exit codes -> trusted record -> bound classification.

@@ -1,6 +1,6 @@
 #lang racket
 
-;; v1.03.11 W13: deterministic diagnosis, bounded redacted diagnostics and
+;; W13: deterministic diagnosis, bounded redacted diagnostics and
 ;; resilient 18-run offline rehearsals with early/intermediate/late isolated
 ;; transport failures. No credential, remote endpoint or live authorization is
 ;; used.

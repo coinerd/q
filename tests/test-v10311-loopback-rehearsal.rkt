@@ -1,6 +1,6 @@
 #lang racket
 
-;; v1.03.11 W11: all 18 paired runs through the production driver against a
+;; W11: all 18 paired runs through the production driver against a
 ;; realistic loopback streaming peer. No credential, remote endpoint, or live
 ;; authorization is consumed.
 

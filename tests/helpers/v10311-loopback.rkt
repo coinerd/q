@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; tests/helpers/v10311-loopback.rkt — v1.03.11 W11
+;; tests/helpers/v10311-loopback.rkt — W11 loopback peer
 ;;
 ;; A deterministic loopback peer for the PRODUCTION controlled provider path.
 ;; It speaks the OpenAI-compatible streaming wire protocol, echoes the strict

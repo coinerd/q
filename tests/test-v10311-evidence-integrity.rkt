@@ -5,7 +5,7 @@
 
 #lang racket
 
-;; v1.03.11 W16: failing-first evidence-integrity qualification.
+;; W16: failing-first evidence-integrity qualification.
 ;; Every acceptance predicate must have an individually identifiable, bounded,
 ;; redacted diagnostic. Legitimate observations are not generic failures.
 
@@ -57,7 +57,7 @@
       (simplify-path (build-path here ".."))))
 
 (define evidence-integrity-tests
-  (test-suite "v1.03.11 W16 evidence integrity"
+  (test-suite "W16 evidence integrity"
 
     (test-case "clean evidence has no diagnostic"
       (check-false (diag-code clean-economy)))
