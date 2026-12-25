@@ -65,13 +65,17 @@
 ;; DENIES by default.  A dangerous tool that reaches the approval
 ;; branch is blocked unless the caller explicitly supplies an
 ;; approving callback (e.g. interactive TUI broker or --auto-approve).
+;; Canonical deny-all callback identity. Used only by E3's conservative
+;; projection analysis to identify policies with no possible approval path.
+(define (deny-all-approval-callback tool-name args) #f)
+
 (define (make-default-permission-config #:auto-approved [auto-approved #f]
                                         #:needs-approval [needs-approval #f]
                                         #:callback [callback #f]
                                         #:policy-mode [mode 'strict])
   (permission-config (or auto-approved auto-approved-tool-names)
                      (or needs-approval needs-approval-tool-names)
-                     (or callback (lambda (tool-name args) #f)) ; W2: deny-by-default
+                     (or callback deny-all-approval-callback) ; W2: deny-by-default
                      (if (memq mode '(strict permissive)) mode 'strict)))
 
 ;; make-strict-permission-config — the hard-deny config.
@@ -81,7 +85,7 @@
 ;; It never auto-approves a dangerous tool and never returns #f/'skip.
 ;; Safe (read-only) tools bypass the gate entirely via classification.
 (define (make-strict-permission-config)
-  (make-default-permission-config #:callback (lambda (tool-name args) #f)))
+  (make-default-permission-config #:callback deny-all-approval-callback))
 
 ;; make-permissive-permission-config — explicit opt-in for dangerous tools.
 ;;
@@ -228,6 +232,30 @@
 ;; Predicate — does this tool call require approval?
 ;; ============================================================
 
+;; v1.03.12 E3: true only for the canonical hard-deny callback with strict
+;; policy. Interactive/permissive/custom callbacks always return #f, so
+;; approval-requiring tools are never classified as conclusively unavailable.
+(define (permission-config-deny-all-approvals? config)
+  (and (eq? (permission-config-policy-mode config) 'strict)
+       (eq? (permission-config-approval-callback config)
+            deny-all-approval-callback)))
+
+;; Names conclusively unavailable under a hard-deny strict policy: registered
+;; tools outside auto-approved, needs-approval AND tool-owned-approval sets.
+;; tool-owned-approval tools (spawn-*) retain their own approval lifecycle and
+;; must never be dropped from the advertised surface. This is a conservative
+;; upper bound — execution-time authorization still applies independently.
+(define (conclusively-unavailable-tool-names config registered-names)
+  (if (not (permission-config-deny-all-approvals? config))
+      (set)
+      (for/set ([name (in-list registered-names)]
+                #:when (and (not (set-member? (permission-config-auto-approved-tools config)
+                                              name))
+                            (not (set-member? (permission-config-needs-approval-tools config)
+                                              name))
+                            (not (set-member? tool-owned-approval-tool-names name))))
+        name)))
+
 (define (tool-needs-approval? config tool-name)
   (cond
     ;; Spawn tools still require authorization, but their implementation owns
@@ -275,4 +303,6 @@
                                               #:policy-mode (or/c 'strict 'permissive))
                              permission-config?)])
          tool-needs-approval?
+         permission-config-deny-all-approvals?
+         conclusively-unavailable-tool-names
          request-approval)

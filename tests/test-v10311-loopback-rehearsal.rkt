@@ -13,7 +13,19 @@
                   run-v10311-campaign!
                   current-v10311-clock
                   current-v10311-ancestry-check)
-         (only-in "../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook))
+         (only-in "../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook)
+         (only-in "../runtime/worker-tool-advertisement.rkt"
+                  current-policy-tool-projection-enabled
+                  current-conclusively-unavailable-tools
+                  current-provider-tool-surface-log)
+         (only-in "../benchmarks/eval/v10312-schema-bench.rkt"
+                  controlled-permission-config)
+         (only-in "../tools/registry.rkt" make-tool-registry list-tools-jsexpr)
+         (only-in "../tools/registry-defaults.rkt" register-default-tools!)
+         (only-in "../tools/permission-gate.rkt" conclusively-unavailable-tool-names))
+
+(define (schema-name s)
+  (hash-ref (hash-ref s 'function s) 'name "unknown"))
 
 (define-runtime-path fixture-dir "fixtures/v10311-campaign")
 (define manifest-path (build-path fixture-dir "MANIFEST.json"))
@@ -82,6 +94,48 @@
     (check-equal? (hash-ref statuses k) "unavailable")
     (check-equal? (hash-ref metrics k) "unavailable"))
   (check-true (hash? (hash-ref metrics 'operation-stages))))
+
+(test-case "policy-aware projected tool surface runs the 18-run loopback rehearsal identically"
+  (define root (fresh-path "ws-proj"))
+  (make-directory* root)
+  (define consumption (fresh-path "consume-proj.json"))
+  (define count (box 0))
+  (define ids (box '()))
+  (define surface-log (box '()))
+  (define reg (make-tool-registry))
+  (register-default-tools! reg)
+  (define unavailable
+    (conclusively-unavailable-tool-names
+     (controlled-permission-config)
+     (map schema-name (list-tools-jsexpr reg))))
+  (define report
+    (call-with-v10311-loopback
+     (lambda (endpoint)
+       (parameterize ([current-v10311-clock fixed-clock]
+                      [current-v10311-ancestry-check pinned-ancestry]
+                      [current-policy-tool-projection-enabled #t]
+                      [current-conclusively-unavailable-tools unavailable]
+                      [current-provider-tool-surface-log surface-log]
+                      [current-campaign-permit-hook
+                       (lambda (id) (set-box! ids (append (unbox ids) (list id))))])
+         (run-v10311-campaign! #:manifest manifest-path
+                               #:authorization auth-path
+                               #:review review-path
+                               #:workspace-root root
+                               #:consumption-record consumption
+                               #:simulated? #t
+                               #:rehearsal-endpoint endpoint)))
+     #:count-box count
+     #:id-box ids))
+  (check-equal? (set-count unavailable) 29)
+  (check-true (pair? (unbox surface-log)))
+  (check-equal? (hash-ref (first (unbox surface-log)) 'before) 36)
+  (check-equal? (hash-ref (first (unbox surface-log)) 'after) 7)
+  (check-equal? (hash-ref report 'run-count) 18)
+  (check-equal? (length (hash-ref report 'runs)) 9)
+  (check-true (hash-ref report 'accounting-integrity))
+  (for ([pair (in-list (hash-ref report 'runs))])
+    (check-equal? (hash-ref (hash-ref pair 'totals) 'unresolved) 0)))
 
 (test-case "rehearsal endpoint cannot be used without simulated mode"
   (check-exn exn:fail?

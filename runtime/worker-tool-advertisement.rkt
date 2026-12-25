@@ -2,20 +2,65 @@
 
 ;; Provider-facing worker schemas: capture authority before callbacks, then
 ;; project the completed schema list without changing the shared registry.
-(require "../util/worker-tool-policy.rkt"
+(require racket/set
+         "../util/worker-tool-policy.rkt"
          (only-in "../util/capability.rkt" canonical-capabilities-snapshot capability-authorized?)
          (only-in "tool-coordinator.rkt" capabilities-for-tool-execution)
          (only-in "layer-adapters.rkt" merge-tool-lists lookup-tool tool-required-capability))
 
-(provide make-provider-tool-projector)
+(provide make-provider-tool-projector
+         current-policy-tool-projection-enabled
+         current-conclusively-unavailable-tools
+         current-provider-tool-surface-log
+         project-unavailable-tools)
+
+;; v1.03.12 E3: default-OFF policy-aware tool-schema projection. Both
+;; parameters are runtime-owned (never derived from model/JSON), snapshotted
+;; when the per-turn projector is constructed. The unavailable set must
+;; contain only names conclusively denied by the applicable execution policy
+;; (strict deny-all callback with no approval path). Tools with a possible
+;; approval path, including tool-owned approval, are preserved.
+(define current-policy-tool-projection-enabled (make-parameter #f))
+(define current-conclusively-unavailable-tools (make-parameter (set)))
+
+;; Optional diagnostic box for offline surface verification; #f by default.
+(define current-provider-tool-surface-log (make-parameter #f))
+
+(define (schema-tool-name schema)
+  (if (hash? schema)
+      (let ([fn (if (equal? (hash-ref schema 'type #f) "function")
+                    (hash-ref schema 'function #f)
+                    schema)])
+        (and (hash? fn) (hash-ref fn 'name #f)))
+      #f))
+
+(define (project-unavailable-tools schemas unavailable)
+  (if (or (not unavailable) (set-empty? unavailable))
+      schemas
+      (filter (lambda (schema)
+                (not (set-member? unavailable (schema-tool-name schema))))
+              schemas)))
 
 ;; Capture execution authority immediately before the provider hook.
 (define (make-provider-tool-projector reg config tool-list-proc)
   (define policy (current-worker-tool-policy))
   (define capabilities
     (and policy (canonical-capabilities-snapshot (capabilities-for-tool-execution config))))
+  (define projection-enabled? (current-policy-tool-projection-enabled))
+  (define unavailable (and projection-enabled? (current-conclusively-unavailable-tools)))
   (lambda (base-tools ext-tools)
-    (assemble-provider-tools base-tools ext-tools reg policy capabilities tool-list-proc)))
+    (define assembled
+      (assemble-provider-tools base-tools ext-tools reg policy capabilities tool-list-proc))
+    (define final-tools
+      (if (and projection-enabled? unavailable)
+          (project-unavailable-tools assembled unavailable)
+          assembled))
+    (define log-box (current-provider-tool-surface-log))
+    (when (box? log-box)
+      (set-box! log-box (cons (hasheq 'before (length assembled)
+                                      'after (length final-tools))
+                              (unbox log-box))))
+    final-tools))
 
 ;; Registered metadata, never provider schemas, is capability authority.
 ;; Unknown/malformed projections and registry lookup failures fail closed.
@@ -23,11 +68,7 @@
   (for/list ([schema (in-list (or schemas '()))]
              #:when
              (with-handlers ([(lambda (_) #t) (lambda (_) #f)])
-               (define name
-                 (hash-ref (if (equal? (hash-ref schema 'type #f) "function")
-                               (hash-ref schema 'function)
-                               schema)
-                           'name))
+               (define name (schema-tool-name schema))
                (define tool (and (string? name) reg (lookup-tool reg name)))
                (and tool (capability-authorized? (tool-required-capability tool) capabilities))))
     schema))
