@@ -79,11 +79,28 @@
   (check-true (> (unbox count) 100))
   (define marker (call-with-input-file consumption read-json))
   (check-equal? (hash-ref marker 'single_use) #t)
+  (define on-with-telemetry 0)
+  (define off-with-telemetry 0)
   (for ([pair (in-list (hash-ref report 'runs))])
     (define totals (hash-ref pair 'totals))
     (check-equal? (hash-ref totals 'unresolved) 0)
     (check-equal? (hash-ref totals 'physical-requests) (hash-ref totals 'completed-streams))
-    (check-false (hash-ref totals 'spend-usd)))
+    (check-false (hash-ref totals 'spend-usd))
+    ;; Read back persisted pair evidence: telemetry is ON-arm-only.
+    (define pair-dir (build-path root (hash-ref pair 'workspace-key)))
+    (define campaign (call-with-input-file (build-path pair-dir "campaign.json") read-json))
+    (define pair-report (call-with-input-file (build-path pair-dir "pair-report.json") read-json))
+    (define arm-of
+      (for/hash ([r (in-list (hash-ref pair-report 'runs))])
+        (values (hash-ref r 'ledger-arm) (hash-ref r 'arm))))
+    (for ([ledger '("B" "T")])
+      (define n (length (hash-ref (hash-ref campaign (string->symbol ledger))
+                                  'completion-gate-telemetry '())))
+      (case (string->symbol (hash-ref arm-of ledger))
+        [(ON) (check-true (<= 7 n 9)) (set! on-with-telemetry (add1 on-with-telemetry))]
+        [(OFF) (check-equal? n 0) (set! off-with-telemetry (add1 off-with-telemetry))])))
+  (check-equal? on-with-telemetry 9)
+  (check-equal? off-with-telemetry 9)
   ;; v1.03.12 final: single authoritative metric pipeline with status tags.
   ;; The loopback fixture binds an enabled trusted gate runtime on ON arms,
   ;; so gate metrics are directly measured (ON-only), while historical r1-r9
@@ -97,6 +114,13 @@
   (check-equal? (hash-ref metrics 'gate-attempts) 9)
   (check-equal? (hash-ref metrics 'gate-exercised-runs) 9)
   (check-equal? (hash-ref metrics 'non-exercise-runs) 9)
+  (check-equal? (hash-ref metrics 'refused-completions) 9)
+  (check-equal? (hash-ref metrics 'premature-claim-runs) 9)
+  (for ([k '(oracle-unavailable-runs permission-refusal-runs invalid-argument-runs
+             observer-failure-runs defect-label-mismatch-runs recovery-success-runs)])
+    (check-equal? (hash-ref metrics k) 0))
+  ;; Verification overhead is timing-dependent: assert ON-only positive ms.
+  (check-true (> (hash-ref metrics 'verification-overhead) 0))
   (check-true (hash? (hash-ref metrics 'operation-stages))))
 
 (test-case "policy-aware projected tool surface runs the 18-run loopback rehearsal identically"

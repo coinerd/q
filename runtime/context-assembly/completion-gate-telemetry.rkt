@@ -154,7 +154,8 @@
 ;; Single extraction seam for both scripted (coding.rkt) and controlled
 ;; (real-provider.rkt) mission records. Copies only allowlisted telemetry
 ;; events and derives the bounded trusted record/claim views from them.
-;; Absence of telemetry returns #f values so W17 unavailable semantics hold.
+;; Absence of telemetry returns an empty telemetry list and #f derived views
+;; so W17 unavailable semantics hold.
 (define (completion-gate-evidence-from-events events)
   (define telemetry
     (map json-safe-telemetry
