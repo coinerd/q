@@ -92,6 +92,7 @@
          make-controlled-identity
          make-controlled-ceilings
          make-controlled-config
+         make-controlled-permission-config
          evidence-classes
          ceiling-field-names
          identity-record

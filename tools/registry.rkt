@@ -69,6 +69,19 @@
   (define snapshot (with-registry-lock reg (lambda () (hash-copy (tool-registry-tools-box reg)))))
   (thunk snapshot))
 
+;; v1.03.12 P2 (E1): generation-keyed serialized schema cache. All reads and
+;; writes occur under the registry semaphore (non-reentrant — never call
+;; list-active-tools or tool-active? while holding it). Weak keys let retired
+;; registries be collected; only immutable jsexpr hashes are cached.
+(define registry-generation (make-weak-hasheq))
+(define registry-serialization-cache (make-weak-hasheq))
+
+(define (registry-gen reg)
+  (hash-ref registry-generation reg 0))
+
+(define (bump-registry-gen! reg)
+  (hash-set! registry-generation reg (add1 (registry-gen reg))))
+
 (define (register-tool! reg t)
   (unless (tool? t)
     (raise-argument-error 'register-tool! "tool?" t))
@@ -76,12 +89,14 @@
                       (lambda ()
                         (define tbl (tool-registry-tools-box reg))
                         (hash-set! tbl (tool-name t) t)
+                        (bump-registry-gen! reg)
                         (log-q-tool-registry-info "registered tool: ~a" (tool-name t)))))
 
 (define (unregister-tool! reg name)
   (with-registry-lock reg
                       (lambda ()
                         (hash-remove! (tool-registry-tools-box reg) name)
+                        (bump-registry-gen! reg)
                         (log-q-tool-registry-info "unregistered tool: ~a" name))))
 
 (define (lookup-tool reg name)
@@ -116,7 +131,8 @@
   (with-registry-lock reg
                       (lambda ()
                         (set-box! (tool-registry-active-set-box reg)
-                                  (and active-names (list->set active-names))))))
+                                  (and active-names (list->set active-names)))
+                        (bump-registry-gen! reg))))
 
 (define (tool-active? reg name)
   (with-registry-lock reg
@@ -136,11 +152,27 @@
 ;; Returns JSON-serializable list of active tools. Use this for
 ;; SDK consumers, JSON mode, and extension API surfaces.
 ;; tool-registry-tools returns internal tool? values for tool-layer use only.
+(define (cached-active-tools-jsexpr reg)
+  (with-registry-lock reg
+                      (lambda ()
+                        (define gen (registry-gen reg))
+                        (define cached (hash-ref registry-serialization-cache reg #f))
+                        (if (and cached (= (car cached) gen))
+                            (cdr cached)
+                            (let* ([active-set (unbox (tool-registry-active-set-box reg))]
+                                   [js
+                                    (for/list ([t (in-hash-values (tool-registry-tools-box reg))]
+                                               #:when (or (not active-set)
+                                                          (set-member? active-set (tool-name t))))
+                                      (tool->jsexpr t))])
+                              (hash-set! registry-serialization-cache reg (cons gen js))
+                              js)))))
+
 (define (list-active-tools-jsexpr reg)
-  (map tool->jsexpr (list-active-tools reg)))
+  (cached-active-tools-jsexpr reg))
 
 (define (list-tools-jsexpr reg)
-  (map tool->jsexpr (list-active-tools reg)))
+  (cached-active-tools-jsexpr reg))
 
 (define (list-tools reg)
   (with-registry-lock reg (lambda () (hash-values (tool-registry-tools-box reg)))))

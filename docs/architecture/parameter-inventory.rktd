@@ -352,6 +352,10 @@
                                                 (current-append-entry!-gt . SERVICE_HANDLE))
  ("runtime/session/session-store-tree.rkt" (current-append-entry! . SERVICE_HANDLE)
                                            (current-load-session-log . SERVICE_HANDLE))
+ ("runtime/worker-tool-advertisement.rkt"
+  (current-policy-tool-projection-enabled . CONFIGURATION)
+  (current-conclusively-unavailable-tools . CONFIGURATION)
+  (current-provider-tool-surface-log . OTHER_REVIEWED))
  ("sandbox/evaluator.rkt" (current-sandbox-path-limit . CONFIGURATION)
                           (current-sandbox-memory-limit . CONFIGURATION))
  ("sandbox/gateway-bridge.rkt" (current-remote-executor . SERVICE_HANDLE)
