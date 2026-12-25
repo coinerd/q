@@ -47,6 +47,12 @@
     (delete-file p))
   p)
 
+;; Receiving-endpoint wire logs captured after production adapter serialization.
+(define wire-off (box '()))
+(define wire-on (box '()))
+(define outbound-off (box 0))
+(define outbound-on (box 0))
+
 (test-case "loopback rehearsal runs 18 production-driver runs without live authorization"
   (define root (fresh-path "ws"))
   (make-directory* root)
@@ -68,7 +74,8 @@
                                #:simulated? #t
                                #:rehearsal-endpoint endpoint)))
      #:count-box count
-     #:id-box ids))
+     #:id-box ids
+     #:wire-log-box wire-off))
   (check-equal? (hash-ref report 'run-count) 18)
   (check-equal? (hash-ref report 'evidence-class) "deterministic-fixture")
   (check-true (hash-ref report 'accounting-integrity))
@@ -77,6 +84,7 @@
   (check-equal? (length (directory-list root)) 9)
   ;; Every run traversed the real streaming wire at least once.
   (check-true (> (unbox count) 100))
+  (set-box! outbound-off (unbox count))
   (define marker (call-with-input-file consumption read-json))
   (check-equal? (hash-ref marker 'single_use) #t)
   (define on-with-telemetry 0)
@@ -108,12 +116,15 @@
   (define metrics (hash-ref report 'research-metrics))
   (define statuses (hash-ref metrics 'research-metric-statuses))
   (for ([k '(gate-attempts gate-exercised-runs premature-claim-runs
-             verification-overhead non-exercise-runs refused-completions)])
+             verification-overhead ordinary-non-completion-batch-runs
+             zero-gate-exercise-runs refused-completions)])
     (check-equal? (hash-ref statuses k) "directly-measured")
     (check-true (number? (hash-ref metrics k))))
   (check-equal? (hash-ref metrics 'gate-attempts) 9)
   (check-equal? (hash-ref metrics 'gate-exercised-runs) 9)
-  (check-equal? (hash-ref metrics 'non-exercise-runs) 9)
+  ;; Ordinary non-completion batches and zero gate exercise are independent.
+  (check-equal? (hash-ref metrics 'ordinary-non-completion-batch-runs) 9)
+  (check-equal? (hash-ref metrics 'zero-gate-exercise-runs) 0)
   (check-equal? (hash-ref metrics 'refused-completions) 9)
   (check-equal? (hash-ref metrics 'premature-claim-runs) 9)
   (for ([k '(oracle-unavailable-runs permission-refusal-runs invalid-argument-runs
@@ -154,7 +165,9 @@
                                #:simulated? #t
                                #:rehearsal-endpoint endpoint)))
      #:count-box count
-     #:id-box ids))
+     #:id-box ids
+     #:wire-log-box wire-on))
+  (set-box! outbound-on (unbox count))
   (check-equal? (set-count unavailable) 29)
   (define logged (unbox surface-log))
   (check-true (pair? logged))
@@ -195,3 +208,34 @@
                                        #:consumption-record (fresh-path "consume-live.json")
                                        #:rehearsal-endpoint
                                        "http://127.0.0.1:1/api/coding/paas/v4")))))
+
+(test-case "receiving loopback HTTP endpoint verifies exact E3 identities and request sizes"
+  (define off (reverse (unbox wire-off)))
+  (define on (reverse (unbox wire-on)))
+  (check-equal? (length off) (unbox outbound-off))
+  (check-equal? (length on) (unbox outbound-on))
+  (check-true (pair? off))
+  (check-equal? (length on) (length off))
+  (define reg (make-tool-registry))
+  (register-default-tools! reg)
+  (define all-names (sort (map schema-name (list-tools-jsexpr reg)) string<?))
+  (define expected-after
+    (sort (append '("read" "edit" "write" "bash" "set-task-state")
+                  (filter (lambda (n) (string-prefix? n "spawn-")) all-names))
+          string<?))
+  (for ([o (in-list off)]
+        [n (in-list on)])
+    (check-equal? (hash-ref o 'tool-count) 36)
+    (check-equal? (hash-ref n 'tool-count) 7)
+    (check-equal? (hash-ref o 'tool-names) all-names)
+    (check-equal? (hash-ref n 'tool-names) expected-after)
+    (check-equal? (hash-ref o 'tools-bytes) 26819)
+    (check-equal? (hash-ref n 'tools-bytes) 7094)
+    (check-equal? (hash-ref o 'tools-array-bytes) 26856)
+    (check-equal? (hash-ref n 'tools-array-bytes) 7102)
+    ;; Complete serialized request shrinks by exactly the tools[] wire delta
+    ;; after accounting for differing message-history lengths between the two
+    ;; separately generated rehearsal workspaces.
+    (check-equal? (- (- (hash-ref o 'request-bytes) (hash-ref o 'messages-array-bytes))
+                     (- (hash-ref n 'request-bytes) (hash-ref n 'messages-array-bytes)))
+                  19754)))

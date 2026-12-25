@@ -167,12 +167,19 @@
   (define evidence-events
     (filter (lambda (e) (equal? (hash-ref e 'name #f) "tool.completion-gate.evidence"))
             telemetry))
+  ;; Aggregate verification attempts and elapsed verification time across all
+  ;; applicable evidence events/batches; the final verification result comes
+  ;; from the last evidence event.
   (define trusted-record
     (and (pair? evidence-events)
          (let ([e (last evidence-events)])
-           (hasheq 'attempts (hash-ref e 'attempts 0)
+           (hasheq 'attempts
+                   (for/sum ([ev (in-list evidence-events)])
+                     (hash-ref ev 'attempts 0))
                    'result (hash-ref e 'result #f)
-                   'duration-ms (hash-ref e 'verification-ms 0)
+                   'duration-ms
+                   (for/sum ([ev (in-list evidence-events)])
+                     (hash-ref ev 'verification-ms 0))
                    'preflight-reason (hash-ref e 'preflight-reason #f)
                    'checks-count (hash-ref e 'checks-count 0)
                    'timed-out-checks (hash-ref e 'timed-out-checks 0)))))

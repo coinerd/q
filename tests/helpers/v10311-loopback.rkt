@@ -194,7 +194,37 @@
           (read-bytes! b in)
           b)
         #""))
-  (bytes->jsexpr body-bytes))
+  (values body-bytes (bytes->jsexpr body-bytes)))
+
+;; Exact wire slice of a top-level serialized JSON array in the received
+;; request body (no re-serialization by the loopback peer).
+(define (array-wire-bytes body-bytes field)
+  (define m (regexp-match-positions
+             (byte-regexp (string->bytes/utf-8
+                           (format "\"~a\":[ \\t]*\\[" field)))
+             body-bytes))
+  (if (not m)
+      #""
+      (let ([start (sub1 (cdar m))])
+        (let loop ([i (add1 start)] [depth 1] [in-string? #f] [escape? #f])
+          (cond
+            [(>= i (bytes-length body-bytes)) (subbytes body-bytes start i)]
+            [else
+             (define b (bytes-ref body-bytes i))
+             (cond
+               [in-string?
+                (cond
+                  [escape? (loop (add1 i) depth #t #f)]
+                  [(equal? b (char->integer #\\)) (loop (add1 i) depth #t #t)]
+                  [(equal? b (char->integer #\")) (loop (add1 i) depth #f #f)]
+                  [else (loop (add1 i) depth #t #f)])]
+               [(equal? b (char->integer #\")) (loop (add1 i) depth #t #f)]
+               [(equal? b (char->integer #\[)) (loop (add1 i) (add1 depth) #f #f)]
+               [(equal? b (char->integer #\]))
+                (if (= depth 1)
+                    (subbytes body-bytes start (add1 i))
+                    (loop (add1 i) (sub1 depth) #f #f))]
+               [else (loop (add1 i) depth #f #f)])])))))
 
 (define (write-response out rid body-bytes #:status [status "200 OK"])
   (display
@@ -227,8 +257,30 @@
                        count-box
                        id-box
                        stream-mode
-                       [usage-sequence #f])
-  (define body (read-request in))
+                       [usage-sequence #f]
+                       [wire-log-box #f])
+  (define-values (body-bytes body) (read-request in))
+  (when (box? wire-log-box)
+    (define tools (hash-ref body 'tools '()))
+    (define tools-wire (array-wire-bytes body-bytes "tools"))
+    (define messages-wire (array-wire-bytes body-bytes "messages"))
+    (define tool-names
+      (sort (for/list ([t (in-list tools)])
+              (define fn (hash-ref t 'function t))
+              (hash-ref fn 'name "unknown"))
+            string<?))
+    (set-box! wire-log-box
+              (cons (hasheq 'request-bytes (bytes-length body-bytes)
+                            'tool-count (length tools)
+                            'tool-names tool-names
+                            'tools-bytes
+                            (for/sum ([t (in-list tools)])
+                              (bytes-length (jsexpr->bytes t)))
+                            'tools-array-bytes
+                            (bytes-length tools-wire)
+                            'messages-array-bytes
+                            (bytes-length messages-wire))
+                    (unbox wire-log-box))))
   (define rid (take-request-id! id-box))
   (set-box! count-box (add1 (unbox count-box)))
   (define key (task-key body))
@@ -308,7 +360,8 @@
                                    #:count-box [count-box (box 0)]
                                    #:id-box [id-box (box '())]
                                    #:stream-mode [stream-mode 'indexed]
-                                   #:usage-sequence [usage-sequence #f])
+                                   #:usage-sequence [usage-sequence #f]
+                                   #:wire-log-box [wire-log-box #f])
   (define listener (tcp-listen 0 16 #t "127.0.0.1"))
   (define port
     (call-with-values (lambda () (tcp-addresses listener #t))
@@ -333,7 +386,8 @@
                                              count-box
                                              id-box
                                              stream-mode
-                                             usage-sequence))
+                                             usage-sequence
+                                             wire-log-box))
                     (close-output-port out)
                     (close-input-port in))
                   (loop))))))
