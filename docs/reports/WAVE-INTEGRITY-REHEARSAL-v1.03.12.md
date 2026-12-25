@@ -11,4 +11,4 @@ and binds the generator, matrix and report in SHA256SUMS. Acceptance requires
 all F1–F13 refused, not merely a successful generator exit. This is not a
 provider exercise.
 
-Rehearsal head `3933674f28ea8cae6c076e3adca8c33020d4f598` (generation-time tip).
+Rehearsal head `fd6a9b48304f2f742529b7091665a9c66678b25a` (generation-time tip).
