@@ -1,0 +1,1 @@
+W1 #10365: single verification authority and evidence binding schema; trusted exec-context evidence only, opt-in completion verification disabled by default. PR #10369 squash-merged as 339e1a60fdf0b7d97e1563f641c7f353fbc88618; protected CI 18/18 clean, exact-head review APPROVED.

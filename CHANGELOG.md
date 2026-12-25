@@ -1,3 +1,85 @@
+## v1.03.12 — 2026-12-25
+
+Released 2026-12-25.
+
+> **Autonomous coding efficiency and practical reliability** (milestone #929, preparation only).
+> This release adds local CPU/allocation improvements to tool-schema serialization, direct bounded
+> completion-gate telemetry for offline measurement, an OFF-by-default policy-aware tool-schema
+> projection prototype, and corrected ON-only research metric semantics. **Not demonstrated**:
+> real-model input/request reduction, incremental effectiveness, statistical significance, or any
+> activation recommendation. Policy-aware projection remains OFF by default and trusted completion
+> verification remains opt-in and OFF by default. G1–G34, ADR-0015 `#:opaque`, #10270, W17 ABSTAIN,
+> sandbox/approval boundaries, frozen thresholds, historical r1–r9 and r8/r9 sealed evidence, and
+> all `v1.activation.*` defaults are unchanged.
+>
+> **Activated**: generation-keyed serialized tool-schema cache (local CPU/allocation only) and
+> persisted bounded gate telemetry in the controlled offline campaign driver. **Not activated**:
+> policy-aware tool-schema projection (default OFF), any `v1.activation.*` default, default gate
+> enablement, capability promotion, live campaign, marker consumption, publication or tag.
+
+### User-Visible Changes
+
+- **Serialized tool-schema cache.** A generation-keyed weak cache invalidated on registry
+  mutations eliminates repeated schema serialization per turn (1000-serialization offline CPU
+  29–30 → 1–2 ms, allocated bytes 48,495,168 → ~2,476,080). Output is byte-identical; **0 token
+  effect**.
+- **Direct bounded gate telemetry and corrected metric semantics.** Allowlisted enum/counter/boolean
+  events are persisted through the controlled campaign driver, `campaign.json` and
+  `pair-report.json` for ON arms only. Refused completion is distinguished from proven premature
+  claims; non-exercise is counted per run; OFF arms are reported `"not-applicable"` and ON-only
+  verification overhead is aggregated without mixing OFF arms. Historical r1–r9 records without
+  telemetry remain `"unavailable"`.
+- **Policy-aware tool-schema projection prototype (default OFF).** When explicitly enabled in an
+  offline or controlled configuration, only tools conclusively unavailable under a strict deny-all
+  approval policy are omitted from the provider-facing schema list. Approval-requiring tools,
+  auto-approved tools and tool-owned-approval `spawn-*` tools are preserved; the registry,
+  extension semantics, dynamic capability checks and execution-time authorization are unchanged.
+  Interactive/permissive policies project nothing. Measured offline projection: 36 → 7 tools,
+  26,819 → 7,094 serialized wire bytes, 4,931 estimated tokens saved per request (bytes/4
+  estimate, **not** realized provider usage).
+
+### Verification and Limitations
+
+- No live provider campaign was executed. Offline loopback rehearsals run the 18 paired runs
+  through the production controlled provider, streaming adapter and ledger; every serialized
+  outbound request was verified for exact tool identities and canonical wire bytes under E3.
+- ≥25% input reduction is promising only in Offline estimated projected-surface terms
+  (≈690,340 estimated tokens across 140 r9 requests, ~73.2% of measured input) and **unmeasured on
+  a real model**. ≥15% request reduction (≥21/140) remains **not demonstrated**. CPU savings,
+  serialized-byte reductions, estimated tokens and realized provider usage are reported separately.
+- W17's ABSTAIN conclusion, the nine paired ties, immutable r8/r9 records and the corrected W17
+  evaluation JSON are preserved; no r8/r9 record was relaunched, edited or reinterpreted.
+
+### Breaking / Behavior Changes
+
+- None. Session JSONL remains append-only; tool contracts, CLI/TUI/RPC surfaces, sandbox/approval
+  boundaries, Typed Racket boundaries, frozen thresholds and activation defaults are unchanged.
+  Feature-off telemetry and projection paths are byte-identical to v1.03.11.
+
+### Migration Notes
+
+- None. Existing deployments keep v1.03.11 behavior with no session rewrite, configuration
+  migration or ledger rewrite. Policy-aware projection is a runtime parameter defaulting to OFF.
+
+### Testing
+
+- Failing-first regressions and focused/impact tests for gate telemetry, ON/OFF metric semantics,
+  schema projection, loopback rehearsal, admission accounting, offline evaluation and streaming
+  compatibility passed locally. Exact-head independent reviews were APPROVED and protected CI on
+  the implementation PRs was green. `./qt quick` and local focused runs are reproduction/impact
+  feedback only; protected CI remains authoritative.
+
+### Operational / Release
+
+- Milestone #929 workstream issues are closed with merge-SHA evidence; the milestone itself
+  remains open pending separate owner authorization for publication. Closure of workstream issues
+  is administrative, not an effectiveness finding.
+- No live provider request, campaign authorization, marker consumption, activation, default or
+  permission expansion, capability promotion, publication, tag or release-policy change was made
+  by this release candidate. Verify installation with `bin/q --version`.
+
+---
+
 ## v1.03.11 — 2026-12-24
 
 Released 2026-12-24.

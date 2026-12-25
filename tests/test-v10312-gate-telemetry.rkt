@@ -10,7 +10,7 @@
 ;; @suite default
 ;; @boundary unit
 
-;; v1.03.12 P1: bounded direct gate telemetry, discriminating offline
+;; P1: bounded direct gate telemetry, discriminating offline
 ;; workloads, unavailable-metric honesty and accounting consolidation.
 
 (require racket/list
@@ -157,7 +157,7 @@
   (check-equal? interface-notes-content interface-notes-expected))
 
 ;; ---------------------------------------------------------------------------
-;; v1.03.12 final qualification: end-to-end tap persistence, JSON-safe enums,
+;; Final qualification: end-to-end tap persistence, JSON-safe enums,
 ;; refused-vs-premature semantics, per-run non-exercise and ON/OFF applicability.
 ;; ---------------------------------------------------------------------------
 
