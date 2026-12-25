@@ -18,8 +18,7 @@
                   current-policy-tool-projection-enabled
                   current-conclusively-unavailable-tools
                   current-provider-tool-surface-log)
-         (only-in "../benchmarks/eval/v10312-schema-bench.rkt"
-                  controlled-permission-config)
+         (only-in "../benchmarks/eval/v10312-schema-bench.rkt" controlled-permission-config)
          (only-in "../tools/registry.rkt" make-tool-registry list-tools-jsexpr)
          (only-in "../tools/registry-defaults.rkt" register-default-tools!)
          (only-in "../tools/permission-gate.rkt" conclusively-unavailable-tool-names))
@@ -102,11 +101,16 @@
       (for/hash ([r (in-list (hash-ref pair-report 'runs))])
         (values (hash-ref r 'ledger-arm) (hash-ref r 'arm))))
     (for ([ledger '("B" "T")])
-      (define n (length (hash-ref (hash-ref campaign (string->symbol ledger))
-                                  'completion-gate-telemetry '())))
+      (define n
+        (length
+         (hash-ref (hash-ref campaign (string->symbol ledger)) 'completion-gate-telemetry '())))
       (case (string->symbol (hash-ref arm-of ledger))
-        [(ON) (check-true (<= 7 n 9)) (set! on-with-telemetry (add1 on-with-telemetry))]
-        [(OFF) (check-equal? n 0) (set! off-with-telemetry (add1 off-with-telemetry))])))
+        [(ON)
+         (check-true (<= 7 n 9))
+         (set! on-with-telemetry (add1 on-with-telemetry))]
+        [(OFF)
+         (check-equal? n 0)
+         (set! off-with-telemetry (add1 off-with-telemetry))])))
   (check-equal? on-with-telemetry 9)
   (check-equal? off-with-telemetry 9)
   ;; Final qualification: single authoritative metric pipeline with status tags.
@@ -115,9 +119,12 @@
   ;; records without telemetry remain "unavailable".
   (define metrics (hash-ref report 'research-metrics))
   (define statuses (hash-ref metrics 'research-metric-statuses))
-  (for ([k '(gate-attempts gate-exercised-runs premature-claim-runs
-             verification-overhead ordinary-non-completion-batch-runs
-             zero-gate-exercise-runs refused-completions)])
+  (for ([k '(gate-attempts gate-exercised-runs
+                           premature-claim-runs
+                           verification-overhead
+                           ordinary-non-completion-batch-runs
+                           zero-gate-exercise-runs
+                           refused-completions)])
     (check-equal? (hash-ref statuses k) "directly-measured")
     (check-true (number? (hash-ref metrics k))))
   (check-equal? (hash-ref metrics 'gate-attempts) 9)
@@ -127,8 +134,11 @@
   (check-equal? (hash-ref metrics 'zero-gate-exercise-runs) 0)
   (check-equal? (hash-ref metrics 'refused-completions) 9)
   (check-equal? (hash-ref metrics 'premature-claim-runs) 9)
-  (for ([k '(oracle-unavailable-runs permission-refusal-runs invalid-argument-runs
-             observer-failure-runs defect-label-mismatch-runs recovery-success-runs)])
+  (for ([k '(oracle-unavailable-runs permission-refusal-runs
+                                     invalid-argument-runs
+                                     observer-failure-runs
+                                     defect-label-mismatch-runs
+                                     recovery-success-runs)])
     (check-equal? (hash-ref metrics k) 0))
   ;; Verification overhead is timing-dependent: assert ON-only positive ms.
   (check-true (> (hash-ref metrics 'verification-overhead) 0))
@@ -144,9 +154,8 @@
   (define reg (make-tool-registry))
   (register-default-tools! reg)
   (define unavailable
-    (conclusively-unavailable-tool-names
-     (controlled-permission-config)
-     (map schema-name (list-tools-jsexpr reg))))
+    (conclusively-unavailable-tool-names (controlled-permission-config)
+                                         (map schema-name (list-tools-jsexpr reg))))
   (define report
     (call-with-v10311-loopback
      (lambda (endpoint)
@@ -155,8 +164,8 @@
                       [current-policy-tool-projection-enabled #t]
                       [current-conclusively-unavailable-tools unavailable]
                       [current-provider-tool-surface-log surface-log]
-                      [current-campaign-permit-hook
-                       (lambda (id) (set-box! ids (append (unbox ids) (list id))))])
+                      [current-campaign-permit-hook (lambda (id)
+                                                      (set-box! ids (append (unbox ids) (list id))))])
          (run-v10311-campaign! #:manifest manifest-path
                                #:authorization auth-path
                                #:review review-path

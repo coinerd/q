@@ -43,7 +43,8 @@
   (check-eq? cached (list-tools-jsexpr reg))
   (check-equal? (list-active-tools-jsexpr reg) cached)
   ;; register-tool! invalidates.
-  (register-tool! reg (make-tool "probe-tool" "probe" (hasheq 'type "object" 'properties (hasheq)) void))
+  (register-tool! reg
+                  (make-tool "probe-tool" "probe" (hasheq 'type "object" 'properties (hasheq)) void))
   (check-equal? (list-tools-jsexpr reg) (reference-schemas reg))
   (check-false (not (member "probe-tool" (map schema-name (list-tools-jsexpr reg)))))
   ;; set-active-tools! invalidates in both directions.
@@ -84,8 +85,7 @@
       ((make-provider-tool-projector reg (hasheq) #f) full '())))
   (check-equal? (length projected) 7)
   (check-equal? (sort (map schema-name projected) string<?)
-                '("bash" "edit" "read" "set-task-state"
-                  "spawn-subagent" "spawn-subagents" "write"))
+                '("bash" "edit" "read" "set-task-state" "spawn-subagent" "spawn-subagents" "write"))
   ;; Surface log proves the projection was actually applied.
   (check-equal? (length (unbox log-box)) 1)
   (define entry (first (unbox log-box)))
@@ -103,29 +103,27 @@
     (unless (tool-name-tool-owned-approval? name)
       (check-false (tool-needs-approval? pc name))))
   ;; Interactive/permissive policies never qualify for projection.
-  (check-true (set-empty? (conclusively-unavailable-tool-names
-                           (make-interactive-permission-config)
-                           (map schema-name full))))
-  (check-true (set-empty? (conclusively-unavailable-tool-names
-                           (make-permissive-permission-config)
-                           (map schema-name full)))))
+  (check-true (set-empty? (conclusively-unavailable-tool-names (make-interactive-permission-config)
+                                                               (map schema-name full))))
+  (check-true (set-empty? (conclusively-unavailable-tool-names (make-permissive-permission-config)
+                                                               (map schema-name full)))))
 
 (test-case "E3 approval-requiring tools are preserved when approval remains possible"
-  (define pc (make-default-permission-config
-              #:auto-approved (set "read")
-              #:needs-approval (set "bash" "write")
-              #:callback (lambda (tool-name args) #t)
-              #:policy-mode 'strict))
+  (define pc
+    (make-default-permission-config #:auto-approved (set "read")
+                                    #:needs-approval (set "bash" "write")
+                                    #:callback (lambda (tool-name args) #t)
+                                    #:policy-mode 'strict))
   (check-false (permission-config-deny-all-approvals? pc))
   (check-true (tool-needs-approval? pc "bash"))
   (check-true (set-empty? (conclusively-unavailable-tool-names pc '("read" "bash" "write" "edit"))))
-  (check-equal? (project-unavailable-tools
-                 (list (hasheq 'type "function" 'function (hasheq 'name "read"))
-                       (hasheq 'type "function" 'function (hasheq 'name "bash"))
-                       (hasheq 'type "function" 'function (hasheq 'name "edit")))
-                 (set "edit"))
-                (list (hasheq 'type "function" 'function (hasheq 'name "read"))
-                      (hasheq 'type "function" 'function (hasheq 'name "bash")))))
+  (check-equal?
+   (project-unavailable-tools (list (hasheq 'type "function" 'function (hasheq 'name "read"))
+                                    (hasheq 'type "function" 'function (hasheq 'name "bash"))
+                                    (hasheq 'type "function" 'function (hasheq 'name "edit")))
+                              (set "edit"))
+   (list (hasheq 'type "function" 'function (hasheq 'name "read"))
+         (hasheq 'type "function" 'function (hasheq 'name "bash")))))
 
 (test-case "E3 measured surface savings and E1 separate CPU/allocation/latency effects"
   (define e3 (controlled-projection-measurement))
@@ -133,8 +131,7 @@
   (check-equal? (hash-ref (hash-ref e3 'full) 'tools) 36)
   (check-equal? (hash-ref (hash-ref e3 'projected) 'tools) 7)
   (check-equal? (hash-ref e3 'saved-bytes)
-                (- (hash-ref (hash-ref e3 'full) 'bytes)
-                   (hash-ref (hash-ref e3 'projected) 'bytes)))
+                (- (hash-ref (hash-ref e3 'full) 'bytes) (hash-ref (hash-ref e3 'projected) 'bytes)))
   (check-true (> (hash-ref e3 'saved-bytes-pct) 0.7))
   (check-true (< (hash-ref e3 'saved-bytes-pct) 0.8))
   (check-true (hash-ref e3 'interactive-policy-denies-none?))
@@ -150,15 +147,14 @@
   (define reg (make-tool-registry))
   (register-default-tools! reg)
   (define pc (controlled-permission-config))
-  (define unavailable (conclusively-unavailable-tool-names
-                       pc (map schema-name (list-tools-jsexpr reg))))
+  (define unavailable
+    (conclusively-unavailable-tool-names pc (map schema-name (list-tools-jsexpr reg))))
   (define log-box (box '()))
   (define run-projected
     (parameterize ([current-policy-tool-projection-enabled #t]
                    [current-conclusively-unavailable-tools unavailable]
                    [current-provider-tool-surface-log log-box])
-      ((make-provider-tool-projector reg (hasheq) #f)
-       (list-tools-jsexpr reg) '())
+      ((make-provider-tool-projector reg (hasheq) #f) (list-tools-jsexpr reg) '())
       (b1-offline-gate-baseline)))
   (check-equal? (length (unbox log-box)) 1)
   (check-equal? (hash-ref (first (unbox log-box)) 'before) 36)
@@ -167,8 +163,13 @@
   (for ([key '(dw1 dw2 dw3 dw4)])
     (define a (hash-ref (hash-ref run-full 'scenarios) key))
     (define b (hash-ref (hash-ref run-projected 'scenarios) key))
-    (for ([field '(off-arm-admitted? off-arm-gate-events pre-fix-refused?
-                   refusals admissions partial-refused? complete-admitted?
-                   refused? preflight-reason attempts)])
-      (check-equal? (hash-ref b field (hash-ref a field 'absent))
-                    (hash-ref a field 'absent)))))
+    (for ([field '(off-arm-admitted? off-arm-gate-events
+                                     pre-fix-refused?
+                                     refusals
+                                     admissions
+                                     partial-refused?
+                                     complete-admitted?
+                                     refused?
+                                     preflight-reason
+                                     attempts)])
+      (check-equal? (hash-ref b field (hash-ref a field 'absent)) (hash-ref a field 'absent)))))

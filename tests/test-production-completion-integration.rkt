@@ -151,8 +151,7 @@
         (define published (box '()))
         (subscribe! bus
                     (lambda (e) (set-box! published (cons e (unbox published))))
-                    #:filter (lambda (e)
-                               (completion-gate-telemetry-event? (event-ev e))))
+                    #:filter (lambda (e) (completion-gate-telemetry-event? (event-ev e))))
         (parameterize ([current-directory repo]
                        [current-environment-variables (hermetic-git-env)]
                        [current-completion-verification-runtime rt])
@@ -183,20 +182,19 @@
       (check-equal? (hash-ref (event-payload decision) 'task-complete-call? #f) #t)
       (check-equal? (hash-ref (event-payload decision) 'evidence-produced? #f) #t)
       (define no-call-msg
-        (make-message "assistant-verify"
-                      #f
-                      'assistant
-                      'message
-                      (list (make-tool-call-part "tc-verify"
-                                                 "set-task-state"
-                                                 (hasheq 'state "verification"
-                                                         'event "begin-verify")))
-                      1000
-                      (hasheq)))
+        (make-message
+         "assistant-verify"
+         #f
+         'assistant
+         'message
+         (list (make-tool-call-part "tc-verify"
+                                    "set-task-state"
+                                    (hasheq 'state "verification" 'event "begin-verify")))
+         1000
+         (hasheq)))
       (define no-call-events (run-with-bus repo (runtime-config) no-call-msg))
       (define no-call-decision
-        (findf (lambda (e) (equal? (event-ev e) "tool.completion-gate.decision"))
-               no-call-events))
+        (findf (lambda (e) (equal? (event-ev e) "tool.completion-gate.decision")) no-call-events))
       (check-equal? (hash-ref (event-payload no-call-decision) 'task-complete-call? #f) #f)
       (check-equal? (hash-ref (event-payload no-call-decision) 'evidence-produced? #f) #f)
       (check-false (findf (lambda (e) (equal? (event-ev e) "tool.completion-gate.evidence"))
