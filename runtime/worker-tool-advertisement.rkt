@@ -3,6 +3,8 @@
 ;; Provider-facing worker schemas: capture authority before callbacks, then
 ;; project the completed schema list without changing the shared registry.
 (require racket/set
+         racket/list
+         json
          "../util/worker-tool-policy.rkt"
          (only-in "../util/capability.rkt" canonical-capabilities-snapshot capability-authorized?)
          (only-in "tool-coordinator.rkt" capabilities-for-tool-execution)
@@ -25,6 +27,11 @@
 
 ;; Optional diagnostic box for offline surface verification; #f by default.
 (define current-provider-tool-surface-log (make-parameter #f))
+
+;; Diagnostic-only per-schema wire byte sum; matches schema-surface-summary.
+(define (canonical-schema-bytes schemas)
+  (for/sum ([s (in-list schemas)])
+    (bytes-length (jsexpr->bytes s))))
 
 (define (schema-tool-name schema)
   (if (hash? schema)
@@ -57,9 +64,21 @@
           assembled))
     (define log-box (current-provider-tool-surface-log))
     (when (box? log-box)
-      (set-box! log-box (cons (hasheq 'before (length assembled)
-                                      'after (length final-tools))
-                              (unbox log-box))))
+      (define before-names (sort (filter string? (map schema-tool-name assembled)) string<?))
+      (define after-names (sort (filter string? (map schema-tool-name final-tools)) string<?))
+      (define log-entry
+        (hasheq 'before (length assembled)
+                'after (length final-tools)
+                'before-names before-names
+                'after-names after-names
+                'removed-names (sort (remove-duplicates
+                                      (filter (lambda (n) (and (string? n)
+                                                              (not (member n after-names))))
+                                              before-names))
+                                     string<?)
+                'before-bytes (canonical-schema-bytes assembled)
+                'after-bytes (canonical-schema-bytes final-tools)))
+      (set-box! log-box (cons log-entry (unbox log-box))))
     final-tools))
 
 ;; Registered metadata, never provider schemas, is capability authority.

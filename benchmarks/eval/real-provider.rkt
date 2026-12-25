@@ -56,6 +56,8 @@
          (only-in "../../tools/scheduler-execution.rkt" current-committed-tool-observer)
          (only-in "../mission/runner.rkt" current-mission-retry)
          (only-in "coding.rkt" behavioral-coding-task)
+         (only-in "../../runtime/context-assembly/completion-gate-telemetry.rkt"
+                  completion-gate-evidence-from-events)
          (only-in "../../tools/permission-gate.rkt"
                   permission-config?
                   permission-config-policy-mode
@@ -1010,7 +1012,14 @@
     (remove-mission-dirs project sessions))
   ;; Rebuild the record with the caller's repo dir in the manifest.
   (define economy (report checks retries*))
+  (define gate-evidence (completion-gate-evidence-from-events events))
   (hash-set* record
+             'completion-gate-telemetry
+             (hash-ref gate-evidence 'completion-gate-telemetry)
+             'completion-verification
+             (hash-ref gate-evidence 'completion-verification)
+             'completion-claim
+             (hash-ref gate-evidence 'completion-claim)
              'manifest
              (build-execution-manifest cfg #:repo-dir dir)
              'economy

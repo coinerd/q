@@ -19,7 +19,10 @@
          completion-gate-telemetry-event?
          make-completion-gate-event
          valid-completion-gate-event?
-         completion-gate-claims)
+         completion-gate-claims
+         completion-gate-evidence-from-events
+         json-safe-telemetry
+         json-safe-telemetry-event)
 
 (define completion-gate-telemetry-version "v1")
 
@@ -103,6 +106,18 @@
   (for/hasheq ([(k v) (in-hash e)] #:when (not (memq k '(name ts))))
     (values k v)))
 
+;; Canonical JSON-safe enum values: symbolic enums become strings before
+;; persistence so sealed canonical evidence encoders never see symbols.
+(define (json-safe-enum v)
+  (if (symbol? v) (symbol->string v) v))
+
+(define (json-safe-telemetry e)
+  (for/hasheq ([(k v) (in-hash e)])
+    (values k (json-safe-enum v))))
+
+(define (json-safe-telemetry-event e)
+  (hash-set (json-safe-telemetry e) 'name (hash-ref e 'name)))
+
 (define (completion-gate-claims events)
   (define allowed
     (filter (lambda (e)
@@ -118,12 +133,48 @@
               [admitted (filter (lambda (e) (equal? (hash-ref e 'event #f)
                                                     "tool.completion-gate.admitted"))
                                 allowed)])
+         (define premature
+           (filter (lambda (e)
+                     (member (hash-ref e 'completion-status #f)
+                             '("verification-failed" "model-claimed"
+                               verification-failed model-claimed)))
+                   refused))
          (hasheq 'admitted
                  (length admitted)
                  'refused
                  (length refused)
-                 'premature-claims
+                 'refused-completions
                  (length refused)
+                 'premature-claims
+                 (length premature)
                  'status
                  (and (pair? refused)
                       (hash-ref (first refused) 'completion-status #f))))))
+
+;; Single extraction seam for both scripted (coding.rkt) and controlled
+;; (real-provider.rkt) mission records. Copies only allowlisted telemetry
+;; events and derives the bounded trusted record/claim views from them.
+;; Absence of telemetry returns #f values so W17 unavailable semantics hold.
+(define (completion-gate-evidence-from-events events)
+  (define telemetry
+    (map json-safe-telemetry
+         (filter (lambda (e)
+                   (and (hash? e)
+                        (completion-gate-telemetry-event? (hash-ref e 'name #f))
+                        (valid-completion-gate-event? (strip-envelope e))))
+                 (if (list? events) events '()))))
+  (define evidence-events
+    (filter (lambda (e) (equal? (hash-ref e 'name #f) "tool.completion-gate.evidence"))
+            telemetry))
+  (define trusted-record
+    (and (pair? evidence-events)
+         (let ([e (last evidence-events)])
+           (hasheq 'attempts (hash-ref e 'attempts 0)
+                   'result (hash-ref e 'result #f)
+                   'duration-ms (hash-ref e 'verification-ms 0)
+                   'preflight-reason (hash-ref e 'preflight-reason #f)
+                   'checks-count (hash-ref e 'checks-count 0)
+                   'timed-out-checks (hash-ref e 'timed-out-checks 0)))))
+  (hasheq 'completion-gate-telemetry telemetry
+          'completion-verification trusted-record
+          'completion-claim (completion-gate-claims telemetry)))

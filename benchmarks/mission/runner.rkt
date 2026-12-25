@@ -36,7 +36,8 @@
          (only-in "../../runtime/context-assembly/completion-gate-telemetry.rkt"
                   completion-gate-telemetry-event?
                   completion-gate-telemetry-allowed-fields
-                  valid-completion-gate-event?)
+                  valid-completion-gate-event?
+                  json-safe-telemetry-event)
          (only-in "../../util/iteration/decision.rkt" current-max-consecutive-tool-calls)
          (only-in "../../util/event/event.rkt"
                   event?
@@ -89,6 +90,8 @@
 
 ;; Records the lifecycle events needed for phase attribution. Payloads are
 ;; trimmed to the fields used by metric computation to bound memory.
+(provide make-event-tap)
+
 (define (make-event-tap)
   (define log-box (box '()))
   (define (tap evt)
@@ -105,7 +108,8 @@
             (for/hasheq ([k (in-list completion-gate-telemetry-allowed-fields)]
                          #:when (hash-has-key? payload k))
               (values k (hash-ref payload k))))
-          (set-box! log-box (cons (hash-set bounded 'name name 'ts (event-time evt))
+          (set-box! log-box (cons (json-safe-telemetry-event
+                                   (hash-set* bounded 'name name 'ts (event-time evt)))
                                   (unbox log-box)))))
       (when (member name
                     '("tool.execution.started" "tool.execution.completed"

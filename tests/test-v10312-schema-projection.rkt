@@ -87,7 +87,13 @@
                 '("bash" "edit" "read" "set-task-state"
                   "spawn-subagent" "spawn-subagents" "write"))
   ;; Surface log proves the projection was actually applied.
-  (check-equal? (unbox log-box) (list (hasheq 'before 36 'after 7)))
+  (check-equal? (length (unbox log-box)) 1)
+  (define entry (first (unbox log-box)))
+  (check-equal? (hash-ref entry 'before) 36)
+  (check-equal? (hash-ref entry 'after) 7)
+  (check-equal? (hash-ref entry 'before-bytes) 26819)
+  (check-equal? (hash-ref entry 'after-bytes) 7094)
+  (check-equal? (length (hash-ref entry 'removed-names)) 29)
   ;; Registry is unchanged; execution-time authorization still applies.
   (check-equal? (length (list-tools-jsexpr reg)) 36)
   (for ([s (in-list projected)])
@@ -154,7 +160,9 @@
       ((make-provider-tool-projector reg (hasheq) #f)
        (list-tools-jsexpr reg) '())
       (b1-offline-gate-baseline)))
-  (check-equal? (unbox log-box) (list (hasheq 'before 36 'after 7)))
+  (check-equal? (length (unbox log-box)) 1)
+  (check-equal? (hash-ref (first (unbox log-box)) 'before) 36)
+  (check-equal? (hash-ref (first (unbox log-box)) 'after) 7)
   (check-equal? (hash-ref run-projected 'schema-valid?) #t)
   (for ([key '(dw1 dw2 dw3 dw4)])
     (define a (hash-ref (hash-ref run-full 'scenarios) key))

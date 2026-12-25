@@ -55,8 +55,7 @@
                   current-completion-verification-enabled
                   classify-bound-completion-verification)
          (only-in "../../runtime/context-assembly/completion-gate-telemetry.rkt"
-                  completion-gate-telemetry-event?
-                  completion-gate-claims)
+                  completion-gate-evidence-from-events)
          (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
                   current-verification-config
                   current-completion-attempts
@@ -861,25 +860,6 @@
 ;; Event-derived effectiveness counters
 ;; ------------------------------------------------------------
 
-;; v1.03.12 P1 (T4): durable bounded gate telemetry already captured by the
-;; mission event tap. No raw arguments, payloads, paths or digests.
-(define (completion-gate-telemetry-from-events events)
-  (filter (lambda (e) (completion-gate-telemetry-event? (hash-ref e 'name #f)))
-          (if (list? events) events '())))
-
-(define (trusted-gate-record-from-telemetry telemetry)
-  (define evs (filter (lambda (e) (equal? (hash-ref e 'name #f)
-                                          "tool.completion-gate.evidence"))
-                      telemetry))
-  (and (pair? evs)
-       (let ([e (last evs)])
-         (hasheq 'attempts (hash-ref e 'attempts 0)
-                 'result (hash-ref e 'result #f)
-                 'duration-ms (hash-ref e 'verification-ms 0)
-                 'preflight-reason (hash-ref e 'preflight-reason #f)
-                 'checks-count (hash-ref e 'checks-count 0)
-                 'timed-out-checks (hash-ref e 'timed-out-checks 0)))))
-
 (define (started-events events)
   (filter (lambda (e) (equal? (hash-ref e 'name #f) "tool.execution.started")) events))
 
@@ -1020,9 +1000,7 @@
   (define verified? (and status-ok? checks-ok?))
   (define recovery? (and status-ok? defect-ok?))
   (define events (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
-  (define gate-telemetry (completion-gate-telemetry-from-events events))
-  (define gate-record (trusted-gate-record-from-telemetry gate-telemetry))
-  (define gate-claims (completion-gate-claims gate-telemetry))
+  (define gate-evidence (completion-gate-evidence-from-events events))
   (define provider-records
     (append* (map (lambda (r) (provider-call-records (hash-ref (unbox r) 'provider))) runtimes)))
   (define in-tokens (hash-ref metrics 'provider-input-tokens))
@@ -1056,12 +1034,6 @@
                (count-repeated-ineffective-tool-calls events)
                'verification-attempts
                (count-verification-attempts events)
-               'completion-gate-telemetry
-               gate-telemetry
-               'completion-verification
-               gate-record
-               'completion-claim
-               gate-claims
                'time-per-completed-task-ms
                (and verified? wall-ms)
                'tokens-per-completed-task
@@ -1069,7 +1041,13 @@
                'cost-per-completed-task
                (and verified? (price-table-cost (coding-task-model-id task) in-tokens out-tokens))
                'provider-transcript
-               (build-provider-transcript spec project provider-records)))
+               (build-provider-transcript spec project provider-records)
+               'completion-gate-telemetry
+               (hash-ref gate-evidence 'completion-gate-telemetry)
+               'completion-verification
+               (hash-ref gate-evidence 'completion-verification)
+               'completion-claim
+               (hash-ref gate-evidence 'completion-claim)))
   ;; Task-local economy evidence (W3 new tasks only): independent-check
   ;; counts, repeated-operation counts and product changes all come from the
   ;; economy report built from committed tool observations and the trusted

@@ -84,15 +84,19 @@
     (check-equal? (hash-ref totals 'unresolved) 0)
     (check-equal? (hash-ref totals 'physical-requests) (hash-ref totals 'completed-streams))
     (check-false (hash-ref totals 'spend-usd)))
-  ;; v1.03.12 P1 (B3): single authoritative metric pipeline with status tags.
-  ;; The loopback fixture has no trusted gate runtime, so gate metrics stay
-  ;; unavailable rather than being substituted with oracle/Bash counts.
+  ;; v1.03.12 final: single authoritative metric pipeline with status tags.
+  ;; The loopback fixture binds an enabled trusted gate runtime on ON arms,
+  ;; so gate metrics are directly measured (ON-only), while historical r1-r9
+  ;; records without telemetry remain "unavailable".
   (define metrics (hash-ref report 'research-metrics))
   (define statuses (hash-ref metrics 'research-metric-statuses))
   (for ([k '(gate-attempts gate-exercised-runs premature-claim-runs
-             verification-overhead non-exercise-runs)])
-    (check-equal? (hash-ref statuses k) "unavailable")
-    (check-equal? (hash-ref metrics k) "unavailable"))
+             verification-overhead non-exercise-runs refused-completions)])
+    (check-equal? (hash-ref statuses k) "directly-measured")
+    (check-true (number? (hash-ref metrics k))))
+  (check-equal? (hash-ref metrics 'gate-attempts) 9)
+  (check-equal? (hash-ref metrics 'gate-exercised-runs) 9)
+  (check-equal? (hash-ref metrics 'non-exercise-runs) 9)
   (check-true (hash? (hash-ref metrics 'operation-stages))))
 
 (test-case "policy-aware projected tool surface runs the 18-run loopback rehearsal identically"
@@ -128,9 +132,27 @@
      #:count-box count
      #:id-box ids))
   (check-equal? (set-count unavailable) 29)
-  (check-true (pair? (unbox surface-log)))
-  (check-equal? (hash-ref (first (unbox surface-log)) 'before) 36)
-  (check-equal? (hash-ref (first (unbox surface-log)) 'after) 7)
+  (define logged (unbox surface-log))
+  (check-true (pair? logged))
+  (define expected-after
+    (sort (append '("read" "edit" "write" "bash" "set-task-state")
+                  (filter (lambda (n) (string-prefix? n "spawn-"))
+                          (map schema-name (list-tools-jsexpr reg))))
+          string<?))
+  (define expected-removed
+    (sort (filter (lambda (n) (not (member n expected-after)))
+                  (map schema-name (list-tools-jsexpr reg)))
+          string<?))
+  ;; Exact tool identities, canonical serialized sizes and policy projection
+  ;; hold on every serialized outbound loopback request, not just the first.
+  (for ([entry (in-list logged)])
+    (check-equal? (hash-ref entry 'before) 36)
+    (check-equal? (hash-ref entry 'after) 7)
+    (check-equal? (hash-ref entry 'after-names) expected-after)
+    (check-equal? (hash-ref entry 'removed-names) expected-removed)
+    (check-equal? (hash-ref entry 'before-bytes) 26819)
+    (check-equal? (hash-ref entry 'after-bytes) 7094))
+  (check-equal? (length logged) (unbox count))
   (check-equal? (hash-ref report 'run-count) 18)
   (check-equal? (length (hash-ref report 'runs)) 9)
   (check-true (hash-ref report 'accounting-integrity))

@@ -28,7 +28,10 @@
          "../benchmarks/eval/coding.rkt"
          "../benchmarks/eval/behavioral-oracle.rkt"
          "../benchmarks/eval/v10311-offline-evaluation.rkt"
-         "../benchmarks/eval/v10312-discriminating-workloads.rkt")
+         "../benchmarks/eval/v10312-discriminating-workloads.rkt"
+         "../benchmarks/mission/runner.rkt"
+         "../util/event/event-bus.rkt"
+         "../util/event/event.rkt")
 
 (define (collector)
   (define events (box '()))
@@ -152,3 +155,108 @@
 
 (test-case "C4 fixture notes literal equality across coding and behavioral oracle"
   (check-equal? interface-notes-content interface-notes-expected))
+
+;; ---------------------------------------------------------------------------
+;; v1.03.12 final qualification: end-to-end tap persistence, JSON-safe enums,
+;; refused-vs-premature semantics, per-run non-exercise and ON/OFF applicability.
+;; ---------------------------------------------------------------------------
+
+(define (gate-envelope name payload)
+  (make-event name 1798210953 "s" "t" payload))
+
+(test-case "mission event tap persists allowlisted telemetry with JSON-safe enum values"
+  (define-values (tap entries) (make-event-tap))
+  (tap (gate-envelope "tool.completion-gate.evidence"
+                      (make-completion-gate-event
+                       "tool.completion-gate.evidence"
+                       (hasheq 'attempts 1 'result 'fail
+                               'verification-ms 42 'checks-count 1
+                               'timed-out-checks 0 'preflight-reason #f
+                               'forbidden "secret-path"))))
+  (tap (gate-envelope "tool.completion-gate.decision"
+                      (make-completion-gate-event
+                       "tool.completion-gate.decision"
+                       (hasheq 'task-complete-call? #f
+                               'gate-enabled? #t 'evidence-produced? #f))))
+  (define captured (entries))
+  (check-equal? (length captured) 2)
+  (define ev (first captured))
+  (check-equal? (hash-ref ev 'result) "fail")
+  (check-false (hash-has-key? ev 'forbidden))
+  (for ([v (in-hash-values ev)])
+    (check-false (symbol? v))))
+
+(test-case "single extraction seam separates refusals, premature claims, correction and admission"
+  (define evs
+    (lambda (name fields)
+      (hash-set (make-completion-gate-event name fields) 'name name)))
+  (define events
+    (list (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
+          (evs "tool.completion-gate.evidence"
+               (hasheq 'attempts 1 'result 'fail 'verification-ms 40
+                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+          (evs "tool.completion-gate.refused"
+               (hasheq 'task-complete #t 'admitted? #f 'attempts 1
+                       'binding-complete? #t 'evidence-present? #t
+                       'completion-status 'verification-failed))
+          (evs "tool.completion-gate.refused"
+               (hasheq 'task-complete #t 'admitted? #f 'attempts 1
+                       'binding-complete? #t 'evidence-present? #f
+                       'completion-status 'verification-unavailable))
+          (evs "tool.completion-gate.evidence"
+               (hasheq 'attempts 2 'result 'pass 'verification-ms 55
+                       'preflight-reason #f 'checks-count 2 'timed-out-checks 0))
+          (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #t 'gate-enabled? #t 'evidence-produced? #t))
+          (evs "tool.completion-gate.admitted"
+               (hasheq 'task-complete #t 'admitted? #t 'attempts 2))))
+  (define ev (completion-gate-evidence-from-events events))
+  (define claims (hash-ref ev 'completion-claim))
+  (check-equal? (hash-ref claims 'refused-completions) 2)
+  (check-equal? (hash-ref claims 'premature-claims) 1)
+  (check-equal? (hash-ref claims 'admitted) 1)
+  (check-equal? (hash-ref (hash-ref ev 'completion-verification) 'result) "pass")
+  (check-equal? (hash-ref (hash-ref ev 'completion-verification) 'duration-ms) 55)
+  (check-false (hash-ref (completion-gate-evidence-from-events '()) 'completion-verification)))
+
+(test-case "ON/OFF applicability, per-run non-exercise and refused vs premature claim semantics"
+  (define evs
+    (lambda (name fields)
+      (hash-set (make-completion-gate-event name fields) 'name name)))
+  (define on-telemetry
+    (list (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
+          (evs "tool.completion-gate.decision"
+               (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
+          (evs "tool.completion-gate.evidence"
+               (hasheq 'attempts 1 'result 'fail 'verification-ms 31
+                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+          (evs "tool.completion-gate.refused"
+               (hasheq 'task-complete #t 'admitted? #f 'attempts 1
+                       'binding-complete? #t 'evidence-present? #t
+                       'completion-status 'verification-unavailable))))
+  (define on-rec (hasheq 'treatment-arm "ON" 'workload "test-fix"
+                         'completion-gate-telemetry on-telemetry
+                         'completion-verification
+                         (hasheq 'attempts 1 'result "fail" 'duration-ms 31)
+                         'completion-claim
+                         (hasheq 'refused-completions 1 'premature-claims 0
+                                 'admitted 0 'status "verification-unavailable")))
+  (define off-rec (hasheq 'treatment-arm "OFF" 'workload "test-fix"))
+  (define m (research-metrics-from-records (list on-rec off-rec)))
+  ;; OFF arm is not-applicable, never counted as missing evidence.
+  (check-equal? (hash-ref m 'gate-attempts) 1)
+  (check-equal? (hash-ref m 'gate-exercised-runs) 1)
+  (check-equal? (hash-ref m 'non-exercise-runs) 1)
+  (check-equal? (hash-ref m 'refused-completions) 1)
+  (check-equal? (hash-ref m 'premature-claim-runs) 0)
+  (check-equal? (hash-ref m 'verification-overhead) 31)
+  (define statuses (hash-ref m 'research-metric-statuses))
+  (for ([k '(gate-attempts gate-exercised-runs non-exercise-runs
+             refused-completions premature-claim-runs verification-overhead)])
+    (check-equal? (hash-ref statuses k) "directly-measured"))
+  (check-equal? (hash-ref (hash-ref (research-metrics-from-records (list off-rec))
+                                   'research-metric-statuses)
+                          'gate-attempts)
+                "not-applicable"))
