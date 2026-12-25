@@ -44,15 +44,21 @@
 
 (test-case "B0 telemetry schema is a bounded allowlist with no payload leakage"
   (define ev
-    (make-completion-gate-event
-     "tool.completion-gate.refused"
-     (hasheq 'task-complete #t
-             'completion-status 'verification-failed
-             'attempts 1
-             'budget-exhausted? #f
-             'admitted? #f
-             'raw-arguments "SECRET"
-             'path "/etc/passwd")))
+    (make-completion-gate-event "tool.completion-gate.refused"
+                                (hasheq 'task-complete
+                                        #t
+                                        'completion-status
+                                        'verification-failed
+                                        'attempts
+                                        1
+                                        'budget-exhausted?
+                                        #f
+                                        'admitted?
+                                        #f
+                                        'raw-arguments
+                                        "SECRET"
+                                        'path
+                                        "/etc/passwd")))
   (check-true (valid-completion-gate-event? ev))
   (check-equal? (hash-ref ev 'schema-version) "v1")
   (check-false (hash-has-key? ev 'raw-arguments))
@@ -70,9 +76,18 @@
 
 (test-case "T2 producer records preflight-reason and verification-ms from real checks"
   (define cfg
-    (hasheq 'task-id "t2" 'session-id "s2" 'turn-id 1 'scope "v10312::t2"
-            'checks (list (make-goal-check #:command "exit 0" #:label "t2-pass"))
-            'directory #f))
+    (hasheq 'task-id
+            "t2"
+            'session-id
+            "s2"
+            'turn-id
+            1
+            'scope
+            "v10312::t2"
+            'checks
+            (list (make-goal-check #:command "exit 0" #:label "t2-pass"))
+            'directory
+            #f))
   (define stable (cons "v10312" "tree-t2"))
   (parameterize ([current-revision-snapshot stable]
                  [current-completion-verification-enabled #t]
@@ -133,14 +148,13 @@
   (check-equal? (hash-ref mod 'premature-claim-runs) 1))
 
 (test-case "C1 single authoritative model-time summation and C2 status-aware aggregation"
-  (check-equal? (attempt-model-time
-                 (list (hasheq 'start-ms 10 'end-ms 40)
-                       (hasheq 'start-ms 50 'end-ms 70)
-                       (hasheq 'start-ms 100 'end-ms 90)))
+  (check-equal? (attempt-model-time (list (hasheq 'start-ms 10 'end-ms 40)
+                                          (hasheq 'start-ms 50 'end-ms 70)
+                                          (hasheq 'start-ms 100 'end-ms 90)))
                 50)
   (define hist (hasheq 'economy (hasheq 'independent-checks 5 'bash-starts 3)))
-  (define measured (hash-set hist 'completion-verification
-                             (hasheq 'attempts 2 'result "pass" 'duration-ms 17)))
+  (define measured
+    (hash-set hist 'completion-verification (hasheq 'attempts 2 'result "pass" 'duration-ms 17)))
   (define hm (research-metrics-from-records (list hist)))
   (define mm (research-metrics-from-records (list measured)))
   (check-equal? (hash-ref hm 'gate-attempts) "unavailable")
@@ -150,8 +164,7 @@
   (check-equal? (hash-ref mm 'verification-overhead) 17)
   (define agg (aggregate-research-metrics (list hm mm) 2 0))
   (check-equal? (hash-ref agg 'gate-attempts) "unavailable")
-  (check-equal? (hash-ref (hash-ref agg 'research-metric-statuses) 'gate-attempts)
-                "unavailable"))
+  (check-equal? (hash-ref (hash-ref agg 'research-metric-statuses) 'gate-attempts) "unavailable"))
 
 (test-case "C4 fixture notes literal equality across coding and behavioral oracle"
   (check-equal? interface-notes-content interface-notes-expected))
@@ -167,17 +180,25 @@
 (test-case "mission event tap persists allowlisted telemetry with JSON-safe enum values"
   (define-values (tap entries) (make-event-tap))
   (tap (gate-envelope "tool.completion-gate.evidence"
-                      (make-completion-gate-event
-                       "tool.completion-gate.evidence"
-                       (hasheq 'attempts 1 'result 'fail
-                               'verification-ms 42 'checks-count 1
-                               'timed-out-checks 0 'preflight-reason #f
-                               'forbidden "secret-path"))))
+                      (make-completion-gate-event "tool.completion-gate.evidence"
+                                                  (hasheq 'attempts
+                                                          1
+                                                          'result
+                                                          'fail
+                                                          'verification-ms
+                                                          42
+                                                          'checks-count
+                                                          1
+                                                          'timed-out-checks
+                                                          0
+                                                          'preflight-reason
+                                                          #f
+                                                          'forbidden
+                                                          "secret-path"))))
   (tap (gate-envelope "tool.completion-gate.decision"
                       (make-completion-gate-event
                        "tool.completion-gate.decision"
-                       (hasheq 'task-complete-call? #f
-                               'gate-enabled? #t 'evidence-produced? #f))))
+                       (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))))
   (define captured (entries))
   (check-equal? (length captured) 2)
   (define ev (first captured))
@@ -187,30 +208,65 @@
     (check-false (symbol? v))))
 
 (test-case "single extraction seam separates refusals, premature claims, correction and admission"
-  (define evs
-    (lambda (name fields)
-      (hash-set (make-completion-gate-event name fields) 'name name)))
+  (define evs (lambda (name fields) (hash-set (make-completion-gate-event name fields) 'name name)))
   (define events
     (list (evs "tool.completion-gate.decision"
                (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
           (evs "tool.completion-gate.evidence"
-               (hasheq 'attempts 1 'result 'fail 'verification-ms 40
-                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+               (hasheq 'attempts
+                       1
+                       'result
+                       'fail
+                       'verification-ms
+                       40
+                       'preflight-reason
+                       #f
+                       'checks-count
+                       1
+                       'timed-out-checks
+                       0))
           (evs "tool.completion-gate.refused"
-               (hasheq 'task-complete #t 'admitted? #f 'attempts 1
-                       'binding-complete? #t 'evidence-present? #t
-                       'completion-status 'verification-failed))
+               (hasheq 'task-complete
+                       #t
+                       'admitted?
+                       #f
+                       'attempts
+                       1
+                       'binding-complete?
+                       #t
+                       'evidence-present?
+                       #t
+                       'completion-status
+                       'verification-failed))
           (evs "tool.completion-gate.refused"
-               (hasheq 'task-complete #t 'admitted? #f 'attempts 1
-                       'binding-complete? #t 'evidence-present? #f
-                       'completion-status 'verification-unavailable))
+               (hasheq 'task-complete
+                       #t
+                       'admitted?
+                       #f
+                       'attempts
+                       1
+                       'binding-complete?
+                       #t
+                       'evidence-present?
+                       #f
+                       'completion-status
+                       'verification-unavailable))
           (evs "tool.completion-gate.evidence"
-               (hasheq 'attempts 2 'result 'pass 'verification-ms 55
-                       'preflight-reason #f 'checks-count 2 'timed-out-checks 0))
+               (hasheq 'attempts
+                       2
+                       'result
+                       'pass
+                       'verification-ms
+                       55
+                       'preflight-reason
+                       #f
+                       'checks-count
+                       2
+                       'timed-out-checks
+                       0))
           (evs "tool.completion-gate.decision"
                (hasheq 'task-complete-call? #t 'gate-enabled? #t 'evidence-produced? #t))
-          (evs "tool.completion-gate.admitted"
-               (hasheq 'task-complete #t 'admitted? #t 'attempts 2))))
+          (evs "tool.completion-gate.admitted" (hasheq 'task-complete #t 'admitted? #t 'attempts 2))))
   (define ev (completion-gate-evidence-from-events events))
   (define claims (hash-ref ev 'completion-claim))
   (check-equal? (hash-ref claims 'refused-completions) 2)
@@ -222,49 +278,102 @@
   (check-false (hash-ref (completion-gate-evidence-from-events '()) 'completion-verification)))
 
 (test-case "successive 40 ms and 55 ms checks contribute 95 ms total and preserve final result"
-  (define evs
-    (lambda (name fields)
-      (hash-set (make-completion-gate-event name fields) 'name name)))
+  (define evs (lambda (name fields) (hash-set (make-completion-gate-event name fields) 'name name)))
   (define events
     (list (evs "tool.completion-gate.evidence"
-               (hasheq 'attempts 1 'result 'fail 'verification-ms 40
-                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+               (hasheq 'attempts
+                       1
+                       'result
+                       'fail
+                       'verification-ms
+                       40
+                       'preflight-reason
+                       #f
+                       'checks-count
+                       1
+                       'timed-out-checks
+                       0))
           (evs "tool.completion-gate.evidence"
-               (hasheq 'attempts 1 'result 'pass 'verification-ms 55
-                       'preflight-reason #f 'checks-count 2 'timed-out-checks 0))))
+               (hasheq 'attempts
+                       1
+                       'result
+                       'pass
+                       'verification-ms
+                       55
+                       'preflight-reason
+                       #f
+                       'checks-count
+                       2
+                       'timed-out-checks
+                       0))))
   (define ev (completion-gate-evidence-from-events events))
   (define cv (hash-ref ev 'completion-verification))
   (check-equal? (hash-ref cv 'duration-ms) 95)
   (check-equal? (hash-ref cv 'attempts) 2)
   (check-equal? (hash-ref cv 'result) "pass")
-  (define rec (hasheq 'treatment-arm "ON" 'workload "test-fix"
-                      'completion-gate-telemetry events 'completion-verification cv))
+  (define rec
+    (hasheq 'treatment-arm
+            "ON"
+            'workload
+            "test-fix"
+            'completion-gate-telemetry
+            events
+            'completion-verification
+            cv))
   (check-equal? (hash-ref (research-metrics-from-records (list rec)) 'verification-overhead) 95)
   (check-equal? (hash-ref (research-metrics-from-records (list rec)) 'gate-attempts) 2))
 
 (test-case "ON/OFF applicability, per-run non-exercise and refused vs premature claim semantics"
-  (define evs
-    (lambda (name fields)
-      (hash-set (make-completion-gate-event name fields) 'name name)))
+  (define evs (lambda (name fields) (hash-set (make-completion-gate-event name fields) 'name name)))
   (define on-telemetry
     (list (evs "tool.completion-gate.decision"
                (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
           (evs "tool.completion-gate.decision"
                (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
           (evs "tool.completion-gate.evidence"
-               (hasheq 'attempts 1 'result 'fail 'verification-ms 31
-                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+               (hasheq 'attempts
+                       1
+                       'result
+                       'fail
+                       'verification-ms
+                       31
+                       'preflight-reason
+                       #f
+                       'checks-count
+                       1
+                       'timed-out-checks
+                       0))
           (evs "tool.completion-gate.refused"
-               (hasheq 'task-complete #t 'admitted? #f 'attempts 1
-                       'binding-complete? #t 'evidence-present? #t
-                       'completion-status 'verification-unavailable))))
-  (define on-rec (hasheq 'treatment-arm "ON" 'workload "test-fix"
-                         'completion-gate-telemetry on-telemetry
-                         'completion-verification
-                         (hasheq 'attempts 1 'result "fail" 'duration-ms 31)
-                         'completion-claim
-                         (hasheq 'refused-completions 1 'premature-claims 0
-                                 'admitted 0 'status "verification-unavailable")))
+               (hasheq 'task-complete
+                       #t
+                       'admitted?
+                       #f
+                       'attempts
+                       1
+                       'binding-complete?
+                       #t
+                       'evidence-present?
+                       #t
+                       'completion-status
+                       'verification-unavailable))))
+  (define on-rec
+    (hasheq 'treatment-arm
+            "ON"
+            'workload
+            "test-fix"
+            'completion-gate-telemetry
+            on-telemetry
+            'completion-verification
+            (hasheq 'attempts 1 'result "fail" 'duration-ms 31)
+            'completion-claim
+            (hasheq 'refused-completions
+                    1
+                    'premature-claims
+                    0
+                    'admitted
+                    0
+                    'status
+                    "verification-unavailable")))
   (define off-rec (hasheq 'treatment-arm "OFF" 'workload "test-fix"))
   (define m (research-metrics-from-records (list on-rec off-rec)))
   ;; OFF arm is not-applicable, never counted as missing evidence.
@@ -277,18 +386,19 @@
   (check-equal? (hash-ref m 'verification-overhead) 31)
   (define statuses (hash-ref m 'research-metric-statuses))
   (for ([k '(gate-attempts gate-exercised-runs
-             ordinary-non-completion-batch-runs zero-gate-exercise-runs
-             refused-completions premature-claim-runs verification-overhead)])
+                           ordinary-non-completion-batch-runs
+                           zero-gate-exercise-runs
+                           refused-completions
+                           premature-claim-runs
+                           verification-overhead)])
     (check-equal? (hash-ref statuses k) "directly-measured"))
   (check-equal? (hash-ref (hash-ref (research-metrics-from-records (list off-rec))
-                                   'research-metric-statuses)
+                                    'research-metric-statuses)
                           'gate-attempts)
                 "not-applicable"))
 
 (test-case "zero gate exercise and ordinary non-completion batches are verified independently"
-  (define evs
-    (lambda (name fields)
-      (hash-set (make-completion-gate-event name fields) 'name name)))
+  (define evs (lambda (name fields) (hash-set (make-completion-gate-event name fields) 'name name)))
   ;; Run A: only ordinary non-completion tool batches, zero gate exercise.
   (define ordinary-only
     (list (evs "tool.completion-gate.decision"
@@ -301,13 +411,22 @@
     (list (evs "tool.completion-gate.decision"
                (hasheq 'task-complete-call? #f 'gate-enabled? #t 'evidence-produced? #f))
           (evs "tool.completion-gate.evidence"
-               (hasheq 'attempts 1 'result 'pass 'verification-ms 40
-                       'preflight-reason #f 'checks-count 1 'timed-out-checks 0))
+               (hasheq 'attempts
+                       1
+                       'result
+                       'pass
+                       'verification-ms
+                       40
+                       'preflight-reason
+                       #f
+                       'checks-count
+                       1
+                       'timed-out-checks
+                       0))
           (evs "tool.completion-gate.decision"
                (hasheq 'task-complete-call? #t 'gate-enabled? #t 'evidence-produced? #t))))
   (define (rec telemetry)
-    (hasheq 'treatment-arm "ON" 'workload "test-fix"
-            'completion-gate-telemetry telemetry))
+    (hasheq 'treatment-arm "ON" 'workload "test-fix" 'completion-gate-telemetry telemetry))
   (define a (rec ordinary-only))
   (define b (rec '()))
   (define c (rec exercised))
@@ -319,4 +438,3 @@
   (define m (research-metrics-from-records (list a c)))
   (check-equal? (hash-ref m 'ordinary-non-completion-batch-runs) 2)
   (check-equal? (hash-ref m 'zero-gate-exercise-runs) 1))
-
