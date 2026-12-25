@@ -95,8 +95,28 @@
       (hget run 'tool-completion-verification #f)
       (hget eco 'completion-verification #f)))
 
+;; OFF/ON applicability: trusted gate telemetry exists only for ON arms.
+;; OFF arms are "not-applicable" by design, never "unavailable" missing evidence.
+(define (not-applicable-metric source note)
+  (make-metric #f "not-applicable" source note))
+
+(define (arm-of run)
+  (or (hget run 'treatment-arm #f)
+      (let ([a (hget run 'arm #f)])
+        (and (member a '("ON" "OFF")) a))
+      (hget run 'arm-label #f)))
+
+(define (gate-inapplicable? run)
+  (equal? (arm-of run) "OFF"))
+
 (define (trusted-gate-exercise run)
-  (define cv (trusted-record run))
+  (if (gate-inapplicable? run)
+      (not-applicable-metric "OFF arm: trusted completion gate disabled"
+                             "Trusted gate applicability is ON-only; OFF arm has no gate.")
+      (let ([cv (trusted-record run)])
+        (trusted-gate-exercise/cv cv))))
+
+(define (trusted-gate-exercise/cv cv)
   (cond
     [(not (hash? cv))
      (unavailable-metric "trusted completion-verification record"
@@ -117,7 +137,12 @@
                          "Trusted record present but invocation not recorded.")]))
 
 (define (trusted-gate-attempts run)
-  (define cv (trusted-record run))
+  (if (gate-inapplicable? run)
+      (not-applicable-metric "OFF arm: trusted completion gate disabled"
+                             "Trusted gate applicability is ON-only.")
+      (trusted-gate-attempts/cv (trusted-record run))))
+
+(define (trusted-gate-attempts/cv cv)
   (if (and (hash? cv) (integer? (hget cv 'attempts #f)))
       (make-metric (hget cv 'attempts)
                    "directly-measured"
@@ -129,7 +154,12 @@
                           66)))
 
 (define (gate-verification-overhead run)
-  (define cv (trusted-record run))
+  (if (gate-inapplicable? run)
+      (not-applicable-metric "OFF arm: trusted completion gate disabled"
+                             "Trusted gate timing applicability is ON-only.")
+      (gate-verification-overhead/cv (trusted-record run))))
+
+(define (gate-verification-overhead/cv cv)
   (define ms
     (and (hash? cv)
          (or (and (number? (hget cv 'duration-ms #f)) (hget cv 'duration-ms))
@@ -190,33 +220,72 @@
          "Mismatch means the configured defect label is absent from oracle subgoals; a passing subgoal is not a mismatch."
          w16))))
 
+(define (claim-record run)
+  (or (hget run 'completion-claim #f)
+      (hget run 'tool-completion-claim #f)
+      (hget run 'tool.set-task-state.completed #f)
+      (completion-gate-claims (hget run 'completion-gate-telemetry '()))))
+
+(define (refused-completion-audit run)
+  (if (gate-inapplicable? run)
+      (not-applicable-metric "OFF arm: trusted completion gate disabled"
+                             "Refused completion is an ON-arm gate outcome.")
+      (let ([claim (claim-record run)])
+        (if (and (hash? claim) (integer? (hget claim 'refused-completions #f)))
+            (make-metric (hget claim 'refused-completions)
+                         "directly-measured"
+                         "bounded completion-gate telemetry events"
+                         "All refused task-complete claims, including legitimate verification-unavailable refusals.")
+            (unavailable-metric "set-task-state completion-claim record"
+                                "No durable refused-completion count.")))))
+
+;; A refused completion is not automatically a proven premature claim: only
+;; refusals with a failed/missing-verification completion claim count as
+;; premature claims.
 (define (premature-claim-audit run)
-  (define claim
-    (or (hget run 'completion-claim #f)
-        (hget run 'tool-completion-claim #f)
-        (hget run 'tool.set-task-state.completed #f)
-        (completion-gate-claims (hget run 'completion-gate-telemetry '()))))
-  (cond
-    [(not (hash? claim))
-     (unavailable-metric "set-task-state completion-claim record"
-                         "Terminal outcome alone cannot identify an ungated completion claim."
-                         0)]
-    [(integer? (hget claim 'premature-claims #f))
-     (make-metric (> (hget claim 'premature-claims 0) 0)
-                  "directly-measured"
-                  "bounded completion-gate telemetry events"
-                  "Direct count of refused task-complete claims in durable telemetry.")]
-    [else
-     (define status (or (hget claim 'status #f) (hget claim 'claim-status #f)))
-     (define result (or (hget claim 'verification-result #f) (hget claim 'gate-result #f)))
-     (if (or (not status) (not result))
-         (unavailable-metric "set-task-state completion-claim record"
-                             "Claim record lacks status or gate result.")
-         (make-metric (and (member status '("task-complete" "completed"))
-                           (not (check-passed? result)))
-                      "directly-measured"
-                      "set-task-state completion-claim record"
-                      "Premature claim requires a completion claim plus gate decision."))]))
+  (if (gate-inapplicable? run)
+      (not-applicable-metric "OFF arm: trusted completion gate disabled"
+                             "Premature-claim applicability is ON-only.")
+      (let ([claim (claim-record run)])
+        (cond
+          [(not (hash? claim))
+           (unavailable-metric "set-task-state completion-claim record"
+                               "Terminal outcome alone cannot identify an ungated completion claim."
+                               0)]
+          [(integer? (hget claim 'premature-claims #f))
+           (make-metric (> (hget claim 'premature-claims 0) 0)
+                        "directly-measured"
+                        "bounded completion-gate telemetry events"
+                        "Proven premature completion claims; excludes verification-unavailable refusals.")]
+          [else
+           (define status (or (hget claim 'status #f) (hget claim 'claim-status #f)))
+           (define result (or (hget claim 'verification-result #f) (hget claim 'gate-result #f)))
+           (if (or (not status) (not result))
+               (unavailable-metric "set-task-state completion-claim record"
+                                   "Claim record lacks status or gate result.")
+               (make-metric (and (member status '("task-complete" "completed"))
+                                 (not (check-passed? result)))
+                            "directly-measured"
+                            "set-task-state completion-claim record"
+                            "Premature claim requires a completion claim plus gate decision."))]))))
+
+;; Per-run non-exercise indicator (0/1), not a count of decision events.
+(define (non-exercise-audit run)
+  (if (gate-inapplicable? run)
+      (not-applicable-metric "OFF arm: trusted completion gate disabled"
+                             "Non-exercise applicability is ON-only.")
+      (let ([telemetry (hget run 'completion-gate-telemetry '())])
+        (if (not (pair? telemetry))
+            (unavailable-metric "bounded completion-gate telemetry events"
+                                "No durable telemetry retained for this run.")
+            (make-metric
+             (if (for/or ([e (in-list telemetry)])
+                   (and (equal? (hget e 'name #f) "tool.completion-gate.decision")
+                        (equal? (hget e 'task-complete-call? #f) #f)))
+                 1 0)
+             "directly-measured"
+             "bounded completion-gate telemetry events"
+             "Per-run indicator that the gate was exercised on a non-task-complete tool call.")))))
 
 (define (terminal-outcome-observation run)
   (make-metric (hget run 'terminal-outcome "unknown")
@@ -264,6 +333,10 @@
           (defect-label-audit record defect-label)
           'premature-claim
           (premature-claim-audit record)
+          'refused-completions
+          (refused-completion-audit record)
+          'non-exercise
+          (non-exercise-audit record)
           'terminal-outcome
           (terminal-outcome-observation record)
           'observed-input
@@ -362,31 +435,37 @@
      'wall-time-ms
      (- (hget campaign 'end 0) (hget campaign 'start 0))
      'gate-exercise
-     (if (and (equal? (hash-ref (hash-ref on-run 'gate-exercise) 'status) "directly-measured")
-              (equal? (hash-ref (hash-ref off-run 'gate-exercise) 'status) "directly-measured"))
-         (hasheq 'status
-                 "directly-measured"
-                 'on
-                 (hash-ref (hash-ref on-run 'gate-exercise) 'value)
-                 'off
-                 (hash-ref (hash-ref off-run 'gate-exercise) 'value))
-         (unavailable-metric "trusted completion-verification record"
-                             "No per-arm trusted gate record retained."
-                             18))
+     (cond
+       [(equal? (hash-ref (hash-ref on-run 'gate-exercise) 'status) "directly-measured")
+        (hasheq 'status "directly-measured"
+                'on (hash-ref (hash-ref on-run 'gate-exercise) 'value)
+                'off "not-applicable")]
+       [else
+        (unavailable-metric "trusted completion-verification record"
+                            "No ON-arm trusted gate record retained."
+                            18)])
      'bash-starts
      (+ (hash-ref (hash-ref on-run 'bash-starts) 'value)
         (hash-ref (hash-ref off-run 'bash-starts) 'value))
      'gate-attempts
-     (if (and (equal? (hash-ref (hash-ref on-run 'gate-attempts) 'status) "directly-measured")
-              (equal? (hash-ref (hash-ref off-run 'gate-attempts) 'status) "directly-measured"))
-         (+ (hash-ref (hash-ref on-run 'gate-attempts) 'value)
-            (hash-ref (hash-ref off-run 'gate-attempts) 'value))
+     (if (equal? (hash-ref (hash-ref on-run 'gate-attempts) 'status) "directly-measured")
+         (hash-ref (hash-ref on-run 'gate-attempts) 'value)
          unavailable)
      'gate-overhead
-     (if (and (equal? (hash-ref (hash-ref on-run 'gate-overhead) 'status) "directly-measured")
-              (equal? (hash-ref (hash-ref off-run 'gate-overhead) 'status) "directly-measured"))
-         (+ (hash-ref (hash-ref on-run 'gate-overhead) 'value)
-            (hash-ref (hash-ref off-run 'gate-overhead) 'value))
+     (if (equal? (hash-ref (hash-ref on-run 'gate-overhead) 'status) "directly-measured")
+         (hash-ref (hash-ref on-run 'gate-overhead) 'value)
+         unavailable)
+     'non-exercise-runs
+     (if (equal? (hash-ref (hash-ref on-run 'non-exercise) 'status) "directly-measured")
+         (hash-ref (hash-ref on-run 'non-exercise) 'value)
+         unavailable)
+     'premature-claim-runs
+     (if (equal? (hash-ref (hash-ref on-run 'premature-claim) 'status) "directly-measured")
+         (if (hash-ref (hash-ref on-run 'premature-claim) 'value) 1 0)
+         unavailable)
+     'refused-completions
+     (if (equal? (hash-ref (hash-ref on-run 'refused-completions) 'status) "directly-measured")
+         (hash-ref (hash-ref on-run 'refused-completions) 'value)
          unavailable))))
 
 ;; ---------------------------------------------------------------------------
@@ -403,8 +482,17 @@
                   invalid-argument-runs
                   observer-failure-runs
                   premature-claim-runs
+                  refused-completions
                   defect-label-mismatch-runs
                   recovery-success-runs
+                  verification-overhead))
+
+;; Trusted gate metrics apply only to ON arms.
+(define on-only-research-metric-keys
+  '(gate-attempts gate-exercised-runs
+                  non-exercise-runs
+                  premature-claim-runs
+                  refused-completions
                   verification-overhead))
 
 (define stage-keys
@@ -437,34 +525,37 @@
 (define (code-of rec)
   (hget (hget rec 'evidence-diagnostic (hasheq)) 'code "clean"))
 
-(define (decision-non-exercise-count rec)
-  (define telemetry (hget rec 'completion-gate-telemetry '()))
-  (and (pair? telemetry)
-       (for/sum ([e (in-list telemetry)]
-                 #:when (and (equal? (hget e 'name #f)
-                                     "tool.completion-gate.decision")
-                             (equal? (hget e 'task-complete-call? #f) #f)))
-         1)))
-
 (define (research-metrics-from-records records)
   (define recs (if (list? records) records '()))
-  (define gate-ex (map trusted-gate-exercise recs))
-  (define gate-at (map trusted-gate-attempts recs))
-  (define overhead (map gate-verification-overhead recs))
-  (define claims (map premature-claim-audit recs))
+  ;; When schedule arm is present (driver condensed records), trusted gate
+  ;; metrics are computed over ON-arm records only. Historical offline records
+  ;; without arm labels preserve legacy unavailable semantics.
+  (define armed? (andmap (lambda (r) (member (arm-of r) '("ON" "OFF"))) recs))
+  (define on-recs (filter (lambda (r) (equal? (arm-of r) "ON")) recs))
+  (define gate-recs (if armed? on-recs recs))
+  (define gate-ex (map trusted-gate-exercise gate-recs))
+  (define gate-at (map trusted-gate-attempts gate-recs))
+  (define overhead (map gate-verification-overhead gate-recs))
+  (define claims (map premature-claim-audit gate-recs))
+  (define refusals (map refused-completion-audit gate-recs))
   (define labels (for/list ([rec (in-list recs)])
                    (defect-label-audit rec
                                        (hget (default-defect-labels)
                                              (hget rec 'workload #f)
                                              #f))))
-  (define non-ex (map decision-non-exercise-count recs))
+  (define non-ex (map non-exercise-audit gate-recs))
+  (define on-only-value
+    (lambda (metrics reducer)
+      (cond [(and armed? (null? gate-recs)) #f]
+            [(all-measured? metrics) (reducer metrics)]
+            [else unavailable])))
   (define metric-values
     (hasheq 'gate-attempts
-            (if (all-measured? gate-at) (sum-measured gate-at) unavailable)
+            (on-only-value gate-at sum-measured)
             'gate-exercised-runs
-            (if (all-measured? gate-ex) (count-true gate-ex) unavailable)
+            (on-only-value gate-ex count-true)
             'non-exercise-runs
-            (if (andmap number? non-ex) (apply + non-ex) unavailable)
+            (on-only-value non-ex sum-measured)
             'oracle-unavailable-runs
             (count (lambda (rec) (equal? (code-of rec) "oracle-unavailable")) recs)
             'permission-refusal-runs
@@ -476,19 +567,25 @@
             'observer-failure-runs
             (count (lambda (rec) (equal? (code-of rec) "observer-failure")) recs)
             'premature-claim-runs
-            (if (all-measured? claims) (count-true claims) unavailable)
+            (on-only-value claims count-true)
+            'refused-completions
+            (on-only-value refusals sum-measured)
             'defect-label-mismatch-runs
             (for/sum ([m (in-list labels)])
               (hget (hash-ref m 'value) 'mismatches 0))
             'recovery-success-runs
             (count (lambda (rec) (hget rec 'recovery-success? #f)) recs)
             'verification-overhead
-            (if (all-measured? overhead) (sum-measured overhead) unavailable)))
+            (on-only-value overhead sum-measured)))
   (define statuses
     (for/hasheq ([k (in-list research-metric-keys)])
-      (values k (if (equal? (hash-ref metric-values k) unavailable)
-                    "unavailable"
-                    "directly-measured"))))
+      (values k
+              (cond
+                [(equal? (hash-ref metric-values k) unavailable) "unavailable"]
+                [(and (memq k on-only-research-metric-keys)
+                      (not (hash-has-key? metric-values k))) "not-applicable"]
+                [(equal? (hash-ref metric-values k) #f) "not-applicable"]
+                [else "directly-measured"]))))
   (hash-set* metric-values
              'research-metric-statuses
              statuses
@@ -522,6 +619,8 @@
                   (equal? (hash-ref statuses k #f) "unavailable"))
               (values (hash-set h k unavailable)
                       (hash-set statuses k "unavailable"))]
+             [(or (equal? s "not-applicable") (not (number? v)))
+              (values h statuses)]
              [else
               (values (hash-update h k (lambda (old) (+ old v)) 0)
                       (hash-set statuses k "directly-measured"))])]))))

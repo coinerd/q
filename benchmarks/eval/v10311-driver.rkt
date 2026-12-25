@@ -959,6 +959,14 @@
                (lambda (ledger-arm run-cfg make-producer)
                  (define task
                    (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
+                 (define schedule-arm
+                   (hash-ref (first (filter (lambda (e)
+                                              (equal? (hash-ref e 'order)
+                                                      (if (symbol? ledger-arm)
+                                                          (symbol->string ledger-arm)
+                                                          ledger-arm)))
+                                            pair))
+                             'arm))
                  (set-box! (current-v10311-failure-context)
                            (hash-set (unbox (current-v10311-failure-context)) 'phase "run"))
                  (parameterize ([current-coding-price-table #f]
@@ -985,6 +993,8 @@
                    (define condensed
                      (hasheq 'task
                              (symbol->string (coding-task-id task))
+                             'treatment-arm
+                             schedule-arm
                              'verified
                              (hash-ref rec 'verified-completion? #f)
                              'economy
