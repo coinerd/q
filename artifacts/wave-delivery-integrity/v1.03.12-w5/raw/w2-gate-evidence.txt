@@ -1,0 +1,1 @@
+W2 #10366: runtime-owned trusted evidence producer and bounded gate integration; malformed metadata fails closed. PR #10369; no production default activation, no capability promotion.

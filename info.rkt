@@ -5,7 +5,7 @@
 
 (define collection "q")
 (define pkg-name "q")
-(define version "1.03.11")
+(define version "1.03.12")
 (define pkg-desc "A local-first, extensible coding agent runtime")
 
 ;; Owned regression evidence authenticates structured RackUnit assertions at runtime.

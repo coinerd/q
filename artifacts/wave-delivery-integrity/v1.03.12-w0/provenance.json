@@ -1,0 +1,83 @@
+{
+ "acceptance-criteria-sha256": "d4d874cfdef9294c731ffa17ff1e22891ac38dc6562a5cc4d5b9966c9ad73e75",
+ "baseline": "a3e404461ac184437ce44ce5e9f1ae759340750f",
+ "checks": {
+  "gate-honesty": "G1-G34, ADR-0015 #:opaque, #10270, W13-W17 evidence, W17 ABSTAIN, frozen thresholds, sandbox/approval boundaries, combine-with-original=false, immutable r8/r9 records and all v1.activation.* defaults preserved; E3 default OFF; no real-model effectiveness, significance or activation claim.",
+  "review": "Independent exact-head reviews APPROVED for plan, P1, P2/E3 and final qualification wave; protected CI clean at each merged head with merge trees identical to reviewed trees; final wave PR #10406 18/18 completed after one infra-only test (0) 120s timeout rerun, 0 failed; squashed as 3933674f28ea8cae6c076e3adca8c33020d4f598 with tree 3ea61bb6f95c546c4764483b61e716e892371d49."
+ },
+ "implementation": [
+  {
+   "merge": "85b65e2f825a08a39987c13f90ace16ea7c037de",
+   "pr": 10403,
+   "pr-ci": "18/18 completed, 0 failed; exact-head APPROVED; tree 7b1fbb008649d9833851c29e568faaf6a79a162d",
+   "reviewed": "92e6e7653f7e43c68911c15d0df264e0887dd5b4"
+  },
+  {
+   "merge": "9d31d858318b548482ac120347430d60bbd55f47",
+   "pr": 10405,
+   "pr-ci": "19/19 completed, 0 failed after one infra-only test (0) rerun; exact-head APPROVED; tree 65a684ecf43b9064f577830e85847f5dc9206e17",
+   "reviewed": "79d8c5bfaa26501a0bd5e8980c4f1c196fa8a4e6"
+  },
+  {
+   "merge": "3933674f28ea8cae6c076e3adca8c33020d4f598",
+   "pr": 10406,
+   "pr-ci": "18/18 completed, 0 failed after one infra-only test (0) 120.065s timeout rerun; exact-head APPROVED; tree 3ea61bb6f95c546c4764483b61e716e892371d49",
+   "reviewed": "97dec8cd9afafff5c30db67fbe028e5554ae0d77"
+  }
+ ],
+ "milestone": 929,
+ "plan": "9665ac29a1c7401a8f69998f32e732b051d1f2172f2c6a5803a8767c4cc3d91b",
+ "plan-file": ".planning/PLAN-V1.03.12.md (workspace, repo-external)",
+ "recorded-head": "3933674f28ea8cae6c076e3adca8c33020d4f598",
+ "schema": "artifact-provenance-matrix/1",
+ "validation-sha256": "d1a8f31474c79e80ff006751a0d4c3148fe39f29a142db19f61d4f39bb7e2f77",
+ "version": "1.03.12",
+ "waves": [
+  {
+   "disposition": "Exact r9 attribution, direct bounded gate telemetry and single authoritative metric pipeline; ON-only applicability; historical r1-r9 unavailable preserved.",
+   "issue": 10398,
+   "prs": [
+    10403,
+    10406
+   ],
+   "wave": "W1"
+  },
+  {
+   "disposition": "Serialized tool-schema generation-keyed cache: local CPU/allocation improvement only, byte-identical output, 0 token effect.",
+   "issue": 10400,
+   "prs": [
+    10403,
+    10406
+   ],
+   "wave": "W2"
+  },
+  {
+   "disposition": "Policy-aware tool-schema projection prototype default OFF; exact outbound identities/wire bytes verified across 18-run loopback; registry and execution-time authorization unchanged.",
+   "issue": 10401,
+   "prs": [
+    10405,
+    10406
+   ],
+   "wave": "W3"
+  },
+  {
+   "disposition": "Discriminating offline workloads and baselines B0-B3 plus persisted telemetry read-back; no live model effectiveness claim.",
+   "issue": 10399,
+   "prs": [
+    10403,
+    10406
+   ],
+   "wave": "W4"
+  },
+  {
+   "disposition": "Offline qualification, canonical derived regeneration, exact-head reviews, protected CI and merge reconciliation; E2 deferred; no live campaign, activation, publication, tagging or milestone closure.",
+   "issue": 10402,
+   "prs": [
+    10403,
+    10405,
+    10406
+   ],
+   "wave": "W5"
+  }
+ ]
+}

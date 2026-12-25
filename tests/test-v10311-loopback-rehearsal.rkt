@@ -101,7 +101,7 @@
         [(OFF) (check-equal? n 0) (set! off-with-telemetry (add1 off-with-telemetry))])))
   (check-equal? on-with-telemetry 9)
   (check-equal? off-with-telemetry 9)
-  ;; v1.03.12 final: single authoritative metric pipeline with status tags.
+  ;; Final qualification: single authoritative metric pipeline with status tags.
   ;; The loopback fixture binds an enabled trusted gate runtime on ON arms,
   ;; so gate metrics are directly measured (ON-only), while historical r1-r9
   ;; records without telemetry remain "unavailable".

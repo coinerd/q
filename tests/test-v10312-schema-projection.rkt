@@ -9,7 +9,7 @@
 ;; @suite default
 ;; @boundary unit
 
-;; v1.03.12 P2 (E1) and E3: serialized tool-schema caching differential tests
+;; P2 (E1) and E3: serialized tool-schema caching differential tests
 ;; and default-OFF policy-aware projection with zero unauthorized exposure.
 
 (require json

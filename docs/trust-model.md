@@ -1,4 +1,4 @@
-<!-- verified-against: 1.03.11 -->
+<!-- verified-against: 1.03.12 -->
 # Trust Model
 
 ## Trust Levels
