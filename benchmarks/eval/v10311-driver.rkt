@@ -33,11 +33,16 @@
                   current-campaign-limits
                   current-campaign-monotonic-ms
                   current-campaign-admission-log
+                  attempt-model-time
                   transport-failure-stage
                   transport-diagnostic-class
                   transport-diagnostic-origin)
          "controlled-campaign.rkt"
          "evidence-diagnostics.rkt"
+         (only-in "v10311-offline-evaluation.rkt"
+                  research-metric-keys
+                  research-metrics-from-records
+                  aggregate-research-metrics)
          "../mission/provider.rkt"
          (only-in "../mission/runner.rkt" current-mission-config-extras))
 
@@ -328,12 +333,7 @@
     (for/sum ([s (in-list prior-states)]) (hash-ref (campaign-totals s) 'provider-quota)))
   (define used-model-ms
     (for/sum ([s (in-list prior-states)])
-             (for/sum ([row (in-list (hash-ref s 'attempts '()))])
-                      (define a (hash-ref row 'start-ms #f))
-                      (define b (hash-ref row 'end-ms #f))
-                      (if (and (integer? a) (integer? b) (>= b a))
-                          (- b a)
-                          0))))
+      (attempt-model-time (hash-ref s 'attempts '()))))
   (hasheq 'per-run-tokens
           (hash-ref ceilings 'per_run_tokens)
           'per-run-requests
@@ -651,11 +651,17 @@
   (define target (or out-path (build-path (current-directory) "v10311-failure.json")))
   (define dir (or (path-only target) (current-directory)))
   (make-directory* dir)
-  (call-with-output-file target (lambda (o) (write-json report o)) #:exists 'truncate/replace)
+  ;; v1.03.12 P1 (C5): serialize the redacted failure report once and copy
+  ;; the exact bytes to the diagnostics snapshot; no divergent second encode.
+  (define report-bytes
+    (call-with-output-bytes (lambda (o) (write-json report o))))
+  (call-with-output-file target
+                         (lambda (o) (write-bytes report-bytes o))
+                         #:exists 'truncate/replace)
   (define diag-target
     (build-path dir (string-append (path->string (file-name-from-path target)) ".diagnostics.json")))
   (call-with-output-file diag-target
-                         (lambda (o) (write-json (hash-set report 'kind "diagnostic-snapshot") o))
+                         (lambda (o) (write-bytes report-bytes o))
                          #:exists 'truncate/replace)
   (void target))
 
@@ -753,21 +759,15 @@
          (and (row-conclusively-settled? r) #t))
        #t))
 
-(define (state-model-ms state)
-  (for/sum ([row (in-list (hash-ref state 'attempts '()))])
-           (define a (hash-ref row 'start-ms #f))
-           (define b (hash-ref row 'end-ms #f))
-           (if (and (integer? a) (integer? b) (>= b a))
-               (- b a)
-               0)))
-
 (define (remaining-quota? states ceiling started-ms)
   (define totals (map campaign-totals states))
   (define used-tokens
     (for/sum ([t (in-list totals)])
              (+ (hash-ref t 'encumbered-input) (hash-ref t 'encumbered-output))))
   (define used-requests (for/sum ([t (in-list totals)]) (hash-ref t 'physical-requests)))
-  (define used-model-ms (for/sum ([s (in-list states)]) (state-model-ms s)))
+  (define used-model-ms
+    (for/sum ([s (in-list states)])
+      (attempt-model-time (hash-ref s 'attempts '()))))
   (define elapsed (- (current-inexact-monotonic-milliseconds) started-ms))
   (and (< used-tokens (hash-ref ceiling 'total_tokens))
        (<= (+ used-requests 2) (hash-ref ceiling 'physical_provider_requests))
@@ -1002,6 +1002,12 @@
                              (and (hash-ref rec 'recovery-success? #f) #t)
                              'verification-attempts
                              (hash-ref rec 'verification-attempts 0)
+                             'completion-verification
+                             (hash-ref rec 'completion-verification #f)
+                             'completion-gate-telemetry
+                             (hash-ref rec 'completion-gate-telemetry '())
+                             'completion-claim
+                             (hash-ref rec 'completion-claim #f)
                              'infra-failure?
                              (and (hash-ref rec 'infra-failure? #f) #t)))
                    (if endpoint
@@ -1247,99 +1253,6 @@
 ;; v1.03.11 W16: research metrics are derived only from durable, redacted
 ;; evidence already present in each run record. Counts are bounded and never
 ;; include raw arguments, messages, paths, or model text.
-(define research-metric-keys
-  '(gate-attempts gate-exercised-runs
-                  non-exercise-runs
-                  oracle-unavailable-runs
-                  permission-refusal-runs
-                  invalid-argument-runs
-                  observer-failure-runs
-                  premature-claim-runs
-                  defect-label-mismatch-runs
-                  recovery-success-runs
-                  verification-overhead))
-
-(define stage-keys
-  '(attempted committed
-              executed
-              completed
-              denied
-              rejected
-              observer-failures
-              failed-execution
-              non-committed))
-
-(define (merge-stage-counts a b)
-  (for/fold ([h (if (hash? a)
-                    a
-                    (hasheq))])
-            ([(k v) (in-hash (if (hash? b)
-                                 b
-                                 (hasheq)))]
-             #:when (memq k stage-keys))
-    (hash-update h k (lambda (old) (+ old v)) 0)))
-
-(define (research-metrics-from-records records)
-  (define (code-of rec)
-    (hash-ref (hash-ref rec 'evidence-diagnostic (hasheq)) 'code "clean"))
-  (define base
-    (for/hasheq ([k (in-list research-metric-keys)])
-      (values k 0)))
-  (for/fold ([m (hash-set base 'operation-stages (hasheq))])
-            ([rec (in-list (if (list? records)
-                               records
-                               '()))])
-    (define eco (hash-ref rec 'economy (hasheq)))
-    (define code (code-of rec))
-    (define upfront
-      (hasheq 'gate-attempts
-              (hash-ref eco 'independent-checks 0)
-              'gate-exercised-runs
-              (if (hash-ref eco 'gate-exercised? #f) 1 0)
-              'non-exercise-runs
-              (if (equal? code "gate-non-exercise") 1 0)
-              'oracle-unavailable-runs
-              (if (equal? code "oracle-unavailable") 1 0)
-              'permission-refusal-runs
-              (if (member code '("permission-refusal" "blocked-operation")) 1 0)
-              'invalid-argument-runs
-              (if (equal? code "invalid-arguments") 1 0)
-              'observer-failure-runs
-              (if (equal? code "observer-failure") 1 0)
-              'premature-claim-runs
-              (if (equal? (hash-ref rec 'terminal-outcome #f) "unverified-claim") 1 0)
-              'defect-label-mismatch-runs
-              (for/sum ([c (in-list (hash-ref eco 'checks '()))]
-                        #:when (and (regexp-match? #px"defect" (hash-ref c 'label ""))
-                                    (equal? (hash-ref c 'result #f) "pass")))
-                       1)
-              'recovery-success-runs
-              (if (hash-ref rec 'recovery-success? #f) 1 0)
-              'verification-overhead
-              (hash-ref rec 'verification-attempts 0)))
-    (define counted
-      (for/fold ([acc m]) ([(k v) (in-hash upfront)])
-        (hash-update acc k (lambda (old) (+ old v)) 0)))
-    (hash-update counted
-                 'operation-stages
-                 (lambda (old) (merge-stage-counts old (hash-ref rec 'operation-stages (hasheq))))
-                 (hasheq))))
-
-(define (aggregate-research-metrics pairs complete-pairs incomplete-pairs)
-  (define keys (append research-metric-keys '(operation-stages)))
-  (define folded
-    (for/fold ([h (hasheq)]) ([p (in-list pairs)])
-      (for/fold ([h h]) ([k (in-list keys)])
-        (define v (hash-ref p k 0))
-        (hash-update h
-                     k
-                     (lambda (old)
-                       (if (hash? v)
-                           (merge-stage-counts old v)
-                           (+ old v)))
-                     0))))
-  (hash-set* folded 'complete-pairs complete-pairs 'incomplete-pairs incomplete-pairs))
-
 (define (run-v10311-campaign! #:manifest manifest-path
                               #:authorization authorization-path
                               #:review review-path

@@ -32,6 +32,11 @@
                   make-cancellation-token
                   cancel-token!)
          (only-in "../../util/event/event-bus.rkt" make-event-bus subscribe!)
+         ;; v1.03.12 P1 (T1-T4): allowlisted bounded gate telemetry only.
+         (only-in "../../runtime/context-assembly/completion-gate-telemetry.rkt"
+                  completion-gate-telemetry-event?
+                  completion-gate-telemetry-allowed-fields
+                  valid-completion-gate-event?)
          (only-in "../../util/iteration/decision.rkt" current-max-consecutive-tool-calls)
          (only-in "../../util/event/event.rkt"
                   event?
@@ -93,6 +98,15 @@
         (define payload (event-payload evt))
         ((current-mission-retry)
          (and (hash? payload) (hash-ref payload 'errorType (hash-ref payload 'error-type #f)))))
+      (when (completion-gate-telemetry-event? name)
+        (define payload (event-payload evt))
+        (when (valid-completion-gate-event? payload)
+          (define bounded
+            (for/hasheq ([k (in-list completion-gate-telemetry-allowed-fields)]
+                         #:when (hash-has-key? payload k))
+              (values k (hash-ref payload k))))
+          (set-box! log-box (cons (hash-set bounded 'name name 'ts (event-time evt))
+                                  (unbox log-box)))))
       (when (member name
                     '("tool.execution.started" "tool.execution.completed"
                                                "tool.execution.correlated-completed"

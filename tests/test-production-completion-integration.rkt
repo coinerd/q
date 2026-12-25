@@ -28,6 +28,9 @@
          "../tools/tool.rkt"
          "../util/content/content-parts.rkt"
          (only-in "../util/event/event.rkt" event-ev event-payload)
+         (only-in "../runtime/context-assembly/completion-gate-telemetry.rkt"
+                  completion-gate-telemetry-event?
+                  valid-completion-gate-event?)
          "../util/event/event-bus.rkt"
          "../util/message/message.rkt"
          "helpers/w2-mini-git-repo.rkt")
@@ -139,6 +142,65 @@
       (define-values (error? details) (run-completion! repo log-path))
       (check-false error? details)
       (check-regexp-match #px"independently-verified" details))
+
+    (test-case "coordinator emits bounded gate telemetry at the real decision boundary"
+      (define (run-with-bus repo rt msg)
+        (define reg (make-tool-registry))
+        (register-tool! reg set-task-state)
+        (define bus (make-event-bus))
+        (define published (box '()))
+        (subscribe! bus
+                    (lambda (e) (set-box! published (cons e (unbox published))))
+                    #:filter (lambda (e)
+                               (completion-gate-telemetry-event? (event-ev e))))
+        (parameterize ([current-directory repo]
+                       [current-environment-variables (hermetic-git-env)]
+                       [current-completion-verification-runtime rt])
+          (handle-tool-calls-pending/outcome (list msg)
+                                             '()
+                                             #f
+                                             reg
+                                             bus
+                                             "session-telemetry"
+                                             (make-temporary-file "q-telemetry-~a.log")
+                                             #f
+                                             (hash->session-config (hasheq 'project-dir repo))
+                                             #:permission-config (make-permissive-permission-config)))
+        (reverse (unbox published)))
+      (define repo (make-mini-repo! "complete-telemetry"))
+      (mini-commit-file! repo "solution.txt" "fixed" "init")
+      (define off-events (run-with-bus repo #f (completion-message)))
+      (check-equal? off-events '())
+      (define on-events (run-with-bus repo (runtime-config) (completion-message)))
+      (for ([e (in-list on-events)])
+        (check-true (valid-completion-gate-event? (event-payload e))))
+      (define evidence
+        (findf (lambda (e) (equal? (event-ev e) "tool.completion-gate.evidence")) on-events))
+      (check-true (and evidence (eq? (hash-ref (event-payload evidence) 'result #f) 'pass)))
+      (check-equal? (hash-ref (event-payload evidence) 'checks-count #f) 1)
+      (define decision
+        (findf (lambda (e) (equal? (event-ev e) "tool.completion-gate.decision")) on-events))
+      (check-equal? (hash-ref (event-payload decision) 'task-complete-call? #f) #t)
+      (check-equal? (hash-ref (event-payload decision) 'evidence-produced? #f) #t)
+      (define no-call-msg
+        (make-message "assistant-verify"
+                      #f
+                      'assistant
+                      'message
+                      (list (make-tool-call-part "tc-verify"
+                                                 "set-task-state"
+                                                 (hasheq 'state "verification"
+                                                         'event "begin-verify")))
+                      1000
+                      (hasheq)))
+      (define no-call-events (run-with-bus repo (runtime-config) no-call-msg))
+      (define no-call-decision
+        (findf (lambda (e) (equal? (event-ev e) "tool.completion-gate.decision"))
+               no-call-events))
+      (check-equal? (hash-ref (event-payload no-call-decision) 'task-complete-call? #f) #f)
+      (check-equal? (hash-ref (event-payload no-call-decision) 'evidence-produced? #f) #f)
+      (check-false (findf (lambda (e) (equal? (event-ev e) "tool.completion-gate.evidence"))
+                          no-call-events)))
 
     (test-case "concurrent sessions do not share attempt state or bindings"
       (define repo (make-mini-repo! "complete-concurrent"))
