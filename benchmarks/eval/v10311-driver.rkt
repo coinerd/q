@@ -12,12 +12,19 @@
          racket/file
          racket/list
          racket/path
+         racket/set
          racket/port
          racket/runtime-path
          racket/string
          racket/system
          (only-in "../../runtime/context-assembly/trusted-evidence.rkt"
                   current-completion-verification-runtime)
+         (only-in "../../runtime/worker-tool-advertisement.rkt"
+                  current-policy-tool-projection-enabled
+                  current-conclusively-unavailable-tools
+                  current-provider-tool-surface-log)
+         "v10313-workloads.rkt"
+         "v10313-e3-attribution.rkt"
          (only-in "../../runtime/goal/workspace-revision.rkt" current-revision-snapshot)
          (only-in "../../runtime/auth/auth-store.rkt" lookup-credential credential-api-key)
          (only-in "../../util/json/checksum.rkt" sha256-file)
@@ -48,6 +55,7 @@
 
 (provide run-v10311-campaign!
          validate-v10311-manifest!
+         validate-v10313-manifest!
          v10311-manifest-limits
          current-v10311-clock
          current-v10311-head
@@ -101,6 +109,8 @@
 ;; ------------------------------------------------------------
 
 (define MANIFEST-SCHEMA "q-v10311-campaign-manifest-v1")
+(define V10313-MANIFEST-SCHEMA "q-v10313-campaign-manifest-v2")
+(define current-v10313-surface-log (make-parameter (box '())))
 (define AUTHORIZATION-SCHEMA "q-v10311-campaign-authorization-v1")
 (define MODEL "glm-5.3-flash")
 (define ENDPOINT "https://api.z.ai/api/coding/paas/v4")
@@ -258,6 +268,88 @@
   (validate-accounting-flags! (hash-ref manifest 'accounting #f))
   manifest)
 
+;; v1.03.13 manifest-driven generalization: additive schema v2 only. All
+;; v1.03.11 pins, schedules and byte-exact expectations remain untouched.
+(define (validate-v10313-runs! runs)
+  (unless (and (list? runs) (positive? (length runs)) (even? (length runs)))
+    (fail 'schedule "v2 runs must be a non-empty even-length list"))
+  (for ([r runs]
+        [i (in-naturals 1)])
+    (require-hash! r "run")
+    (unless (member (hash-ref r 'workload #f) (map symbol->string v10313-task-names))
+      (fail 'schedule "unknown v2 workload" i))
+    (unless (and (integer? (hash-ref r 'replicate #f)) (>= (hash-ref r 'replicate) 1))
+      (fail 'schedule "invalid v2 replicate" i))
+    (unless (member (hash-ref r 'arm #f) '("OFF" "ON"))
+      (fail 'schedule "v2 arm must be OFF or ON" i))
+    (unless (member (hash-ref r 'order #f) '("B" "T"))
+      (fail 'schedule "v2 order must be B or T" i))
+    (unless (and (string? (hash-ref r 'workspace_key #f))
+                 (non-empty-string? (hash-ref r 'workspace_key)))
+      (fail 'schedule "v2 workspace_key must be a non-empty string" i))
+    (unless (integer? (hash-ref r 'seq #f))
+      (fail 'schedule "v2 seq must be an integer" i)))
+  (define keys (remove-duplicates (map (lambda (r) (hash-ref r 'workspace_key)) runs)))
+  (unless (= (length keys) (quotient (length runs) 2))
+    (fail 'schedule "each v2 pair must have a unique workspace_key"))
+  (for ([k (in-list keys)])
+    (define group (filter (lambda (r) (equal? (hash-ref r 'workspace_key) k)) runs))
+    (unless (and (= (length group) 2)
+                 (equal? (sort (map (lambda (r) (hash-ref r 'arm)) group) string<?) '("OFF" "ON")))
+      (fail 'schedule "each v2 pair must have one OFF and one ON" k)))
+  (define first-arms
+    (for/list ([k (in-list keys)])
+      (define group
+        (sort (filter (lambda (r) (equal? (hash-ref r 'workspace_key) k)) runs)
+              <
+              #:key (lambda (r) (hash-ref r 'seq))))
+      (hash-ref (first group) 'arm)))
+  (unless (= (length (filter (lambda (a) (equal? a "ON")) first-arms))
+             (length (filter (lambda (a) (equal? a "OFF")) first-arms)))
+    (fail 'schedule "v2 schedule must be counterbalanced"))
+  runs)
+
+(define (validate-v10313-manifest! manifest)
+  (require-hash! manifest "manifest")
+  (unless (equal? (hash-ref manifest 'schema #f) V10313-MANIFEST-SCHEMA)
+    (fail 'schema "wrong v2 manifest schema"))
+  (unless (equal? (hash-ref manifest 'treatment #f) V10313-TREATMENT)
+    (fail 'treatment "v2 treatment must be e3-tool-projection"))
+  (unless (equal? (hash-ref (hash-ref manifest 'evidence_policy #f) 'allowed_live_class #f)
+                  "controlled-real-model")
+    (fail 'evidence-policy "manifest must declare controlled-real-model"))
+  (validate-backend! (hash-ref manifest 'backend #f))
+  (validate-v10313-runs! (hash-ref manifest 'runs #f))
+  (validate-ceilings! (hash-ref manifest 'ceilings #f))
+  (validate-accounting-flags! (hash-ref manifest 'accounting #f))
+  manifest)
+
+(define (v10313-gate-runtimes ledger-arms workspace-key workload)
+  ;; Trusted completion verification is identical within each pair.
+  (for/hash ([a (in-list ledger-arms)])
+    (values a (gate-runtime workspace-key (string->symbol workload)))))
+
+(define (v10313-arm-parameterize pair unavailable surface-log)
+  (lambda (arm thunk)
+    (define scheduled-entry
+      (first (filter (lambda (r) (equal? (hash-ref r 'order) (symbol->string arm))) pair)))
+    (define enabled? (equal? (hash-ref scheduled-entry 'arm) "ON"))
+    (define arm-log (box '()))
+    (parameterize ([current-policy-tool-projection-enabled enabled?]
+                   [current-conclusively-unavailable-tools (if enabled?
+                                                               unavailable
+                                                               (set))]
+                   [current-provider-tool-surface-log arm-log])
+      (begin0 (thunk)
+        (set-box!
+         surface-log
+         (append
+          (unbox surface-log)
+          (map
+           (lambda (e)
+             (hash-set* e 'arm (symbol->string arm) 'treatment-arm (hash-ref scheduled-entry 'arm)))
+           (reverse (unbox arm-log)))))))))
+
 (define (validate-authorization! auth manifest manifest-sha review-path)
   (require-hash! auth "authorization")
   (unless (equal? (hash-ref auth 'schema #f) AUTHORIZATION-SCHEMA)
@@ -280,7 +372,9 @@
     (fail 'authorization-expired (format "now=~a window=~a..~a" now grant expiry)))
   (define impl-sha (hash-ref auth 'qualified_implementation_sha256 #f))
   (unless (and (string? impl-sha) ((current-v10311-ancestry-check) impl-sha (head-sha)))
-    (fail 'lineage "qualified implementation SHA is not in HEAD lineage" impl-sha))
+    (fail 'lineage
+          "qualified implementation SHA is not in HEAD lineage"
+          (hasheq 'qualified-implementation-sha256 impl-sha)))
   (define net (hash-ref auth 'net_ceilings #f))
   (require-hash! net "net_ceilings")
   (for ([k CEILING-KEYS])
@@ -332,8 +426,7 @@
   (define used-requests
     (for/sum ([s (in-list prior-states)]) (hash-ref (campaign-totals s) 'provider-quota)))
   (define used-model-ms
-    (for/sum ([s (in-list prior-states)])
-      (attempt-model-time (hash-ref s 'attempts '()))))
+    (for/sum ([s (in-list prior-states)]) (attempt-model-time (hash-ref s 'attempts '()))))
   (hasheq 'per-run-tokens
           (hash-ref ceilings 'per_run_tokens)
           'per-run-requests
@@ -653,11 +746,8 @@
   (make-directory* dir)
   ;; v1.03.12 P1 (C5): serialize the redacted failure report once and copy
   ;; the exact bytes to the diagnostics snapshot; no divergent second encode.
-  (define report-bytes
-    (call-with-output-bytes (lambda (o) (write-json report o))))
-  (call-with-output-file target
-                         (lambda (o) (write-bytes report-bytes o))
-                         #:exists 'truncate/replace)
+  (define report-bytes (call-with-output-bytes (lambda (o) (write-json report o))))
+  (call-with-output-file target (lambda (o) (write-bytes report-bytes o)) #:exists 'truncate/replace)
   (define diag-target
     (build-path dir (string-append (path->string (file-name-from-path target)) ".diagnostics.json")))
   (call-with-output-file diag-target
@@ -766,8 +856,7 @@
              (+ (hash-ref t 'encumbered-input) (hash-ref t 'encumbered-output))))
   (define used-requests (for/sum ([t (in-list totals)]) (hash-ref t 'physical-requests)))
   (define used-model-ms
-    (for/sum ([s (in-list states)])
-      (attempt-model-time (hash-ref s 'attempts '()))))
+    (for/sum ([s (in-list states)]) (attempt-model-time (hash-ref s 'attempts '()))))
   (define elapsed (- (current-inexact-monotonic-milliseconds) started-ms))
   (and (< used-tokens (hash-ref ceiling 'total_tokens))
        (<= (+ used-requests 2) (hash-ref ceiling 'physical_provider_requests))
@@ -815,7 +904,12 @@
   (when (and rehearsal-endpoint (not simulated?))
     (fail 'isolation "rehearsal endpoint requires simulated mode"))
   (define manifest-sha (sha-of manifest-path))
-  (define manifest (validate-v10311-manifest! (read-json-file manifest-path)))
+  (define raw-manifest (read-json-file manifest-path))
+  (define v2? (equal? (hash-ref raw-manifest 'schema #f) V10313-MANIFEST-SCHEMA))
+  (define manifest
+    (if v2?
+        (validate-v10313-manifest! raw-manifest)
+        (validate-v10311-manifest! raw-manifest)))
   (define auth-sha (sha-of authorization-path))
   (define auth
     (validate-authorization! (read-json-file authorization-path) manifest manifest-sha review-path))
@@ -840,6 +934,8 @@
   (consume-once! consumption-path auth-sha manifest-sha now)
 
   (define runs (hash-ref manifest 'runs))
+  (define run-count (length runs))
+  (define unavailable-tools (and v2? (e3-projection-unavailable-names)))
   (define pairs
     (group-by (lambda (r) (hash-ref r 'workspace_key))
               (sort runs < #:key (lambda (r) (hash-ref r 'seq)))))
@@ -890,12 +986,20 @@
           '(B T)
           '(B)))
     (define gate-runtimes
-      (for/hash ([a (in-list ledger-arms)]
-                 [r (in-list pair)])
-        (values a
-                (and (equal? (hash-ref r 'arm) "ON")
-                     (gate-runtime (hash-ref r 'workspace_key)
-                                   (string->symbol (hash-ref r 'workload)))))))
+      (if v2?
+          (v10313-gate-runtimes ledger-arms
+                                (hash-ref (first pair) 'workspace_key)
+                                (hash-ref (first pair) 'workload))
+          (for/hash ([a (in-list ledger-arms)]
+                     [r (in-list pair)])
+            (values a
+                    (and (equal? (hash-ref r 'arm) "ON")
+                         (gate-runtime (hash-ref r 'workspace_key)
+                                       (string->symbol (hash-ref r 'workload))))))))
+    (define surface-log (current-v10313-surface-log))
+    (set-box! surface-log '())
+    (define condensed-box (box '()))
+    (define arm-parameterize (and v2? (v10313-arm-parameterize pair unavailable-tools surface-log)))
     (define pair-root (build-path root (hash-ref (first pair) 'workspace_key)))
     (make-directory* pair-root)
     (file-or-directory-permissions pair-root #o700)
@@ -973,17 +1077,7 @@
                                 [current-request-child-scripts (hasheq)]
                                 ;; Sole OFF/ON treatment: completion-verification runtime. Every
                                 ;; other producer setting is identical in both arms.
-                                [current-mission-config-extras
-                                 (hasheq 'task-ledger-enabled?
-                                         #f
-                                         'context-selection-authority-enabled?
-                                         #f
-                                         'compaction-entity-preservation-enabled?
-                                         #f
-                                         'memory-staleness-filter-enabled?
-                                         #f
-                                         'contribution-acceptance-enabled?
-                                         #f)])
+                                [current-mission-config-extras v10311-held-constant-extras])
                    (define rec
                      (run-controlled-coding-task task
                                                  0
@@ -1018,8 +1112,32 @@
                              (hash-ref rec 'completion-gate-telemetry '())
                              'completion-claim
                              (hash-ref rec 'completion-claim #f)
+                             'treatment
+                             (and v2? V10313-TREATMENT)
+                             'provider-tool-surface
+                             (and v2? (reverse (unbox (current-provider-tool-surface-log))))
+                             'observed-input
+                             (and v2?
+                                  (hash-ref (campaign-totals (campaign-state pair-root)
+                                                             (symbol->string ledger-arm))
+                                            'observed-input
+                                            0))
+                             'observed-output
+                             (and v2?
+                                  (hash-ref (campaign-totals (campaign-state pair-root)
+                                                             (symbol->string ledger-arm))
+                                            'observed-output
+                                            0))
+                             'physical-requests
+                             (and v2?
+                                  (hash-ref (campaign-totals (campaign-state pair-root)
+                                                             (symbol->string ledger-arm))
+                                            'physical-requests
+                                            0))
                              'infra-failure?
                              (and (hash-ref rec 'infra-failure? #f) #t)))
+                   (when v2?
+                     (set-box! condensed-box (cons condensed (unbox condensed-box))))
                    (if endpoint
                        (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
                          (hash-set* condensed
@@ -1041,7 +1159,8 @@
                #:settings (and (not simulated?) (v10311-verify-settings backend))
                #:evidence-class evidence-class
                #:config (make-v10311-cfg evidence-class ceiling)
-               #:gate-runtimes gate-runtimes))))
+               #:gate-runtimes gate-runtimes
+               #:arm-parameterize arm-parameterize))))
         (for ([rec (in-list (hash-ref pair-result 'records))])
           (when (hash-ref rec 'infra-failure? #f)
             ;; A locally rejected request is bounded admission exhaustion, not
@@ -1071,6 +1190,14 @@
                     (hash-ref (first pair) 'workspace_key)
                     'runs
                     pair-description
+                    'e3-evidence
+                    (and v2?
+                         (hasheq 'treatment
+                                 V10313-TREATMENT
+                                 'records
+                                 (reverse (unbox condensed-box))
+                                 'surface-log
+                                 (reverse (unbox surface-log))))
                     'evidence-class
                     (hash-ref pair-result 'evidence-class)
                     'totals
@@ -1205,7 +1332,7 @@
      'authorization-sha256
      auth-sha
      'run-count
-     RUN-COUNT
+     run-count
      'runs
      (append (reverse pair-reports) (reverse skipped-reports))
      'summary
@@ -1252,11 +1379,26 @@
      (if simulated?
          "offline deterministic rehearsal; no provider consumption"
          "paired single-model campaign; no statistical significance claimed")))
+  (define report*
+    (if v2?
+        (hash-set* report
+                   'schema
+                   V10313-MANIFEST-SCHEMA
+                   'treatment
+                   V10313-TREATMENT
+                   'pair-count
+                   (length pairs)
+                   'e3-attribution
+                   (v10313-e3-attribution (append (reverse pair-reports) (reverse skipped-reports))
+                                          (reverse (unbox (current-v10313-surface-log))))
+                   'evaluation-rules
+                   pre-registered-evaluation-rules)
+        report))
   (when out-path
     (call-with-output-file out-path
-                           (lambda (out) (write-json report out))
+                           (lambda (out) (write-json report* out))
                            #:exists 'truncate/replace))
-  report)
+  report*)
 
 ;; Public entry point: every refusal produces durable redacted evidence before
 ;; the exception propagates. The campaign record is never silently lost.

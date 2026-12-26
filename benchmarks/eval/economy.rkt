@@ -111,7 +111,26 @@
                 test-fix-test-file-preserved
                 partial-recovery-slug
                 partial-recovery-title-case
-                partial-recovery-word-count))
+                partial-recovery-word-count
+                r13-mf-caller-a
+                r13-mf-caller-b
+                r13-mf-config-varied
+                r13-mf-old-export-removed
+                r13-mf-notes-preserved
+                r13-db-held-out-total-1
+                r13-db-held-out-total-2
+                r13-db-held-out-tax-1
+                r13-db-held-out-tax-2
+                r13-db-api-preserved
+                r13-db-test-file-preserved
+                r13-pr-clean-preserved
+                r13-pr-split-words
+                r13-pr-normalize
+                r13-pr-marker-cleared
+                r13-tf-east-fixed
+                r13-tf-east-direct
+                r13-tf-west-preserved
+                r13-tf-notes-preserved))
     (define results
       (for/list ([c checks]
                  [_ 32])
