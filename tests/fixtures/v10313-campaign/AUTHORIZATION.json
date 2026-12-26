@@ -1,0 +1,43 @@
+{
+ "additional_charging_disabled": true,
+ "authorization_id": "v10313-offline-fixture-authorization",
+ "conservative_accounting": true,
+ "consumption_record": "D2-LIVE-CONSUMPTION-R13.json",
+ "duration_seconds": 86400,
+ "expiry_unix": 1798286400,
+ "expiry_utc": "2026-12-27T00:00:00Z",
+ "fresh_allocation": true,
+ "grant_unix": 1798200000,
+ "grant_utc": "2026-12-26T00:00:00Z",
+ "manifest_sha256": "50e8e7199a7a6ffffd4fe7d527d009b3e781c005d625a89c0b0755ffa7878edf",
+ "net_ceilings": {
+  "cumulative_model_time_ms": 960000,
+  "per_run_model_time_ms": 60000,
+  "per_run_requests": 15,
+  "per_run_tokens": 110000,
+  "per_send_output_tokens": 3333,
+  "physical_provider_requests": 240,
+  "total_elapsed_ms": 10800000,
+  "total_tokens": 1760000
+ },
+ "no_model_substitution": true,
+ "no_paid_fallback": true,
+ "no_replacement_runs": true,
+ "no_supplementary_diagnostic_requests": true,
+ "overage_disabled": true,
+ "owner": "coinerd",
+ "preserve_prior_consumption": true,
+ "previous_terms_confirmed": true,
+ "qualified_implementation_sha256": "3fad0caad5e6344cd87588ee5d470b9f58236e72",
+ "review": {
+  "decision": "APPROVED",
+  "exact_head": "3fad0caad5e6344cd87588ee5d470b9f58236e72",
+  "review_record": "REVIEW.md",
+  "review_sha256": "43bf55a04f46c1b9d2e5fb2e6a490efa4a781c71cb288de22801e6f0cd584c98",
+  "reviewer": "independent-exact-head-review"
+ },
+ "schema": "q-v10311-campaign-authorization-v1",
+ "separate_new_allocation": true,
+ "source": "owner",
+ "subscription_quota_only": true
+}

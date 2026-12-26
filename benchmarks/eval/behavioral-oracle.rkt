@@ -11,7 +11,10 @@
 (provide behavioral-results
          behavior-prompt
          test-fix-original-test-expected
-         interface-notes-expected)
+         interface-notes-expected
+         snapshot
+         sandbox-check-modules
+         protect-subgoal)
 
 (define (behavior-prompt task)
   (case task
@@ -43,7 +46,13 @@
     [(parser)
      "Create parse.rkt exporting parse: trim surrounding whitespace, preserve case, return #f for blank or non-string input."]
     [(renderer)
-     "Keep the previous contract. In render.rkt export render taking index and raw value. Return <index>. <parsed> or #f on rejection."]))
+     "Keep the previous contract. In render.rkt export render taking index and raw value. Return <index>. <parsed> or #f on rejection."]
+    [(r13-multi-file r13-debug r13-recovery r13-tool-families)
+     ((dynamic-require
+       (build-path (path-only (variable-reference->module-source (#%variable-reference)))
+                   "v10313-workloads.rkt")
+       'v10313-behavior-prompt)
+      task)]))
 
 (define (snapshot dir rel)
   (define p
@@ -438,6 +447,13 @@
 
 (define (behavioral-results task dir)
   (cond
+    [(memq task '(r13-multi-file r13-debug r13-recovery r13-tool-families))
+     ((dynamic-require
+       (build-path (path-only (variable-reference->module-source (#%variable-reference)))
+                   "v10313-workloads.rkt")
+       'v10313-behavioral-results)
+      task
+      dir)]
     [(memq task multi-file-task-ids) (subgoal-results task dir)]
     [else
      (define result

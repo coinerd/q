@@ -18,9 +18,23 @@
          "../../llm/model.rkt")
 (provide run-campaign
          call-with-offline-pair
+         v10311-held-constant-extras
          load-campaign-config
          campaign-ceilings-check!
          jsonable)
+
+;; Held constant in both OFF and ON arms of every paired campaign.
+(define v10311-held-constant-extras
+  (hasheq 'task-ledger-enabled?
+          #f
+          'context-selection-authority-enabled?
+          #f
+          'compaction-entity-preservation-enabled?
+          #f
+          'memory-staleness-filter-enabled?
+          #f
+          'contribution-acceptance-enabled?
+          #f))
 
 ;; Historical characterization only. Never used to authorize or price v2.
 (define (load-campaign-config
@@ -226,7 +240,8 @@
                                 #:settings [settings #f]
                                 #:evidence-class [evidence-class 'deterministic-fixture]
                                 #:gate-runtimes [gate-runtimes (hasheq)]
-                                #:config [campaign-cfg #f])
+                                #:config [campaign-cfg #f]
+                                #:arm-parameterize [arm-parameterize #f])
   (when (and port (not (and (eq? purpose 'task) (exact-integer? port) (<= 1 port 65535))))
     (error 'fixture "invalid loopback schedule"))
   (when (and port target)
@@ -269,17 +284,7 @@
            (parameterize ([current-coding-price-table (and (current-monetary-accounting?)
                                                            (hash model (cons 10 40)))]
                           [current-request-child-scripts (hasheq)]
-                          [current-mission-config-extras
-                           (hasheq 'task-ledger-enabled?
-                                   #f
-                                   'context-selection-authority-enabled?
-                                   #f
-                                   'compaction-entity-preservation-enabled?
-                                   #f
-                                   'memory-staleness-filter-enabled?
-                                   #f
-                                   'contribution-acceptance-enabled?
-                                   #f)]
+                          [current-mission-config-extras v10311-held-constant-extras]
                           [current-campaign-admission-log admission-log])
              (define expected 0)
              (define (register! n)
@@ -296,7 +301,10 @@
                          register!
                          endpoint
                          #:settings settings))
-             (define raw (run arm cfg make-producer))
+             (define raw
+               (if arm-parameterize
+                   (arm-parameterize arm (lambda () (run arm cfg make-producer)))
+                   (run arm cfg make-producer)))
              ;; A rejection is observed before any physical send. The ledger
              ;; therefore contains only physical requests; the log contains
              ;; locally rejected assemblies.

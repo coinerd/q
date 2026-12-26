@@ -767,7 +767,12 @@
     [(interface-change) interface-change-task]
     [(test-fix) test-fix-task]
     [(partial-recovery) partial-recovery-task]
-    [else #f]))
+    [else
+     ((dynamic-require
+       (build-path (path-only (variable-reference->module-source (#%variable-reference)))
+                   "v10313-workloads.rkt")
+       'v10313-lookup-coding-task)
+      name)]))
 
 ;; ------------------------------------------------------------
 ;; Project-directory checks

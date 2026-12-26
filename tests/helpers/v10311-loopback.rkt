@@ -23,6 +23,10 @@
 (define (task-key body)
   (define text (with-output-to-string (lambda () (write body))))
   (cond
+    [(string-contains? text "r13-multifile-interface") 'r13-multi-file]
+    [(string-contains? text "r13-debug-two-causes") 'r13-debug]
+    [(string-contains? text "r13-recovery-partial") 'r13-recovery]
+    [(string-contains? text "r13-tool-families-search") 'r13-tool-families]
     [(or (string-contains? text "service-port") (string-contains? text "default-port"))
      'interface-change]
     [(or (string-contains? text "sum-of-squares") (string-contains? text "test-stats")) 'test-fix]
@@ -199,14 +203,16 @@
 ;; Exact wire slice of a top-level serialized JSON array in the received
 ;; request body (no re-serialization by the loopback peer).
 (define (array-wire-bytes body-bytes field)
-  (define m (regexp-match-positions
-             (byte-regexp (string->bytes/utf-8
-                           (format "\"~a\":[ \\t]*\\[" field)))
-             body-bytes))
+  (define m
+    (regexp-match-positions (byte-regexp (string->bytes/utf-8 (format "\"~a\":[ \\t]*\\[" field)))
+                            body-bytes))
   (if (not m)
       #""
       (let ([start (sub1 (cdar m))])
-        (let loop ([i (add1 start)] [depth 1] [in-string? #f] [escape? #f])
+        (let loop ([i (add1 start)]
+                   [depth 1]
+                   [in-string? #f]
+                   [escape? #f])
           (cond
             [(>= i (bytes-length body-bytes)) (subbytes body-bytes start i)]
             [else
@@ -270,12 +276,14 @@
               (hash-ref fn 'name "unknown"))
             string<?))
     (set-box! wire-log-box
-              (cons (hasheq 'request-bytes (bytes-length body-bytes)
-                            'tool-count (length tools)
-                            'tool-names tool-names
+              (cons (hasheq 'request-bytes
+                            (bytes-length body-bytes)
+                            'tool-count
+                            (length tools)
+                            'tool-names
+                            tool-names
                             'tools-bytes
-                            (for/sum ([t (in-list tools)])
-                              (bytes-length (jsexpr->bytes t)))
+                            (for/sum ([t (in-list tools)]) (bytes-length (jsexpr->bytes t)))
                             'tools-array-bytes
                             (bytes-length tools-wire)
                             'messages-array-bytes
