@@ -144,6 +144,7 @@
                                #:review review-path
                                #:workspace-root root
                                #:consumption-record consumption
+                               #:out (fresh-path "failure.json")
                                #:simulated? #t
                                #:rehearsal-endpoint endpoint)))
      #:faults (hasheq 999 'http-500)
