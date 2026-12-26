@@ -33,7 +33,7 @@
   "decision": "APPROVED",
   "exact_head": "3fad0caad5e6344cd87588ee5d470b9f58236e72",
   "review_record": "REVIEW.md",
-  "review_sha256": "27a9952e225ab3ad655f4d048ffa79f8b0959cf07a174466dd4ceb9fd34f3368",
+  "review_sha256": "43bf55a04f46c1b9d2e5fb2e6a490efa4a781c71cb288de22801e6f0cd584c98",
   "reviewer": "independent-exact-head-review"
  },
  "schema": "q-v10311-campaign-authorization-v1",

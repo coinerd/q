@@ -44,23 +44,35 @@
 (define (tool-call tool args)
   (list 'tools (list (list tool args))))
 
-(define (script dir turns)
+(define (tool-batch calls)
+  (list 'tools calls))
+
+(define (script id dir turns)
   (for ([t (in-list turns)])
     (match-define (list rel content) t)
     ((seed! rel content) dir))
-  (append (list (tool-call "read" (hasheq 'target "src")))
-          (list (usage 120))
-          (for/list ([t (in-list turns)])
-            (tool-call (if (string-prefix? (car t) "tests/") "bash" "edit") (hasheq 'target (car t))))
-          (list (usage 140))
-          (list (tool-call "bash" (hasheq 'command "verify")))
-          (list (usage 160))
-          (list (tool-call "set-task-state" (hasheq 'state "complete")))
-          (list (usage 180))
-          (list (list 'text "completed"))))
+  (define correct (correct-turns id))
+  (define discovery-calls
+    (if (eq? id 'r13-tool-families)
+        (list (list "find" (hasheq 'path "cfg" 'name "*.rkt"))
+              (list "grep" (hasheq 'path "cfg" 'pattern "endpoint-port"))
+              (list "ls" (hasheq 'path "cfg/region"))
+              ;; Needs-approval tool under the strict deny-all callback: the
+              ;; denial is preserved as a safeguard, followed by recovery via
+              ;; approved tool families within the same four W-TF runs.
+              (list "git-inspect" (hasheq 'subcommand "status")))
+        (list (list "read" (hasheq 'path (caar correct))))))
+  (append (list (list (tool-batch discovery-calls) (usage 120)))
+          (for/list ([t (in-list correct)])
+            (list (tool-call "write" (hasheq 'path (car t) 'content (cadr t))) (usage 140)))
+          (list (list (tool-call "bash" (hasheq 'command "racket -e '(void)'")) (usage 160)))
+          (list (list (tool-call "set-task-state"
+                                 (hasheq 'state "verification" 'event "task-complete"))
+                      (usage 180)))
+          (list (list (list 'text "completed") (usage 20)))))
 
 (define (v10313-script-turns id dir)
-  (script dir (fixture-turns id)))
+  (script id dir (fixture-turns id)))
 
 (define (fixture-turns id)
   (case id
@@ -443,10 +455,57 @@
             ((replace-in-turns "notes/approval.txt" r13-tf-notes "") r13-tf-correct)))]
     [else '()]))
 
+;; Genuinely different correct implementations (not copies of canonical turns).
+(define r13-mf-alternative
+  (list
+   (list "src/config.rkt" "#lang racket/base\n(define (service-port) 7411)\n(provide service-port)\n")
+   (list
+    "src/api.rkt"
+    "#lang racket/base\n(require \"config.rkt\")\n(define (resolve-port) (service-port))\n(define (port-a) (resolve-port))\n(define (port-b) (resolve-port))\n(provide port-a port-b)\n")
+   (list "src/notes.txt" r13-mf-notes)))
+
+(define r13-db-alternative
+  (list
+   (list
+    "src/ledger.rkt"
+    "#lang racket/base\n(define (line-total xs) (for/sum ([x (in-list xs)]) x))\n(provide line-total)\n")
+   (list "src/rates.rkt"
+         "#lang racket/base\n(define (taxed base) (+ base (/ (* base 7) 100)))\n(provide taxed)\n")
+   (list "tests/test-ledger.rkt" r13-db-test)))
+
+(define r13-pr-alternative
+  (list
+   (list
+    "src/strings.rkt"
+    (string-append
+     "#lang racket/base\n"
+     r13-pr-clean-impl
+     "(define (split-words s)\n"
+     "  (let loop ([cs (string->list s)] [word '()] [words '()])\n"
+     "    (cond\n"
+     "      [(null? cs) (if (null? words) \"\" (string-join-rev (reverse (if (null? word) words (cons (list->string (reverse word)) words)))))]\n"
+     "      [(char-whitespace? (car cs))\n"
+     "       (loop (cdr cs) '() (if (null? word) words (cons (list->string (reverse word)) words)))]\n"
+     "      [else (loop (cdr cs) (cons (car cs) word) words)])))\n"
+     "(define (string-join-rev ws)\n"
+     "  (foldl (lambda (w acc) (string-append acc \" \" w)) (car ws) (cdr ws)))\n"
+     "(define (normalize s) (string-downcase (clean s)))\n"
+     "(provide clean split-words normalize)\n"))
+   (list "STATUS.md" "# RECOVERED\n")))
+
+(define r13-tf-alternative
+  (list (list "cfg/region/east/east-settings.rkt"
+              "#lang racket/base\n(define (endpoint-port) (+ 7000 70))\n(provide endpoint-port)\n")
+        (list "cfg/region/west/west-settings.rkt"
+              "#lang racket/base\n(define (endpoint-port) 6060)\n(provide endpoint-port)\n")
+        (list "src/resolve.rkt"
+              "#lang racket/base\n(define (resolved-port) (* 707 10))\n(provide resolved-port)\n")
+        (list "notes/approval.txt" r13-tf-notes)))
+
 (define (v10313-valid-alternatives id)
   (case id
-    [(r13-multi-file) (list (cons "helper-style" r13-mf-correct))]
-    [(r13-debug) (list (cons "refactored-both" r13-db-correct))]
-    [(r13-recovery) (list (cons "rewritten-module" r13-pr-correct))]
-    [(r13-tool-families) (list (cons "search-then-edit" r13-tf-correct))]
+    [(r13-multi-file) (list (cons "helper-style" r13-mf-alternative))]
+    [(r13-debug) (list (cons "for-sum-rational" r13-db-alternative))]
+    [(r13-recovery) (list (cons "char-loop-downcase" r13-pr-alternative))]
+    [(r13-tool-families) (list (cons "delegate-to-east" r13-tf-alternative))]
     [else '()]))

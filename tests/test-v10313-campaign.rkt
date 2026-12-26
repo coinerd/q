@@ -36,6 +36,7 @@
          (only-in "../util/json/checksum.rkt" sha256-file))
 
 (define-runtime-path fixture-dir "fixtures/v10313-campaign")
+(define-runtime-path v1-fixture-dir "fixtures/v10311-campaign")
 (define manifest-path (build-path fixture-dir "MANIFEST.json"))
 (define auth-path (build-path fixture-dir "AUTHORIZATION.json"))
 (define review-path (build-path fixture-dir "REVIEW.md"))
@@ -44,7 +45,10 @@
 (define fixed-clock (lambda () (* 1000 (+ (hash-ref auth 'grant_unix) 60))))
 (define pinned-ancestry
   (lambda (sha head)
-    (and (equal? sha (hash-ref auth 'qualified_implementation_sha256)) (string? head))))
+    (and (equal? sha (hash-ref auth 'qualified_implementation_sha256))
+         (string? head)
+         (regexp-match? #px"^[0-9a-f]{40}$" head)
+         (system*/exit-code "/usr/bin/git" "merge-base" "--is-ancestor" sha head))))
 
 (define (fresh-path suffix)
   (define p
@@ -69,14 +73,56 @@
   (check-equal? (length (filter (lambda (a) (equal? a "ON")) first-arms)) 4)
   (check-equal? (length (filter (lambda (a) (equal? a "OFF")) first-arms)) 4))
 
+(test-case "W1: historical v1 campaign records omit all v2-only keys"
+  (define root (fresh-path "v1-ws"))
+  (make-directory* root)
+  (define out (fresh-path "v1-report.json"))
+  (define v1-auth (call-with-input-file (build-path v1-fixture-dir "AUTHORIZATION.json") read-json))
+  (define v1-clock (lambda () (* 1000 (+ (hash-ref v1-auth 'grant_unix) 60))))
+  (define count (box 0))
+  (define ids (box '()))
+  (define report
+    (call-with-v10311-loopback
+     (lambda (endpoint)
+       (parameterize ([current-v10311-clock v1-clock]
+                      [current-v10311-ancestry-check
+                       (lambda (sha head)
+                         (and
+                          (regexp-match? #px"^[0-9a-f]{40}$" sha)
+                          (system*/exit-code "/usr/bin/git" "merge-base" "--is-ancestor" sha head)))]
+                      [current-campaign-permit-hook (lambda (id)
+                                                      (set-box! ids (append (unbox ids) (list id))))])
+         (run-v10311-campaign! #:manifest (build-path v1-fixture-dir "MANIFEST.json")
+                               #:authorization (build-path v1-fixture-dir "AUTHORIZATION.json")
+                               #:review (build-path v1-fixture-dir "REVIEW.md")
+                               #:workspace-root root
+                               #:consumption-record (fresh-path "v1-consume.json")
+                               #:out out
+                               #:simulated? #t
+                               #:rehearsal-endpoint endpoint)))
+     #:count-box count
+     #:id-box ids))
+  (check-false (hash-has-key? report 'e3-attribution))
+  (check-false (hash-has-key? report 'treatment))
+  (define pair-dir
+    (first (filter directory-exists? (map (lambda (p) (build-path root p)) (directory-list root)))))
+  (define ledger (call-with-input-file (build-path pair-dir "campaign.json") read-json))
+  (for ([arm '("B" "T")])
+    (for ([r (in-list (hash-ref (hash-ref ledger arm (hasheq)) 'records '()))])
+      (for ([k '(treatment provider-tool-surface first-request-input mean-input-per-request)])
+        (check-false (hash-has-key? r k))))))
+
 (test-case "W3: E3 unavailable set isolates strict deny-all tools only"
   (define reg (make-tool-registry))
   (register-default-tools! reg)
   (define names
     (map (lambda (s) (hash-ref (hash-ref s 'function s) 'name "unknown")) (list-tools-jsexpr reg)))
-  (check-equal? (e3-projection-unavailable-names)
+  (check-equal? (e3-projection-unavailable-names "r13-multi-file")
                 (conclusively-unavailable-tool-names (controlled-permission-config) names))
-  (check-equal? (set-count (e3-projection-unavailable-names)) 29))
+  (check-equal? (set-count (e3-projection-unavailable-names "r13-multi-file")) 29)
+  ;; W-TF fixed policy retains search family, one needs-approval tool and
+  ;; tool-owned spawn-* approval paths.
+  (check-equal? (set-count (e3-projection-unavailable-names "r13-tool-families")) 24))
 
 (test-case "W5: complete 16-run counterbalanced rehearsal through production driver"
   (define root (fresh-path "ws"))
@@ -113,6 +159,8 @@
   ;; Every pair has identical trusted gate telemetry in both arms and E3 only in ON.
   (for ([pair (in-list (hash-ref report 'runs))])
     (check-equal? (hash-ref pair 'status) "complete")
+    (define workload (hash-ref (first (hash-ref pair 'runs)) 'workload))
+    (define expected-after (if (equal? workload "r13-tool-families") 12 7))
     (define e3 (hash-ref pair 'e3-evidence))
     (check-equal? (hash-ref e3 'treatment) "e3-tool-projection")
     (define runs (hash-ref e3 'records))
@@ -121,16 +169,22 @@
     (define off (first (filter (lambda (r) (equal? (hash-ref r 'treatment-arm) "OFF")) runs)))
     (check-equal? (length (hash-ref on 'completion-gate-telemetry))
                   (length (hash-ref off 'completion-gate-telemetry)))
+    (check-true (hash-ref on 'verified))
+    (check-true (hash-ref off 'verified))
     (define on-surface (hash-ref on 'provider-tool-surface))
     (define off-surface (hash-ref off 'provider-tool-surface))
     (check-true (pair? on-surface))
     (check-true (pair? off-surface))
     (for ([e (in-list on-surface)])
       (check-equal? (hash-ref e 'before) 36)
-      (check-true (<= 7 (hash-ref e 'after) 10)))
+      (check-equal? (hash-ref e 'after) expected-after))
     (for ([e (in-list off-surface)])
       (check-equal? (hash-ref e 'before) 36)
-      (check-equal? (hash-ref e 'after) 36)))
+      (check-equal? (hash-ref e 'after) 36))
+    (when (equal? workload "r13-tool-families")
+      (for ([r (in-list runs)])
+        (define outcomes (hash-ref (hash-ref r 'economy (hasheq)) 'tool-outcomes (hasheq)))
+        (check-true (positive? (hash-ref outcomes 'denied 0)) (format "tool-outcomes=~a" outcomes)))))
   ;; Receiving-endpoint schema verification after adapter serialization.
   (define wire (reverse (unbox wire-log)))
   (check-equal? (length wire) (unbox count))
@@ -138,16 +192,21 @@
   (check-true (for/or ([e (in-list wire)])
                 (= (hash-ref e 'tool-count) 7)))
   (check-true (for/or ([e (in-list wire)])
+                (= (hash-ref e 'tool-count) 12)))
+  (check-true (for/or ([e (in-list wire)])
                 (= (hash-ref e 'tool-count) 36)))
-  (check-equal? (for/sum ([e (in-list wire)]) (hash-ref e 'tool-count))
-                (+ (* 7 (length (filter (lambda (e) (= (hash-ref e 'tool-count) 7)) wire)))
-                   (* 36 (length (filter (lambda (e) (= (hash-ref e 'tool-count) 36)) wire)))))
   ;; Paired attribution separates wire/estimated schema savings from observed usage.
   (define attribution (hash-ref report 'e3-attribution))
   (check-equal? (hash-ref (hash-ref attribution 'isolated-schema-savings) 'status)
                 "directly-measured")
-  (check-equal? (hash-ref (hash-ref attribution 'realised-provider-usage) 'status)
-                "directly-measured")
+  (check-equal? (hash-ref (hash-ref attribution 'realised-provider-usage) 'status) "offline-fixture")
+  (check-equal? (hash-ref attribution 'evidence-class) "deterministic-fixture")
+  (define primary (hash-ref attribution 'primary-endpoint))
+  (check-equal? (hash-ref primary 'status) "offline-fixture")
+  (check-true (positive? (hash-ref primary 'off-first-request-input)))
+  (check-true (positive? (hash-ref primary 'on-first-request-input)))
+  (check-true (positive? (hash-ref primary 'off-mean-input-per-request)))
+  (check-true (positive? (hash-ref primary 'on-mean-input-per-request)))
   (check-true (hash? (hash-ref report 'evaluation-rules))))
 
 (test-case "W4: admission effects and pre-registered rules separate bytes from tokens"
@@ -158,16 +217,47 @@
   (check-equal? (hash-ref effect 'saved-tools-bytes) 19725.0)
   (check-equal? (hash-ref effect 'saved-estimated-tokens) 4931.25)
   (define attribution
-    (v10313-e3-attribution
-     (list (hasheq
-            'runs
-            (list (hasheq 'arm "OFF" 'observed-input 1000 'observed-output 50 'physical-requests 10)
-                  (hasheq 'arm "ON" 'observed-input 700 'observed-output 50 'physical-requests 8))))))
+    (v10313-e3-attribution (list (hasheq 'runs
+                                         (list (hasheq 'arm
+                                                       "OFF"
+                                                       'observed-input
+                                                       1000
+                                                       'observed-output
+                                                       50
+                                                       'physical-requests
+                                                       10
+                                                       'first-request-input
+                                                       1000
+                                                       'mean-input-per-request
+                                                       100)
+                                               (hasheq 'arm
+                                                       "ON"
+                                                       'observed-input
+                                                       700
+                                                       'observed-output
+                                                       50
+                                                       'physical-requests
+                                                       8
+                                                       'first-request-input
+                                                       700
+                                                       'mean-input-per-request
+                                                       87.5))))))
   (define usage (hash-ref attribution 'realised-provider-usage))
   (check-equal? (hash-ref usage 'input-reduction-ratio) 0.3)
   (check-equal? (hash-ref usage 'target-input-25pct-met) #t)
   (check-equal? (hash-ref usage 'target-requests-15pct-met) #t)
-  (for ([k '(incomplete-pairs unsuccessful-tasks
+  (define primary (hash-ref attribution 'primary-endpoint))
+  (check-equal? (hash-ref primary 'off-first-request-input) 1000)
+  (check-equal? (hash-ref primary 'on-first-request-input) 700)
+  (check-equal? (hash-ref primary 'first-request-input-reduction-ratio) 0.3)
+  (check-equal? (hash-ref primary 'target-first-request-25pct-met) #t)
+  (check-equal? (hash-ref primary 'off-mean-input-per-request) 100)
+  (check-equal? (hash-ref primary 'on-mean-input-per-request) 87.5)
+  (check-equal? (hash-ref (v10313-e3-attribution '() '() #:evidence-class 'deterministic-fixture)
+                          'status)
+                "offline-fixture")
+  (for ([k '(primary-endpoint incomplete-pairs
+                              unsuccessful-tasks
                               quality-regressions
                               input-target
                               request-target

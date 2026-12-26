@@ -1,4 +1,4 @@
-# Independent review — v1.03.12 offline rehearsal fixture
+# Independent review — offline rehearsal fixture
 
 Decision: APPROVED
 

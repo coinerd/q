@@ -329,16 +329,18 @@
   (for/hash ([a (in-list ledger-arms)])
     (values a (gate-runtime workspace-key (string->symbol workload)))))
 
-(define (v10313-arm-parameterize pair unavailable surface-log)
+(define (v10313-arm-parameterize pair workload surface-log)
   (lambda (arm thunk)
     (define scheduled-entry
       (first (filter (lambda (r) (equal? (hash-ref r 'order) (symbol->string arm))) pair)))
     (define enabled? (equal? (hash-ref scheduled-entry 'arm) "ON"))
+    (define unavailable
+      (if enabled?
+          (e3-projection-unavailable-names workload)
+          (set)))
     (define arm-log (box '()))
     (parameterize ([current-policy-tool-projection-enabled enabled?]
-                   [current-conclusively-unavailable-tools (if enabled?
-                                                               unavailable
-                                                               (set))]
+                   [current-conclusively-unavailable-tools unavailable]
                    [current-provider-tool-surface-log arm-log])
       (begin0 (thunk)
         (set-box!
@@ -473,7 +475,10 @@
           'per-send-output-tokens
           (or (hash-ref ceilings 'per_send_output_tokens #f) 3333)))
 
-(define (make-v10311-cfg evidence-class [ceilings #f])
+(define (make-v10311-cfg evidence-class
+                         [ceilings #f]
+                         #:tool-set [tool-set #f]
+                         #:permission-config [permission-config #f])
   ;; All ceilings used by the harness come from the reviewed manifest. The
   ;; defaults preserve historical r1-r7 fixture behavior when no manifest is
   ;; supplied (offline tests only).
@@ -499,7 +504,8 @@
                                         #:wall-ms wall-ms)
    ;; set-task-state is present in both arms so the only treatment is the
    ;; trusted completion-verification runtime, not tool availability.
-   #:tool-set '("read" "edit" "write" "bash" "set-task-state")))
+   #:tool-set (or tool-set '("read" "edit" "write" "bash" "set-task-state"))
+   #:permission-config permission-config))
 
 ;; ------------------------------------------------------------
 ;; Credentials and live authorization hash
@@ -935,7 +941,6 @@
 
   (define runs (hash-ref manifest 'runs))
   (define run-count (length runs))
-  (define unavailable-tools (and v2? (e3-projection-unavailable-names)))
   (define pairs
     (group-by (lambda (r) (hash-ref r 'workspace_key))
               (sort runs < #:key (lambda (r) (hash-ref r 'seq)))))
@@ -999,7 +1004,8 @@
     (define surface-log (current-v10313-surface-log))
     (set-box! surface-log '())
     (define condensed-box (box '()))
-    (define arm-parameterize (and v2? (v10313-arm-parameterize pair unavailable-tools surface-log)))
+    (define workload (hash-ref (first pair) 'workload))
+    (define arm-parameterize (and v2? (v10313-arm-parameterize pair workload surface-log)))
     (define pair-root (build-path root (hash-ref (first pair) 'workspace_key)))
     (make-directory* pair-root)
     (file-or-directory-permissions pair-root #o700)
@@ -1084,7 +1090,7 @@
                                                  run-cfg
                                                  (make-producer void)
                                                  #:repo-dir repo-dir))
-                   (define condensed
+                   (define condensed-base
                      (hasheq 'task
                              (symbol->string (coding-task-id task))
                              'treatment-arm
@@ -1112,30 +1118,39 @@
                              (hash-ref rec 'completion-gate-telemetry '())
                              'completion-claim
                              (hash-ref rec 'completion-claim #f)
-                             'treatment
-                             (and v2? V10313-TREATMENT)
-                             'provider-tool-surface
-                             (and v2? (reverse (unbox (current-provider-tool-surface-log))))
-                             'observed-input
-                             (and v2?
-                                  (hash-ref (campaign-totals (campaign-state pair-root)
-                                                             (symbol->string ledger-arm))
-                                            'observed-input
-                                            0))
-                             'observed-output
-                             (and v2?
-                                  (hash-ref (campaign-totals (campaign-state pair-root)
-                                                             (symbol->string ledger-arm))
-                                            'observed-output
-                                            0))
-                             'physical-requests
-                             (and v2?
-                                  (hash-ref (campaign-totals (campaign-state pair-root)
-                                                             (symbol->string ledger-arm))
-                                            'physical-requests
-                                            0))
                              'infra-failure?
                              (and (hash-ref rec 'infra-failure? #f) #t)))
+                   (define condensed
+                     (if (not v2?)
+                         condensed-base
+                         (let* ([state (campaign-state pair-root)]
+                                [arm-name (symbol->string ledger-arm)]
+                                [totals (campaign-totals state arm-name)]
+                                [actuals (filter values
+                                                 (map (lambda (r)
+                                                        (and (equal? arm-name (hash-ref r 'arm))
+                                                             (hash-ref r 'actual #f)))
+                                                      (hash-ref state 'attempts '())))])
+                           (hash-set* condensed-base
+                                      'treatment
+                                      V10313-TREATMENT
+                                      'provider-tool-surface
+                                      (reverse (unbox (current-provider-tool-surface-log)))
+                                      'observed-input
+                                      (hash-ref totals 'observed-input 0)
+                                      'observed-output
+                                      (hash-ref totals 'observed-output 0)
+                                      'physical-requests
+                                      (hash-ref totals 'physical-requests 0)
+                                      'first-request-input
+                                      (if (pair? actuals)
+                                          (car (first actuals))
+                                          0)
+                                      'mean-input-per-request
+                                      (if (pair? actuals)
+                                          (round (/ (for/sum ([a (in-list actuals)]) (car a))
+                                                    (length actuals)))
+                                          0)))))
                    (when v2?
                      (set-box! condensed-box (cons condensed (unbox condensed-box))))
                    (if endpoint
@@ -1158,7 +1173,11 @@
                #:arms ledger-arms
                #:settings (and (not simulated?) (v10311-verify-settings backend))
                #:evidence-class evidence-class
-               #:config (make-v10311-cfg evidence-class ceiling)
+               #:config (make-v10311-cfg evidence-class
+                                         ceiling
+                                         #:tool-set (and v2? (v10313-tool-set workload))
+                                         #:permission-config
+                                         (and v2? (v10313-permission-config workload)))
                #:gate-runtimes gate-runtimes
                #:arm-parameterize arm-parameterize))))
         (for ([rec (in-list (hash-ref pair-result 'records))])
@@ -1390,7 +1409,8 @@
                    (length pairs)
                    'e3-attribution
                    (v10313-e3-attribution (append (reverse pair-reports) (reverse skipped-reports))
-                                          (reverse (unbox (current-v10313-surface-log))))
+                                          (reverse (unbox (current-v10313-surface-log)))
+                                          #:evidence-class evidence-class)
                    'evaluation-rules
                    pre-registered-evaluation-rules)
         report))
