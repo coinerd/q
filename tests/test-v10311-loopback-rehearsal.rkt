@@ -70,6 +70,7 @@
                                #:review review-path
                                #:workspace-root root
                                #:consumption-record consumption
+                               #:out (fresh-path "failure.json")
                                #:simulated? #t
                                #:rehearsal-endpoint endpoint)))
      #:count-box count
@@ -171,6 +172,7 @@
                                #:review review-path
                                #:workspace-root root
                                #:consumption-record consumption
+                               #:out (fresh-path "failure.json")
                                #:simulated? #t
                                #:rehearsal-endpoint endpoint)))
      #:count-box count
@@ -205,18 +207,29 @@
   (for ([pair (in-list (hash-ref report 'runs))])
     (check-equal? (hash-ref (hash-ref pair 'totals) 'unresolved) 0)))
 
-(test-case "rehearsal endpoint cannot be used without simulated mode"
+(test-case "rehearsal endpoint cannot be used without simulated mode and leaves checkout pristine"
+  (define cwd (fresh-path "cwd-isolated"))
+  (make-directory* cwd)
+  (define failure (fresh-path "failure-isolated.json"))
   (check-exn exn:fail?
              (lambda ()
-               (parameterize ([current-v10311-clock fixed-clock]
+               (parameterize ([current-directory cwd]
+                              [current-v10311-clock fixed-clock]
                               [current-v10311-ancestry-check pinned-ancestry])
                  (run-v10311-campaign! #:manifest manifest-path
                                        #:authorization auth-path
                                        #:review review-path
                                        #:workspace-root (fresh-path "ws-live")
                                        #:consumption-record (fresh-path "consume-live.json")
+                                       #:out failure
                                        #:rehearsal-endpoint
-                                       "http://127.0.0.1:1/api/coding/paas/v4")))))
+                                       "http://127.0.0.1:1/api/coding/paas/v4"))))
+  ;; Diagnostics land only in the explicit isolated output path, never in CWD
+  ;; (which stands in for the checkout / tests directory).
+  (check-true (file-exists? failure))
+  (check-true (file-exists? (string->path (string-append (path->string failure)
+                                                         ".diagnostics.json"))))
+  (check-equal? (directory-list cwd) '()))
 
 (test-case "receiving loopback HTTP endpoint verifies exact E3 identities and request sizes"
   (define off (reverse (unbox wire-off)))

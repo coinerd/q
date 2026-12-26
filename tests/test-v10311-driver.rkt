@@ -53,10 +53,17 @@
     (delete-file p))
   p)
 
+(define (temp-failure)
+  (define dir
+    (build-path (find-system-path 'temp-dir) (format "q-v10311-failure-~a" (random 1000000000))))
+  (make-directory* dir)
+  (build-path dir "v10311-failure.json"))
+
 (define (run-fixture-campaign #:root [root (temp-root)]
                               #:consumption [consumption (temp-consumption)]
                               #:manifest [manifest manifest-path]
                               #:clock [clock fixed-clock]
+                              #:out [out (temp-failure)]
                               #:simulated? [simulated? #t])
   (parameterize ([current-v10311-clock clock]
                  [current-v10311-ancestry-check fixture-ancestry-check])
@@ -65,6 +72,7 @@
                           #:review review-path
                           #:workspace-root root
                           #:consumption-record consumption
+                          #:out out
                           #:simulated? simulated?)))
 
 (define (tampered-manifest)

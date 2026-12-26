@@ -149,6 +149,7 @@
                                #:review review-path
                                #:workspace-root root
                                #:consumption-record consumption
+                               #:out (fresh-path "failure.json")
                                #:simulated? #t
                                #:rehearsal-endpoint endpoint)))
      #:stream-mode mode
