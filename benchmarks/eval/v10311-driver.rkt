@@ -646,7 +646,15 @@
              ledger-arms
              phase
              stop-reason
-             continuation))
+             continuation
+             http-status
+             provider-error-code
+             rate-limit-category
+             retry-after-ms
+             x-ratelimit-limit
+             x-ratelimit-remaining
+             x-ratelimit-reset
+             metadata-status))
 
 (define (sanitize-controlled-detail detail)
   (if (hash? detail)

@@ -20,6 +20,7 @@
          net/url
          net/http-client
          "provider-errors.rkt"
+         "rate-limit-diagnostics.rkt"
          "stream.rkt")
 
 (provide (contract-out
@@ -42,7 +43,10 @@
                            #:read-timeout (or/c positive? #f)
                            #:status-checker (or/c procedure? #f))
                 jsexpr?)]
-          [check-provider-status! (-> string? (or/c bytes? string?) (or/c bytes? string?) void?)]
+          [check-provider-status!
+           (->* (string? (or/c bytes? string?) (or/c bytes? string?))
+                (#:headers (listof (or/c bytes? string?)))
+                void?)]
           [extract-error-message (-> jsexpr? (or/c string? #f))]
           [translate-stop-reason (-> (or/c symbol? #f) any/c symbol?)]
           ;; v1.00.13 W3 (#9473): structured failure context (RL-5/RL-7)
@@ -52,7 +56,9 @@
                 (or/c exact-nonnegative-integer? #f))]
           [build-network-failure-context
            (->* (#:kind symbol?)
-                (#:status (or/c exact-nonnegative-integer? #f) #:headers (listof string?))
+                (#:status (or/c exact-nonnegative-integer? #f)
+                          #:headers (listof string?)
+                          #:body (or/c bytes? #f))
                 hash?)])
          ;; v1.00.13 W3 (#9473): injectable HTTP boundary (RL-6) — the
          ;; cleanup-contract tests substitute a local socket pair through it.
@@ -232,16 +238,34 @@
 ;; text is rendered elsewhere; retry policy consumes these fields only
 ;; (RL-7: no string-as-protocol). Response headers are REDACTED to the
 ;; retry-relevant subset before retention.
-(define (build-network-failure-context #:kind kind #:status [status #f] #:headers [headers '()])
+(define (build-network-failure-context #:kind kind
+                                       #:status [status #f]
+                                       #:headers [headers '()]
+                                       #:body [body #f])
   (define retry-after-raw (header-ref headers #rx"(?i:^retry-after$)"))
-  (hasheq 'kind
-          kind
-          'http-status
-          status
-          'response-headers
-          (retry-relevant-headers headers)
-          'retry-after-ms
-          (and retry-after-raw (parse-retry-after-header retry-after-raw))))
+  (define parsed-retry-after-ms
+    (and retry-after-raw (parse-retry-after-header retry-after-raw)))
+  (define base
+    (hasheq 'kind
+            kind
+            'http-status
+            status
+            'response-headers
+            (retry-relevant-headers headers)
+            'retry-after-ms
+            parsed-retry-after-ms))
+  (if (= status 429)
+      (let ([metadata (extract-provider-rate-limit-metadata
+                       #:status status
+                       #:headers headers
+                       #:body body
+                       #:retry-after-ms parsed-retry-after-ms)])
+        (for/fold ([h base])
+                  ([k (in-list RATE-LIMIT-DIAGNOSTIC-KEYS)]
+                   #:when (and (hash-has-key? metadata k)
+                               (hash-ref metadata k)))
+          (hash-set h k (hash-ref metadata k))))
+      base))
 
 ;; ============================================================
 ;; Connect/TTFB-bounded sendrecv (v1.00.13 W4, RL-4)
@@ -389,7 +413,8 @@
         (define failure-ctx
           (build-network-failure-context #:kind 'http-status
                                          #:status (extract-status-code status-line)
-                                         #:headers (map header-line->string response-headers)))
+                                         #:headers (map header-line->string response-headers)
+                                         #:body response-body))
         (with-handlers ([provider-error?
                          (lambda (e)
                            (close-response-once!)
@@ -423,8 +448,12 @@
 ;;
 ;; Example:
 ;;   (check-provider-status! "Anthropic" status-line response-body)
-(define (check-provider-status! provider-name status-line response-body)
+(define (check-provider-status! provider-name status-line response-body
+                                #:headers [headers '()])
   (define status-code (extract-status-code status-line))
+  (define header-lines
+    (map (lambda (h) (if (bytes? h) (bytes->string/utf-8 h) (format "~a" h)))
+         headers))
   (define response-bytes
     (if (bytes? response-body)
         response-body
@@ -453,9 +482,21 @@
     ;; Rate limited
     [(= status-code 429)
      (define error-text (safe-extract-error-text response-bytes))
-     (raise-http-error!
-      (format "~a API rate limited (429). Please wait and try again.\n~a" provider-name error-text)
-      status-code)]
+     (with-handlers ([provider-error?
+                      (lambda (e)
+                        (define metadata
+                          (build-network-failure-context #:kind 'http-status
+                                                         #:status status-code
+                                                         #:headers header-lines
+                                                         #:body response-bytes))
+                        (raise (provider-error (exn-message e)
+                                               (exn-continuation-marks e)
+                                               (hash-union (provider-error-context e) metadata)
+                                               (provider-error-category e)
+                                               (provider-error-status-code e))))])
+       (raise-http-error!
+        (format "~a API rate limited (429). Please wait and try again.\n~a" provider-name error-text)
+        status-code))]
     ;; Bad request
     [(= status-code 400)
      (define error-text (safe-extract-error-text response-bytes))

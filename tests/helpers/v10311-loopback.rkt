@@ -232,13 +232,18 @@
                     (loop (add1 i) (sub1 depth) #f #f))]
                [else (loop (add1 i) depth #f #f)])])))))
 
-(define (write-response out rid body-bytes #:status [status "200 OK"])
+(define (write-response out rid body-bytes
+                        #:status [status "200 OK"]
+                        #:extra-headers [extra-headers '()])
   (display
    (format
-    "HTTP/1.1 ~a\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Request-Id: ~a\r\nContent-Length: ~a\r\nConnection: close\r\n\r\n"
+    (string-append "HTTP/1.1 ~a\r\nContent-Type: text/event-stream\r\n"
+                   "Cache-Control: no-cache\r\nX-Request-Id: ~a\r\n"
+                   "Content-Length: ~a\r\nConnection: close\r\n~a\r\n")
     status
     rid
-    (bytes-length body-bytes))
+    (bytes-length body-bytes)
+    (apply string-append (map (lambda (h) (format "~a\r\n" h)) extra-headers)))
    out)
   (write-bytes body-bytes out)
   (flush-output out))
@@ -327,6 +332,21 @@
                      rid
                      (jsexpr->bytes (hasheq 'error (hasheq 'message "loopback injected 500")))
                      #:status "500 Internal Server Error")]
+    [(eq? fault 'http-429)
+     (write-response out
+                     rid
+                     (jsexpr->bytes (hasheq 'error (hasheq 'code "concurrency_limit_exceeded"
+                                                         'message "raw provider text must never be retained")))
+                     #:status "429 Too Many Requests"
+                     #:extra-headers '("Retry-After: 17" "x-ratelimit-remaining: 0"))]
+    [(eq? fault 'http-429-missing-metadata)
+     (write-response out rid #"" #:status "429 Too Many Requests")]
+    [(eq? fault 'http-429-malformed)
+     (write-response out
+                     rid
+                     #"not-json-secret"
+                     #:status "429 Too Many Requests"
+                     #:extra-headers '("Retry-After: garbage" "x-ratelimit-remaining: remaining"))]
     [(eq? fault 'timeout)
      ;; A stalled peer that never produces a stream terminator: the adapter
      ;; must fail closed rather than wait forever or invent usage.

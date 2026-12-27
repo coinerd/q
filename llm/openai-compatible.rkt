@@ -637,6 +637,11 @@
          #:cleanup (lambda () (cleanup-response! #:outcome 'fault)))))
     (define status-line (vector-ref result-vec 0))
     (define response-headers (vector-ref result-vec 1))
+    (define header-lines
+      (map (lambda (h) (if (bytes? h) (bytes->string/utf-8 h) (format "~a" h)))
+           (if (vector? response-headers)
+               (vector->list response-headers)
+               response-headers)))
     (define response-port (vector-ref result-vec 2))
     ;; Any failure after acquisition but before ownership reaches the lazy
     ;; generator must close the response port, including error-body timeouts.
@@ -657,12 +662,34 @@
               (string->number (cadr m))
               0)))
       (when (and permit! (not (= 200 status-code)))
-        (raise-provider-error "unexpected status"
-                              (or (classify-http-status status-code) 'server)
-                              status-code))
+        (define err-body
+          (if (= status-code 429)
+              (with-handlers ([exn:fail? (lambda (_) #"")])
+                (read-response-body/timeout response-port))
+              #""))
+        (define base-err
+          (provider-error "unexpected status"
+                          (current-continuation-marks)
+                          (hash)
+                          (or (classify-http-status status-code) 'server)
+                          status-code))
+        ;; Attach only allowlisted 429 metadata (bounded code, Retry-After,
+        ;; numeric x-ratelimit); raw provider text and headers never survive.
+        (if (= status-code 429)
+            (raise (provider-error (exn-message base-err)
+                                   (exn-continuation-marks base-err)
+                                   (build-network-failure-context
+                                    #:kind 'http-status
+                                    #:status status-code
+                                    #:headers header-lines
+                                    #:body err-body)
+                                   (provider-error-category base-err)
+                                   status-code))
+            (raise base-err)))
       (when (>= status-code 300)
         (define err-body (read-response-body/timeout response-port))
-        (check-provider-status! "OpenAI" status-line err-body))
+        (check-provider-status! "OpenAI" status-line err-body
+                                #:headers header-lines))
       ;; The body, not the configured default, is authoritative. Never retain
       ;; URL credentials, a query, fragment, raw request or response headers.
       (define endpoint
