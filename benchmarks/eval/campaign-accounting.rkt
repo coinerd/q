@@ -32,7 +32,11 @@
                   raise-campaign-timeout!
                   current-campaign-execution-phase
                   current-campaign-timeout-clock)
-         (only-in "real-provider.rkt" enforce-ceiling! compute-cost-usd current-monetary-accounting?)
+         (only-in "real-provider.rkt"
+                  enforce-ceiling!
+                  compute-cost-usd
+                  current-monetary-accounting?
+                  current-typed-timeout?)
          (only-in "coding.rkt" current-coding-price-table)
          (only-in "../../extensions/gsd/supplemental-evidence-authority.rkt"
                   current-supplemental-authority-root
@@ -208,6 +212,18 @@
                       (error 'campaign "invalid campaign limits"))
                     v)))
 (define attempt-wall-ms attempt-model-time)
+
+;; v1/absent timing_version preserves the historical exception types and
+;; messages; timing_version 2 (current-typed-timeout? #t) emits typed diagnostics.
+(define (raise-clock-exhaustion! clock phase measured ceiling)
+  (if (current-typed-timeout?)
+      (raise-campaign-timeout! clock phase measured ceiling)
+      (cond
+        [(and (equal? clock "cumulative-model") (> measured ceiling))
+         (enforce-ceiling! 'cumulative-model-time-ms measured ceiling)]
+        [(and (equal? clock "campaign-elapsed") (> measured ceiling))
+         (enforce-ceiling! 'total-elapsed-ms measured ceiling)]
+        [else (error 'campaign "time budget exhausted")])))
 
 ;; Test seam for interrupted settlement: invoked inside the failure handler
 ;; before the forced durable record. Production never binds it.
@@ -476,7 +492,8 @@
                       (limit-value limits 'total-requests)))
   (when (limit-value limits 'cumulative-model-time-ms)
     (enforce-ceiling! 'cumulative-model-time-ms
-                      (+ (limit-value limits 'prior-model-time-ms 0) (attempt-wall-ms state))
+                      (+ (limit-value limits 'prior-model-time-ms 0)
+                         (attempt-wall-ms (hash-ref state 'attempts '())))
                       (limit-value limits 'cumulative-model-time-ms)))
   (when (and (limit-value limits 'total-elapsed-ms) (limit-value limits 'elapsed-start-ms))
     (enforce-ceiling! 'total-elapsed-ms
@@ -752,7 +769,7 @@
       (if per-run-limit
           (let ([left (- per-run-limit per-run-used)])
             (when (<= left 0)
-              (raise-campaign-timeout! "per-run-model" phase per-run-used per-run-limit))
+              (raise-clock-exhaustion! "per-run-model" phase per-run-used per-run-limit))
             left)
           +inf.0))
     ;; Cumulative model budget across all runs.
@@ -763,7 +780,7 @@
       (if model-ceiling
           (let ([left (- model-ceiling model-used)])
             (when (<= left 0)
-              (raise-campaign-timeout! "cumulative-model" phase model-used model-ceiling))
+              (raise-clock-exhaustion! "cumulative-model" phase model-used model-ceiling))
             left)
           +inf.0))
     (define elapsed-ceiling (limit-value limits 'total-elapsed-ms))
@@ -773,14 +790,14 @@
       (if (and elapsed-ceiling elapsed-used)
           (let ([left (- elapsed-ceiling elapsed-used)])
             (when (<= left 0)
-              (raise-campaign-timeout! "campaign-elapsed" phase elapsed-used elapsed-ceiling))
+              (raise-clock-exhaustion! "campaign-elapsed" phase elapsed-used elapsed-ceiling))
             left)
           +inf.0))
     (define execution-left (min (- arm-ms elapsed) (- arm-ms (- mono start))))
     (define campaign-left (- campaign-ms (- t (hash-ref claimed 'start))))
     (define ms (min execution-left campaign-left per-run-budget model-budget elapsed-budget))
     (unless (and (>= elapsed 0) (> ms 0))
-      (raise-campaign-timeout! (if (<= execution-left 0)
+      (raise-clock-exhaustion! (if (<= execution-left 0)
                                    "per-arm-execution"
                                    "campaign-elapsed")
                                phase (max elapsed (- mono start)) arm-ms))
@@ -807,13 +824,15 @@
                                               (regexp-match? #px"(?i:out of time|time limit)"
                                                              (exn-message e))))
                                        (lambda (e)
-                                         (raise-campaign-timeout!
-                                          (current-campaign-timeout-clock)
-                                          (current-campaign-execution-phase)
-                                          (inexact->exact
-                                           (floor (- ((current-campaign-monotonic-ms)) start)))
-                                          (limit-value (current-campaign-limits)
-                                                       'arm-time-ms 600000)))])
+                                         (if (current-typed-timeout?)
+                                             (raise-campaign-timeout!
+                                              (current-campaign-timeout-clock)
+                                              (current-campaign-execution-phase)
+                                              (inexact->exact
+                                               (floor (- ((current-campaign-monotonic-ms)) start)))
+                                              (limit-value (current-campaign-limits)
+                                                           'arm-time-ms 600000))
+                                             (raise e)))])
                         (call-with-limits seconds #f thunk))))
                   (lambda () (custodian-shutdown-all owner))))
   (define (dispatch purpose bound cap source #:stream-endpoint [target #f])
@@ -1122,7 +1141,7 @@
                    (filter (lambda (r) (equal? name (hash-ref r 'arm #f)))
                            (hash-ref (campaign-state root) 'attempts '()))))))
         (define governing-clock
-          (if (and per-run-left (< (* 1000 bound-sec) per-run-left))
+          (if (and per-run-left (<= (* 1000 bound-sec) per-run-left))
               "per-run-model"
               "per-arm-execution"))
         (parameterize ([current-campaign-execution-phase "provider-attempt"]
@@ -1173,7 +1192,10 @@
                        r
                        (for/fold ([acc (hash-set* r
                                                    'identity-disposition "infrastructure-failure"
-                                                   'end-ms (now)
+                                                   'end-ms
+                                                   (inexact->exact
+                                                    (floor
+                                                     (- ((current-campaign-monotonic-ms)) start)))
                                                    'failure-stage (transport-failure-stage e)
                                                    'diagnostic-class "local-timeout")])
                                  ([(k v) (in-hash diag)])

@@ -11,6 +11,7 @@
          racket/file
          rackunit
          "helpers/v10311-loopback.rkt"
+         racket/runtime-path
          (only-in "../util/json/checksum.rkt" sha256-file)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook)
          (only-in "../benchmarks/eval/v10311-driver.rkt"
@@ -31,6 +32,7 @@
                   q-timeout-phase
                   q-timeout-measured-ms
                   q-timeout-ceiling-ms)
+         (only-in "../benchmarks/eval/real-provider.rkt" current-typed-timeout?)
          (only-in "../benchmarks/eval/campaign-timing.rkt"
                   exn:fail:q-timeout
                   current-campaign-local-delay-hook)
@@ -38,6 +40,8 @@
                   v10311-manifest-limits
                   failure-stage
                   failure-classification))
+
+(define-runtime-path fixture-dir "fixtures/v10313-campaign")
 
 (define (fresh-root)
   (define p (make-temporary-file "q-v10313-timing~a" 'directory))
@@ -69,7 +73,8 @@
 
 (define (with-fake-clock clock-thunk body)
   (parameterize ([current-campaign-monotonic-ms clock-thunk]
-                 [current-campaign-wall-ms clock-thunk])
+                 [current-campaign-wall-ms clock-thunk]
+                 [current-typed-timeout? #t])
     (body)))
 
 ;; Simulate one settled provider attempt row via dispatch reservation and settlement.
@@ -129,7 +134,7 @@
   (check-equal? (first outcome) 'ok)
   (check-equal? (attempt-model-time (hash-ref (campaign-state root) 'attempts)) 2000))
 
-(test-case "slow verification exceeding 300000 ms execution deadline yields typed phase diagnostics"
+(test-case "slow local operation exceeding 300000 ms execution deadline yields typed phase diagnostics"
   (set-box! clock 0)
   (define root (fresh-root))
   (define e
@@ -213,9 +218,21 @@
      (lambda ()
        (parameterize ([current-campaign-limits (limits #:timing-version 2)]
                       [current-campaign-settlement-hook
-                       (lambda (f) (set-box! hook-called (add1 (unbox hook-called)))
-                         (call-with-values (lambda () (f (lambda (s) s)))
-                                           (lambda _ (void))))])
+                       (lambda (f)
+                         (set-box! hook-called (add1 (unbox hook-called)))
+                         ;; Simulate an in-flight unsettled attempt at interruption.
+                         (call-with-values
+                          (lambda ()
+                            (f (lambda (s)
+                                 (hash-set s 'attempts
+                                           (append (hash-ref s 'attempts '())
+                                                   (list (hasheq 'arm "B"
+                                                                 'purpose "task"
+                                                                 'logical 2
+                                                                 'start-ms 30000
+                                                                 'actual #f
+                                                                 'reserved '(100000 1024))))))))
+                          (lambda _ (void))))])
          (with-handlers ([exn:fail:q-timeout? (lambda (x) x)])
            (call-with-campaign-arm
             root
@@ -233,11 +250,63 @@
   (check-true (exn:fail:q-timeout? e))
   (check-equal? (unbox hook-called) 1)
   (define rows (hash-ref (campaign-state root) 'attempts))
+  (check-equal? (length rows) 2)
+  (define interrupted-row (second rows))
+  (check-true (exact-nonnegative-integer? (hash-ref interrupted-row 'end-ms #f)))
+  (check-equal? (hash-ref interrupted-row 'timeout-clock #f) "per-arm-execution")
+  (check-equal? (hash-ref interrupted-row 'timeout-phase #f) "local-tools")
+  (check-equal? (hash-ref interrupted-row 'diagnostic-class #f) "local-timeout"))
+
+(test-case "failed provider attempt duration counts toward the cumulative model ceiling"
+  (set-box! clock 0)
+  (define root (fresh-root))
+  (define e
+    (with-fake-clock
+     clock-now
+     (lambda ()
+       (parameterize ([current-campaign-limits
+                       (hash-set (limits #:timing-version 2) 'cumulative-model-time-ms 30000)])
+         (with-handlers ([exn:fail:q-timeout? (lambda (x) x)])
+           (call-with-campaign-arm
+            root
+            'B
+            (lambda (dispatch)
+              (with-handlers ([exn:fail? (lambda (_) (void))])
+                (dispatch 'task 100000 1024
+                          (lambda () (clock-add! 30000) (error 'provider "settled failure"))))
+              'done)))))))
+  (check-true (exn:fail:q-timeout? e))
+  (check-equal? (q-timeout-clock e) "cumulative-model")
+  (check-equal? (q-timeout-measured-ms e) 30000)
+  (define rows (hash-ref (campaign-state root) 'attempts))
   (check-equal? (length rows) 1)
-  (check-true (hash-has-key? (first rows) 'end-ms)))
+  (check-false (hash-ref (first rows) 'actual #f))
+  (check-equal? (attempt-model-time rows) 30000))
+
+(test-case "timing_version 1 preserves legacy timeout exception type and message"
+  (set-box! clock 0)
+  (define root (fresh-root))
+  (define e
+    (with-fake-clock
+     clock-now
+     (lambda ()
+       (parameterize ([current-campaign-limits (limits #:timing-version 1)]
+                      [current-typed-timeout? #f])
+         (with-handlers ([exn:fail? (lambda (x) x)])
+           (call-with-campaign-arm
+            root
+            'B
+            (lambda (dispatch)
+              (attempt! dispatch 30000)
+              (attempt! dispatch 30000)
+              (attempt! dispatch 1000)
+              'done)))))))
+  (check-false (exn:fail:q-timeout? e))
+  (check-not-false (regexp-match? #px"(?i:time budget exhausted|out of time|time limit)"
+                                  (exn-message e))))
 
 (test-case "complete 16-run counterbalanced rehearsal with realistic local delays under timing_version 2"
-  (define fixture (build-path "fixtures" "v10313-campaign"))
+  (define fixture (build-path fixture-dir))
   (define dir (make-temporary-file "q-v10313-timing-campaign~a" 'directory))
   (file-or-directory-permissions dir #o700)
   (define ws (build-path dir "ws"))
