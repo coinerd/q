@@ -287,26 +287,62 @@
     (unless (and (string? (hash-ref r 'workspace_key #f))
                  (non-empty-string? (hash-ref r 'workspace_key)))
       (fail 'schedule "v2 workspace_key must be a non-empty string" i))
-    (unless (integer? (hash-ref r 'seq #f))
-      (fail 'schedule "v2 seq must be an integer" i)))
+    (unless (exact-positive-integer? (hash-ref r 'seq #f))
+      (fail 'schedule "v2 seq must be a positive integer" i)))
+  (define seqs (map (lambda (r) (hash-ref r 'seq)) runs))
+  (unless (= (length seqs) (length (remove-duplicates seqs)))
+    (fail 'schedule "v2 sequence numbers must be unique"))
   (define keys (remove-duplicates (map (lambda (r) (hash-ref r 'workspace_key)) runs)))
   (unless (= (length keys) (quotient (length runs) 2))
     (fail 'schedule "each v2 pair must have a unique workspace_key"))
+  (define workload-names (map symbol->string v10313-task-names))
+  (define pair-groups '())
   (for ([k (in-list keys)])
     (define group (filter (lambda (r) (equal? (hash-ref r 'workspace_key) k)) runs))
     (unless (and (= (length group) 2)
                  (equal? (sort (map (lambda (r) (hash-ref r 'arm)) group) string<?) '("OFF" "ON")))
-      (fail 'schedule "each v2 pair must have one OFF and one ON" k)))
-  (define first-arms
-    (for/list ([k (in-list keys)])
-      (define group
-        (sort (filter (lambda (r) (equal? (hash-ref r 'workspace_key) k)) runs)
-              <
-              #:key (lambda (r) (hash-ref r 'seq))))
-      (hash-ref (first group) 'arm)))
-  (unless (= (length (filter (lambda (a) (equal? a "ON")) first-arms))
-             (length (filter (lambda (a) (equal? a "OFF")) first-arms)))
+      (fail 'schedule "each v2 pair must have one OFF and one ON" k))
+    (unless (equal? (sort (map (lambda (r) (hash-ref r 'order)) group) string<?) '("B" "T"))
+      (fail 'schedule "each v2 pair must have unique B/T ledger order" k))
+    (unless (and (= (length (remove-duplicates (map (lambda (r) (hash-ref r 'workload)) group))) 1)
+                 (= (length (remove-duplicates (map (lambda (r) (hash-ref r 'replicate)) group))) 1))
+      (fail 'schedule "each v2 pair must match exact workload and replicate" k))
+    (set! pair-groups (cons (cons k (sort group < #:key (lambda (r) (hash-ref r 'seq))))
+                            pair-groups)))
+  (define pairs-in-order (reverse pair-groups))
+  ;; Exact (workload, replicate) pairing: one pair per cell, contiguous
+  ;; replicates 1..k for every declared workload, uniform k.
+  (define cells
+    (for/list ([p (in-list pairs-in-order)])
+      (define r (cdr p))
+      (cons (hash-ref (first r) 'workload) (hash-ref (first r) 'replicate))))
+  (unless (= (length cells) (length (remove-duplicates cells)))
+    (fail 'schedule "duplicate v2 workload/replicate cell"))
+  (unless (equal? (sort (remove-duplicates (map car cells)) string<?) (sort workload-names string<?))
+    (fail 'schedule "v2 schedule must cover every declared workload"))
+  (define counts (remove-duplicates (for/list ([w (in-list workload-names)])
+                                      (length (filter (lambda (c) (equal? (car c) w)) cells)))))
+  (unless (= (length counts) 1)
+    (fail 'schedule "v2 workloads must have equal replicate counts"))
+  (define k (first counts))
+  (for ([w (in-list workload-names)])
+    (unless (equal? (sort (for/list ([c (in-list cells)] #:when (equal? (car c) w)) (cdr c)) <)
+                    (range 1 (add1 k)))
+      (fail 'schedule "v2 replicates must be contiguous from 1" w)))
+  ;; Counterbalance globally and within each workload.
+  (define (first-arm p) (hash-ref (first (cdr p)) 'arm))
+  (define (counterbalanced? ps)
+    (= (length (filter (lambda (p) (equal? (first-arm p) "ON")) ps))
+       (length (filter (lambda (p) (equal? (first-arm p) "OFF")) ps))))
+  (unless (counterbalanced? pairs-in-order)
     (fail 'schedule "v2 schedule must be counterbalanced"))
+  (for ([w (in-list workload-names)])
+    (define wp
+      (filter (lambda (p)
+                (equal? (hash-ref (first (cdr p)) 'workload) w))
+              pairs-in-order))
+    (unless (counterbalanced? wp)
+      (fail 'schedule "v2 schedule must be counterbalanced within each workload" w)))
   runs)
 
 (define (validate-v10313-manifest! manifest)
@@ -349,7 +385,9 @@
           (unbox surface-log)
           (map
            (lambda (e)
-             (hash-set* e 'arm (symbol->string arm) 'treatment-arm (hash-ref scheduled-entry 'arm)))
+             (hash-set* e 'arm (symbol->string arm)
+                          'treatment-arm (hash-ref scheduled-entry 'arm)
+                          'workload workload))
            (reverse (unbox arm-log)))))))))
 
 (define (validate-authorization! auth manifest manifest-sha review-path)
@@ -944,6 +982,8 @@
   (define pairs
     (group-by (lambda (r) (hash-ref r 'workspace_key))
               (sort runs < #:key (lambda (r) (hash-ref r 'seq)))))
+  (when v2?
+    (set-box! (current-v10313-surface-log) '()))
   (define started ((current-v10311-clock)))
   (define started-ms (current-inexact-monotonic-milliseconds))
   (define prior-states '())
@@ -1002,7 +1042,6 @@
                          (gate-runtime (hash-ref r 'workspace_key)
                                        (string->symbol (hash-ref r 'workload))))))))
     (define surface-log (current-v10313-surface-log))
-    (set-box! surface-log '())
     (define condensed-box (box '()))
     (define workload (hash-ref (first pair) 'workload))
     (define arm-parameterize (and v2? (v10313-arm-parameterize pair workload surface-log)))
@@ -1057,9 +1096,9 @@
             (parameterize ([current-live-authorization
                             (and (not simulated?) (live-authorization manifest-sha api-key #f))]
                            [current-campaign-limits
-                            (if simulated?
-                                (current-campaign-limits)
-                                (v10311-manifest-limits ceiling prior-states started started-ms))]
+                            (if (or (not simulated?) v2?)
+                                (v10311-manifest-limits ceiling prior-states started started-ms)
+                                (current-campaign-limits))]
                            [current-campaign-monotonic-ms current-inexact-monotonic-milliseconds]
                            [current-campaign-admission-log admission-log]
                            [current-monetary-accounting? #f])
