@@ -23,6 +23,7 @@
                   v10311-manifest-limits)
          (only-in "../benchmarks/eval/v10313-e3-attribution.rkt"
                   e3-projection-unavailable-names
+                  expected-advertised-names
                   e3-admission-effect
                   v10313-e3-attribution
                   pre-registered-evaluation-rules)
@@ -185,28 +186,64 @@
       (for ([r (in-list runs)])
         (define outcomes (hash-ref (hash-ref r 'economy (hasheq)) 'tool-outcomes (hasheq)))
         (check-true (positive? (hash-ref outcomes 'denied 0)) (format "tool-outcomes=~a" outcomes)))))
-  ;; Receiving-endpoint schema verification after adapter serialization.
+  ;; Exact proposed live ceilings are enforced in the 16-run rehearsal.
+  (check-equal? (hash-ref report 'ceilings)
+                (hasheq 'per_run_tokens 110000
+                        'per_run_requests 15
+                        'per_run_model_time_ms 60000
+                        'total_tokens 1760000
+                        'physical_provider_requests 240
+                        'cumulative_model_time_ms 960000
+                        'total_elapsed_ms 10800000
+                        'per_send_output_tokens 3333))
+  ;; Receiving-endpoint schema verification after adapter serialization: every
+  ;; request's exact tool identity set must equal an expected workload/arm set.
   (define wire (reverse (unbox wire-log)))
+  (define expected-identity-sets
+    (for*/list ([w (in-list (list "r13-multi-file" "r13-debug"
+                                  "r13-recovery" "r13-tool-families"))]
+                [arm (in-list '("ON" "OFF"))])
+      (expected-advertised-names w arm)))
   (check-equal? (length wire) (unbox count))
   (check-true (>= (length wire) 16))
+  (for ([e (in-list wire)])
+    (check-not-false (member (hash-ref e 'tool-names) expected-identity-sets)
+                (format "tool-count=~a names=~a"
+                        (hash-ref e 'tool-count) (hash-ref e 'tool-names))))
   (check-true (for/or ([e (in-list wire)])
                 (= (hash-ref e 'tool-count) 7)))
   (check-true (for/or ([e (in-list wire)])
                 (= (hash-ref e 'tool-count) 12)))
   (check-true (for/or ([e (in-list wire)])
                 (= (hash-ref e 'tool-count) 36)))
-  ;; Paired attribution separates wire/estimated schema savings from observed usage.
+  ;; Campaign-wide attribution: genuine means, per-pair results, byte-admission
+  ;; exposure across every request, and measured provider usage separated.
   (define attribution (hash-ref report 'e3-attribution))
+  (check-equal? (hash-ref attribution 'complete-pairs) 8)
+  (check-equal? (hash-ref attribution 'incomplete-pairs) 0)
+  (check-equal? (length (hash-ref attribution 'per-pair)) 8)
   (check-equal? (hash-ref (hash-ref attribution 'isolated-schema-savings) 'status)
-                "directly-measured")
+                "offline-fixture")
   (check-equal? (hash-ref (hash-ref attribution 'realised-provider-usage) 'status) "offline-fixture")
   (check-equal? (hash-ref attribution 'evidence-class) "deterministic-fixture")
   (define primary (hash-ref attribution 'primary-endpoint))
   (check-equal? (hash-ref primary 'status) "offline-fixture")
+  (check-equal? (hash-ref primary 'complete-pairs) 8)
   (check-true (positive? (hash-ref primary 'off-first-request-input)))
   (check-true (positive? (hash-ref primary 'on-first-request-input)))
-  (check-true (positive? (hash-ref primary 'off-mean-input-per-request)))
-  (check-true (positive? (hash-ref primary 'on-mean-input-per-request)))
+  (check-true (positive? (hash-ref primary 'mean-first-request-input-off)))
+  (check-true (positive? (hash-ref primary 'mean-first-request-input-on)))
+  (define exposure (hash-ref attribution 'schema-exposure))
+  (check-equal? (hash-ref exposure 'requests) (length wire))
+  (check-equal? (hash-ref (hash-ref exposure 'receiving-endpoint-identities) 'mismatches) 0)
+  (check-equal? (hash-ref (hash-ref exposure 'receiving-endpoint-identities) 'verified-requests)
+                (length wire))
+  (check-true (positive? (hash-ref exposure 'total-saved-tools-bytes)))
+  (define usage (hash-ref attribution 'realised-provider-usage))
+  (check-true (<= (hash-ref usage 'off-requests) 120))
+  (check-true (<= (hash-ref usage 'on-requests) 120))
+  (check-true (<= (+ (hash-ref usage 'off-input) (hash-ref usage 'on-input)) 1760000))
+  (check-true (hash? (hash-ref (hash-ref report 'research-metrics) 'gate-metrics-by-arm)))
   (check-true (hash? (hash-ref report 'evaluation-rules))))
 
 (test-case "W4: admission effects and pre-registered rules separate bytes from tokens"
@@ -214,10 +251,12 @@
     (list (hasheq 'before 36 'after 7 'before-bytes 26819 'after-bytes 7094)
           (hasheq 'before 36 'after 7 'before-bytes 26819 'after-bytes 7094)))
   (define effect (e3-admission-effect surface))
-  (check-equal? (hash-ref effect 'saved-tools-bytes) 19725.0)
-  (check-equal? (hash-ref effect 'saved-estimated-tokens) 4931.25)
+  (check-equal? (hash-ref effect 'saved-tools-bytes) 19725)
+  (check-equal? (hash-ref effect 'saved-estimated-tokens) 9862)
+  (check-equal? (hash-ref effect 'mean-saved-estimated-tokens) 4931)
+  (check-equal? (hash-ref effect 'total-saved-tools-bytes) 39450)
   (define attribution
-    (v10313-e3-attribution (list (hasheq 'runs
+    (v10313-e3-attribution (list (hasheq 'status "complete" 'runs
                                          (list (hasheq 'arm
                                                        "OFF"
                                                        'observed-input
@@ -241,18 +280,20 @@
                                                        'first-request-input
                                                        700
                                                        'mean-input-per-request
-                                                       87.5))))))
+                                                       88))))))
   (define usage (hash-ref attribution 'realised-provider-usage))
-  (check-equal? (hash-ref usage 'input-reduction-ratio) 0.3)
+  (check-equal? (hash-ref usage 'input-reduction-bp) 3000)
   (check-equal? (hash-ref usage 'target-input-25pct-met) #t)
   (check-equal? (hash-ref usage 'target-requests-15pct-met) #t)
   (define primary (hash-ref attribution 'primary-endpoint))
   (check-equal? (hash-ref primary 'off-first-request-input) 1000)
   (check-equal? (hash-ref primary 'on-first-request-input) 700)
-  (check-equal? (hash-ref primary 'first-request-input-reduction-ratio) 0.3)
+  (check-equal? (hash-ref primary 'first-request-input-reduction-bp) 3000)
   (check-equal? (hash-ref primary 'target-first-request-25pct-met) #t)
-  (check-equal? (hash-ref primary 'off-mean-input-per-request) 100)
-  (check-equal? (hash-ref primary 'on-mean-input-per-request) 87.5)
+  (check-equal? (hash-ref primary 'mean-first-request-input-off) 1000)
+  (check-equal? (hash-ref primary 'mean-first-request-input-on) 700)
+  (check-equal? (hash-ref usage 'off-mean-input-per-request) 100)
+  (check-equal? (hash-ref usage 'on-mean-input-per-request) 88)
   (check-equal? (hash-ref (v10313-e3-attribution '() '() #:evidence-class 'deterministic-fixture)
                           'status)
                 "offline-fixture")
@@ -425,10 +466,10 @@
   (cond
     [(eq? (car result) 'ok)
      (check-equal? (hash-ref evidence 'schema) "q-v10313-campaign-manifest-v2")
-     (check-true (for/or ([r (in-list (hash-ref evidence 'runs))])
-                   (equal? (hash-ref r 'status) "incomplete")))
+     (check-equal? (length (hash-ref evidence 'runs)) 8)
      (define usage (hash-ref (hash-ref evidence 'e3-attribution) 'realised-provider-usage))
-     (check-true (<= (+ (hash-ref usage 'off-input) (hash-ref usage 'on-input)) 1760000))]
+     (check-true (<= (+ (hash-ref usage 'off-input) (hash-ref usage 'on-input)) 1760000))
+     (check-true (<= (+ (hash-ref usage 'off-requests) (hash-ref usage 'on-requests)) 240))]
     [else
      (check-equal? (hash-ref evidence 'schema) "q-v10311-failure-v1")
      (check-not-false (member (hash-ref (hash-ref evidence 'failure) 'code)

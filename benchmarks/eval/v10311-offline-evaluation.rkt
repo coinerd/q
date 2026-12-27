@@ -108,8 +108,14 @@
         (and (member a '("ON" "OFF")) a))
       (hget run 'arm-label #f)))
 
+;; v1.03.13 E3: both arms use identical trusted verification, so the ON-only
+;; D2 applicability rule is lifted only for E3-treated records. Historical D2
+;; and r1-r9 semantics stay unchanged (parameter default #f).
+(define current-e3-treatment-aware? (make-parameter #f))
+
 (define (gate-inapplicable? run)
-  (equal? (arm-of run) "OFF"))
+  (and (not (current-e3-treatment-aware?))
+       (equal? (arm-of run) "OFF")))
 
 (define (trusted-gate-exercise run)
   (if (gate-inapplicable? run)
@@ -560,30 +566,34 @@
 
 (define (research-metrics-from-records records)
   (define recs (if (list? records) records '()))
-  ;; When schedule arm is present (driver condensed records), trusted gate
-  ;; metrics are computed over ON-arm records only. Historical offline records
-  ;; without arm labels preserve legacy unavailable semantics.
-  (define armed? (andmap (lambda (r) (member (arm-of r) '("ON" "OFF"))) recs))
-  (define on-recs (filter (lambda (r) (equal? (arm-of r) "ON")) recs))
-  (define gate-recs (if armed? on-recs recs))
-  (define gate-ex (map trusted-gate-exercise gate-recs))
-  (define gate-at (map trusted-gate-attempts gate-recs))
-  (define overhead (map gate-verification-overhead gate-recs))
-  (define claims (map premature-claim-audit gate-recs))
-  (define refusals (map refused-completion-audit gate-recs))
-  (define labels (for/list ([rec (in-list recs)])
-                   (defect-label-audit rec
-                                       (hget (default-defect-labels)
-                                             (hget rec 'workload #f)
-                                             #f))))
-  (define non-ex (map ordinary-non-completion-batch-audit gate-recs))
-  (define zero-ex (map zero-gate-exercise-audit gate-recs))
-  (define on-only-value
-    (lambda (metrics reducer)
-      (cond [(and armed? (null? gate-recs)) #f]
-            [(all-measured? metrics) (reducer metrics)]
-            [else unavailable])))
-  (define metric-values
+  ;; Historical D2: trusted gate metrics apply to ON-arm records only.
+  ;; v1.03.13 E3: both arms use identical trusted verification; metrics are
+  ;; treatment-aware and reported per arm, with D2 semantics preserved for v1.
+  (define treatment-aware?
+    (and (pair? recs)
+         (andmap (lambda (r) (equal? (hget r 'treatment #f) "e3-tool-projection")) recs)))
+  (define (compute-metrics)
+    (define armed? (andmap (lambda (r) (member (arm-of r) '("ON" "OFF"))) recs))
+    (define on-recs (filter (lambda (r) (equal? (arm-of r) "ON")) recs))
+    (define gate-recs (cond [treatment-aware? recs] [armed? on-recs] [else recs]))
+    (define gate-ex (map trusted-gate-exercise gate-recs))
+    (define gate-at (map trusted-gate-attempts gate-recs))
+    (define overhead (map gate-verification-overhead gate-recs))
+    (define claims (map premature-claim-audit gate-recs))
+    (define refusals (map refused-completion-audit gate-recs))
+    (define labels (for/list ([rec (in-list recs)])
+                     (defect-label-audit rec
+                                         (hget (default-defect-labels)
+                                               (hget rec 'workload #f)
+                                               #f))))
+    (define non-ex (map ordinary-non-completion-batch-audit gate-recs))
+    (define zero-ex (map zero-gate-exercise-audit gate-recs))
+    (define on-only-value
+      (lambda (metrics reducer)
+        (cond [(and armed? (null? gate-recs)) #f]
+              [(all-measured? metrics) (reducer metrics)]
+              [else unavailable])))
+    (define metric-values
     (hasheq 'gate-attempts
             (on-only-value gate-at sum-measured)
             'gate-exercised-runs
@@ -613,21 +623,48 @@
             (count (lambda (rec) (hget rec 'recovery-success? #f)) recs)
             'verification-overhead
             (on-only-value overhead sum-measured)))
-  (define statuses
-    (for/hasheq ([k (in-list research-metric-keys)])
-      (values k
-              (cond
-                [(equal? (hash-ref metric-values k) unavailable) "unavailable"]
-                [(and (memq k on-only-research-metric-keys)
-                      (not (hash-has-key? metric-values k))) "not-applicable"]
-                [(equal? (hash-ref metric-values k) #f) "not-applicable"]
-                [else "directly-measured"]))))
-  (hash-set* metric-values
-             'research-metric-statuses
-             statuses
-             'operation-stages
-             (for/fold ([h (hasheq)]) ([rec (in-list recs)])
-               (merge-stage-counts h (hget rec 'operation-stages (hasheq))))))
+    (define statuses
+      (for/hasheq ([k (in-list research-metric-keys)])
+        (values k
+                (cond
+                  [(equal? (hash-ref metric-values k) unavailable) "unavailable"]
+                  [(and (not treatment-aware?)
+                        (memq k on-only-research-metric-keys)
+                        (not (hash-has-key? metric-values k))) "not-applicable"]
+                  [(equal? (hash-ref metric-values k) #f) "not-applicable"]
+                  [else "directly-measured"]))))
+    (define result
+      (hash-set* metric-values
+                 'research-metric-statuses
+                 statuses
+                 'treatment-aware?
+                 treatment-aware?
+                 'operation-stages
+                 (for/fold ([h (hasheq)]) ([rec (in-list recs)])
+                   (merge-stage-counts h (hget rec 'operation-stages (hasheq))))))
+    (if (not treatment-aware?)
+        result
+        (hash-set
+         result
+         'gate-metrics-by-arm
+         (for/hasheq ([arm '("ON" "OFF")])
+           (define arm-recs (filter (lambda (r) (equal? (arm-of r) arm)) recs))
+           (define arm-metrics
+             (if (null? arm-recs)
+                 (hasheq)
+                 (parameterize ([current-e3-treatment-aware? #f])
+                   (research-metrics-from-records
+                    (map (lambda (r)
+                           (hash-set (hash-remove r 'treatment) 'treatment-arm "ON"))
+                         arm-recs)))))
+           (values
+            (string->symbol arm)
+            (for/hasheq ([k '(gate-exercised-runs gate-attempts
+                              refused-completions premature-claim-runs
+                              verification-overhead)])
+              (values k (hget arm-metrics k unavailable))))))))
+  (parameterize ([current-e3-treatment-aware? treatment-aware?])
+    (compute-metrics)))
 
 (define (aggregate-research-metrics pairs complete-pairs incomplete-pairs)
   (define keys (append research-metric-keys '(operation-stages)))
@@ -660,10 +697,29 @@
              [else
               (values (hash-update h k (lambda (old) (+ old v)) 0)
                       (hash-set statuses k "directly-measured"))])]))))
-  (hash-set* folded
-             'research-metric-statuses
-             statuses
-             'complete-pairs
-             complete-pairs
-             'incomplete-pairs
-             incomplete-pairs))
+  (define arm-gate-keys
+    '(gate-exercised-runs gate-attempts refused-completions premature-claim-runs
+                          verification-overhead))
+  (define by-arm-pairs
+    (filter values (map (lambda (p) (hget p 'gate-metrics-by-arm #f)) pairs)))
+  (define gate-metrics-by-arm
+    (and (pair? by-arm-pairs)
+         (= (length by-arm-pairs) (length pairs))
+         (for/hasheq ([arm '(ON OFF)])
+           (values
+            arm
+            (for/hasheq ([k (in-list arm-gate-keys)])
+              (define vals
+                (map (lambda (h) (hget (hget h arm (hasheq)) k unavailable)) by-arm-pairs))
+              (values k (if (andmap integer? vals) (apply + vals) unavailable)))))))
+  (define aggregated
+    (hash-set* folded
+               'research-metric-statuses
+               statuses
+               'complete-pairs
+               complete-pairs
+               'incomplete-pairs
+               incomplete-pairs))
+  (if gate-metrics-by-arm
+      (hash-set aggregated 'gate-metrics-by-arm gate-metrics-by-arm)
+      aggregated))
