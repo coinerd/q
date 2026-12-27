@@ -81,13 +81,19 @@
                              (regexp-match? #px"^[A-Za-z0-9_.-]+$" v)))
                     (hash-set h k v)
                     h))])
-        (if (zero? (hash-count fields))
-            (hasheq 'metadata-status "missing")
-            (hash-set fields 'metadata-status
-                      (if (and (hash-has-key? fields 'provider-error-code)
-                               (hash-has-key? fields 'retry-after-ms))
-                          "complete"
-                          "partial"))))
+        (define context-status (hash-ref ctx 'metadata-status #f))
+        (define allowlisted-status?
+          (member context-status '("complete" "partial" "missing" "malformed")))
+        (cond
+          [(zero? (hash-count fields)) (hasheq 'metadata-status "missing")]
+          [allowlisted-status?
+           (hash-set fields 'metadata-status context-status)]
+          [else
+           (hash-set fields 'metadata-status
+                     (if (and (hash-has-key? fields 'provider-error-code)
+                              (hash-has-key? fields 'retry-after-ms))
+                         "complete"
+                         "partial"))]))
       (hasheq 'metadata-status "missing")))
 
 ;; v1.03.07 controlled live driver. A live endpoint is reachable only when

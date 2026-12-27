@@ -48,7 +48,7 @@
     ("policy_violation" . "risk-control")))
 
 (define safe-code-rx #px"^[A-Za-z0-9_.-]{1,32}$")
-(define retry-after-seconds-rx #px"^[ \t]*([0-9]{1,9})(?:[.][0-9]{1,3})?[ \t]*$")
+(define retry-after-seconds-rx #px"^[ \t]*([0-9]{1,9})(?:[.]([0-9]{1,3}))?[ \t]*$")
 (define ratelimit-num-rx #px"^x-ratelimit-(limit|remaining|reset):[ \t]*([0-9]{1,15})[ \t]*$")
 
 (define (provider-rate-limit-categories code)
@@ -69,8 +69,13 @@
          (let ([s (cadr m)])
            (define num (regexp-match retry-after-seconds-rx s))
            (and num
-                (let ([ms (inexact->exact
-                           (floor (* 1000 (string->number (car (cdr num))))))])
+                (let* ([whole (string->number (cadr num))]
+                       [frac (and (cddr num) (caddr num))]
+                       [ms (+ (* 1000 whole)
+                              (if frac
+                                  (string->number
+                                   (substring (string-append frac "000") 0 3))
+                                  0))])
                   (and (<= 0 ms 86400000) ms)))))))
 
 (define (bounded-ratelimit-numbers headers)

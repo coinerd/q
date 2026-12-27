@@ -254,7 +254,7 @@
             (retry-relevant-headers headers)
             'retry-after-ms
             parsed-retry-after-ms))
-  (if (= status 429)
+  (if (and (exact-integer? status) (= status 429))
       (let ([metadata (extract-provider-rate-limit-metadata
                        #:status status
                        #:headers headers
@@ -452,7 +452,7 @@
                                 #:headers [headers '()])
   (define status-code (extract-status-code status-line))
   (define header-lines
-    (map (lambda (h) (if (bytes? h) (bytes->string/utf-8 h) (format "~a" h)))
+    (map (lambda (h) (if (bytes? h) (bytes->string/utf-8 h #\?) (format "~a" h)))
          headers))
   (define response-bytes
     (if (bytes? response-body)

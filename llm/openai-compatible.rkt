@@ -638,7 +638,7 @@
     (define status-line (vector-ref result-vec 0))
     (define response-headers (vector-ref result-vec 1))
     (define header-lines
-      (map (lambda (h) (if (bytes? h) (bytes->string/utf-8 h) (format "~a" h)))
+      (map (lambda (h) (if (bytes? h) (bytes->string/utf-8 h #\?) (format "~a" h)))
            (if (vector? response-headers)
                (vector->list response-headers)
                response-headers)))

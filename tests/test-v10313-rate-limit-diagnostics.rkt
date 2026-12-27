@@ -124,7 +124,14 @@
   (check-equal? (hash-ref ctx 'provider-error-code) "quota_exceeded")
   (check-equal? (hash-ref ctx 'rate-limit-category) "quota-exceeded")
   (check-false (regexp-match? #px"(?i:sk-secret|raw provider text)"
-                              (with-output-to-string (lambda () (write ctx))))))
+                              (with-output-to-string (lambda () (write ctx)))))
+  ;; Status is optional by contract; default #f must never raise.
+  (check-false (hash-ref (build-network-failure-context #:kind 'http-status) 'metadata-status #f))
+  (check-equal?
+   (hash-ref (extract-provider-rate-limit-metadata
+              #:status 429 #:headers '("Retry-After: 2.5") #:body (body "rate_limit_exceeded"))
+             'retry-after-ms)
+   2500))
 
 (test-case "campaign accounting exposes only allowlisted fields from provider-error context"
   (define e
@@ -216,6 +223,11 @@
   (check-false (hash-ref failed-row3 'provider-error-code #f))
   (check-false (hash-ref failed-row3 'rate-limit-category #f))
   (check-false (hash-ref failed-row3 'retry-after-ms #f))
+  (check-equal? (hash-ref failed-row3 'metadata-status #f) "malformed")
+  (check-equal? (length (filter (lambda (r)
+                                  (equal? (hash-ref r 'failure-stage #f) "http-rate-limit"))
+                                rows3))
+                1)
   (define serialized3
     (with-output-to-string
       (lambda () (write (list rows3 (and (file-exists? out3) (call-with-input-file out3 read-json)))))))
