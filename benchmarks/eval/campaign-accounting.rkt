@@ -11,7 +11,10 @@
          (only-in "../../llm/provider-errors.rkt"
                   provider-error?
                   provider-error-category
-                  provider-error-status-code)
+                  provider-error-status-code
+                  provider-error-context)
+         (only-in "../../llm/rate-limit-diagnostics.rkt"
+                  RATE-LIMIT-DIAGNOSTIC-KEYS)
          (only-in "../../llm/stream.rkt"
                   exn:fail:network:timeout:stream?
                   exn:fail:network:peer-closed?)
@@ -58,7 +61,40 @@
          current-campaign-admission-log
          transport-diagnostic-class
          transport-diagnostic-origin
-         transport-failure-stage)
+         transport-failure-stage
+         provider-rate-limit-metadata)
+
+;; Bounded, allowlisted 429 metadata from a structured provider-error context.
+;; Raw messages, header lines, body text and credentials are never exported.
+(define (provider-rate-limit-metadata e)
+  (if (and (provider-error? e)
+           (eq? (provider-error-category e) 'rate-limit))
+      (let* ([ctx (provider-error-context e)]
+             [ctx (if (hash? ctx) ctx (hasheq))]
+             [fields
+              (for/fold ([h (hasheq)])
+                        ([k (in-list RATE-LIMIT-DIAGNOSTIC-KEYS)]
+                         #:when (hash-has-key? ctx k))
+                (define v (hash-ref ctx k))
+                (if (or (exact-nonnegative-integer? v)
+                        (and (string? v) (<= (string-length v) 32)
+                             (regexp-match? #px"^[A-Za-z0-9_.-]+$" v)))
+                    (hash-set h k v)
+                    h))])
+        (define context-status (hash-ref ctx 'metadata-status #f))
+        (define allowlisted-status?
+          (member context-status '("complete" "partial" "missing" "malformed")))
+        (cond
+          [(zero? (hash-count fields)) (hasheq 'metadata-status "missing")]
+          [allowlisted-status?
+           (hash-set fields 'metadata-status context-status)]
+          [else
+           (hash-set fields 'metadata-status
+                     (if (and (hash-has-key? fields 'provider-error-code)
+                              (hash-has-key? fields 'retry-after-ms))
+                         "complete"
+                         "partial"))]))
+      (hasheq 'metadata-status "missing")))
 
 ;; v1.03.07 controlled live driver. A live endpoint is reachable only when
 ;; this parameter holds a validated, manifest-derived authorization. It is
@@ -928,7 +964,8 @@
                      reasoning
                      [stage #f]
                      #:force? [force? #f]
-                     #:diagnostic-class [diagnostic-class #f])
+                     #:diagnostic-class [diagnostic-class #f]
+                     #:provider-metadata [provider-metadata #f])
       (transition!
        root
        (lambda (s)
@@ -971,10 +1008,17 @@
            (if stage
                (hash-set* identified 'failure-stage stage 'diagnostic-class diagnostic-class)
                identified))
+         (define with-metadata
+           (if provider-metadata
+               (for/fold ([h staged])
+                         ([k (in-list RATE-LIMIT-DIAGNOSTIC-KEYS)]
+                          #:when (hash-has-key? provider-metadata k))
+                 (hash-set h k (hash-ref provider-metadata k)))
+               staged))
          (define final
            (if reasoning
-               (hash-set staged 'reasoning-tokens reasoning)
-               staged))
+               (hash-set with-metadata 'reasoning-tokens reasoning)
+               with-metadata))
          (hash-set* s
                     'attempts
                     (append (take rows index) (list final) (drop rows (add1 index)))
@@ -1002,7 +1046,8 @@
                    #f
                    stage
                    #:force? #t
-                   #:diagnostic-class (transport-diagnostic-class e))))
+                   #:diagnostic-class (transport-diagnostic-class e)
+                   #:provider-metadata (provider-rate-limit-metadata e))))
       (raise (if settled-cleanly?
                  e
                  (exn:fail (format "~a [settlement-unavailable: ~a]" (exn-message e) reported-stage)
