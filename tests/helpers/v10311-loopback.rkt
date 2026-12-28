@@ -269,7 +269,9 @@
                        id-box
                        stream-mode
                        [usage-sequence #f]
-                       [wire-log-box #f])
+                       [wire-log-box #f]
+                       [delay-ms 0])
+  (when (positive? delay-ms) (sleep (/ delay-ms 1000.0)))
   (define-values (body-bytes body) (read-request in))
   (when (box? wire-log-box)
     (define tools (hash-ref body 'tools '()))
@@ -389,7 +391,8 @@
                                    #:id-box [id-box (box '())]
                                    #:stream-mode [stream-mode 'indexed]
                                    #:usage-sequence [usage-sequence #f]
-                                   #:wire-log-box [wire-log-box #f])
+                                   #:wire-log-box [wire-log-box #f]
+                                   #:per-request-delay-ms [delay-ms 0])
   (define listener (tcp-listen 0 16 #t "127.0.0.1"))
   (define port
     (call-with-values (lambda () (tcp-addresses listener #t))
@@ -415,7 +418,8 @@
                                              id-box
                                              stream-mode
                                              usage-sequence
-                                             wire-log-box))
+                                             wire-log-box
+                                             delay-ms))
                     (close-output-port out)
                     (close-input-port in))
                   (loop))))))

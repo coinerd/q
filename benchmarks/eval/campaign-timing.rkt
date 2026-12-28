@@ -18,6 +18,13 @@
          q-timeout-ceiling-ms
          TIMEOUT-CLOCKS
          TIMEOUT-PHASES
+         timeout-candidate
+         timeout-candidate?
+         timeout-candidate-clock
+         timeout-candidate-measured-ms
+         timeout-candidate-ceiling-ms
+         timeout-candidate-remaining-ms
+         governing-timeout
          campaign-timeout-diagnostic
          raise-campaign-timeout!
          current-campaign-execution-phase
@@ -46,6 +53,40 @@
   '("sandbox-setup" "local-tools" "provider-attempt" "verification"
     "evidence-collection" "pre-dispatch" "interrupted-settlement"))
 
+;; One candidate deadline: an allowlisted clock, its measured duration and its
+;; ceiling, all in the same (integer millisecond) domain. Governing-clock
+;; attribution and typed diagnostics derive from this single representation.
+(struct timeout-candidate (clock measured-ms ceiling-ms) #:transparent)
+(define (timeout-candidate-remaining-ms c)
+  (- (timeout-candidate-ceiling-ms c) (timeout-candidate-measured-ms c)))
+
+(define CLOCK-PRIORITY
+  '("per-run-model" "cumulative-model" "per-arm-execution" "campaign-elapsed"))
+
+;; Smallest remaining wins; deterministic priority order resolves exact ties.
+;; Callers partition candidates by clock domain: outer execution deadlines
+;; never receive model-time candidates, while provider-attempt deadlines do.
+(define (governing-timeout candidates)
+  (define cs (filter timeout-candidate? candidates))
+  (unless (pair? cs)
+    (error 'governing-timeout "no timeout candidates"))
+  (define (priority clock)
+    (for/first ([p (in-list CLOCK-PRIORITY)]
+                [i (in-naturals)]
+                #:when (equal? p clock))
+      i))
+  (for/fold ([best (car cs)])
+            ([c (in-list (cdr cs))])
+    (define br (timeout-candidate-remaining-ms best))
+    (define cr (timeout-candidate-remaining-ms c))
+    (cond
+      [(< cr br) c]
+      [(> cr br) best]
+      [(< (or (priority (timeout-candidate-clock c)) 99)
+          (or (priority (timeout-candidate-clock best)) 99))
+       c]
+      [else best])))
+
 (define (campaign-timeout-diagnostic e)
   (if (exn:fail:q-timeout? e)
       (hasheq 'timeout-clock (q-timeout-clock e)
@@ -57,8 +98,12 @@
 (define (raise-campaign-timeout! clock phase measured ceiling)
   (define safe-clock (if (member clock TIMEOUT-CLOCKS) clock "per-arm-execution"))
   (define safe-phase (if (member phase TIMEOUT-PHASES) phase "local-tools"))
-  (define safe-measured (if (and (integer? measured) (>= measured 0)) measured 0))
-  (define safe-ceiling (if (and (integer? ceiling) (>= ceiling 0)) ceiling 0))
+  (define (safe-ms v)
+    (if (and (real? v) (>= v 0))
+        (inexact->exact (floor v))
+        0))
+  (define safe-measured (safe-ms measured))
+  (define safe-ceiling (safe-ms ceiling))
   (raise (exn:fail:q-timeout
           (format "campaign ~a timeout: ~a ms exceeds ~a ms in ~a"
                   safe-clock safe-measured safe-ceiling safe-phase)

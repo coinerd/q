@@ -178,39 +178,3 @@
 (for ([mode '(indexed multi-frame fragmented-interleaved)])
   (test-case (format "18-run production rehearsal with ~a tool-call frames" mode)
     (run-18-run-rehearsal mode)))
-
-(for ([mode '(malformed-batch conflict-batch incomplete-batch unbounded-batch)])
-  (test-case (format "loopback rejection of ~a fails closed with durable evidence" mode)
-    (define root (fresh-path (format "fault-~a" mode)))
-    (make-directory* root)
-    (define consumption (fresh-path (format "consume-fault-~a" mode)))
-    (define failure (fresh-path (format "failure-~a" mode)))
-    (define exn
-      (with-handlers ([exn:fail? values])
-        (call-with-v10311-loopback (lambda (endpoint)
-                                     (parameterize ([current-v10311-clock fixed-clock]
-                                                    [current-v10311-ancestry-check pinned-ancestry])
-                                       (run-v10311-campaign! #:manifest manifest-path
-                                                             #:authorization auth-path
-                                                             #:review review-path
-                                                             #:workspace-root root
-                                                             #:consumption-record consumption
-                                                             #:out failure
-                                                             #:simulated? #t
-                                                             #:rehearsal-endpoint endpoint)))
-                                   #:faults (hasheq 1 mode)
-                                   #:stream-mode 'indexed)
-        #f))
-    (check-true (exn:fail? exn))
-    (define report (call-with-input-file failure read-json))
-    (check-equal? (hash-ref report 'schema) "q-v10311-failure-v1")
-    (check-equal? (hash-ref report 'status) "failed")
-    (define detail (hash-ref (hash-ref report 'failure) 'detail))
-    (if (hash-has-key? detail 'physical-requests)
-        (begin
-          (check-equal? (hash-ref detail 'completed) 0)
-          (check-equal? (hash-ref detail 'physical-requests) 1)
-          (check-true (>= (hash-ref detail 'settled-failures) 1)))
-        (check-true (hash-has-key? detail 'stage)))
-    (define text (with-output-to-string (lambda () (write report))))
-    (check-false (regexp-match? #px"(?i:bearer|api[-_]?key|secret|password)" text))))

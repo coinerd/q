@@ -542,13 +542,23 @@
 (define (make-v10311-cfg evidence-class
                          [ceilings #f]
                          #:tool-set [tool-set #f]
-                         #:permission-config [permission-config #f])
+                         #:permission-config [permission-config #f]
+                         #:timing-version [timing-version 1])
   ;; All ceilings used by the harness come from the reviewed manifest. The
   ;; defaults preserve historical r1-r7 fixture behavior when no manifest is
   ;; supplied (offline tests only).
   (define per-run (or (and ceilings (hash-ref ceilings 'per_run_tokens #f)) 100000))
   (define requests (or (and ceilings (hash-ref ceilings 'per_run_requests #f)) 15))
-  (define wall-ms (or (and ceilings (hash-ref ceilings 'per_run_model_time_ms #f)) 60000))
+  ;; v1: wall-ms is the conflated per_run_model_time_ms (historical semantics).
+  ;; v2: wall-ms is the separate per-arm execution deadline; the provider-attempt
+  ;; model budget is enforced via current-campaign-provider-model-limit-ms.
+  (define wall-ms
+    (or (and ceilings
+             (hash-ref ceilings (if (= timing-version 2)
+                                    'per_arm_execution_deadline_ms
+                                    'per_run_model_time_ms)
+                        #f))
+        60000))
   (make-controlled-config
    #:authorized? #t
    #:evidence-class evidence-class
@@ -714,10 +724,20 @@
        ;; failure; classify from the authoritative ledger evidence rather than
        ;; the generic local reconciliation exception.
        [(adapter-reconciliation)
-        (define cls (run-diagnostic-class e (or ctx (hasheq))))
-        (if (member cls CONTINUABLE-CLASSES)
-            (if (equal? cls "provider-network") "provider-network" "provider-response")
-            "local-validation")]
+        (define detail (exn:fail:controlled-run-detail e))
+        (define clock (and (hash? detail) (hash-ref detail 'timeout-clock #f)))
+        (cond
+          [clock
+           (case clock
+             [("per-run-model") "model-time-exhausted"]
+             [("cumulative-model") "cumulative-model-time-exhausted"]
+             [("campaign-elapsed") "campaign-elapsed-exhausted"]
+             [else "execution-deadline-exhausted"])]
+          [else
+           (define cls (run-diagnostic-class e (or ctx (hasheq))))
+           (if (member cls CONTINUABLE-CLASSES)
+               (if (equal? cls "provider-network") "provider-network" "provider-response")
+               "local-validation")])]
        [else "local-validation"])]
     [else
      (define stage (transport-failure-stage e))
@@ -739,6 +759,12 @@
 (define (failure-classification e ctx)
   (define stage (failure-stage e ctx))
   (define cls (run-diagnostic-class e ctx))
+  (define diag (campaign-timeout-diagnostic e))
+  (define (timeout-field k)
+    (or (hash-ref diag k #f)
+        (and (exn:fail:controlled-run? e)
+             (hash-ref (exn:fail:controlled-run-detail e) k #f))
+        #f))
   (if (exn:fail:controlled-run? e)
       (hasheq 'code
               (symbol->string (exn:fail:controlled-run-code e))
@@ -751,17 +777,13 @@
                                                      'continuation
                                                      (hash-ref ctx 'continuation #f)
                                                      'timeout-clock
-                                                     (hash-ref (campaign-timeout-diagnostic e)
-                                                               'timeout-clock #f)
+                                                     (timeout-field 'timeout-clock)
                                                      'timeout-phase
-                                                     (hash-ref (campaign-timeout-diagnostic e)
-                                                               'timeout-phase #f)
+                                                     (timeout-field 'timeout-phase)
                                                      'timeout-measured-ms
-                                                     (hash-ref (campaign-timeout-diagnostic e)
-                                                               'timeout-measured-ms #f)
+                                                     (timeout-field 'timeout-measured-ms)
                                                      'timeout-ceiling-ms
-                                                     (hash-ref (campaign-timeout-diagnostic e)
-                                                               'timeout-ceiling-ms #f))))
+                                                     (timeout-field 'timeout-ceiling-ms))))
       (hasheq 'code
               stage
               'detail
@@ -1158,6 +1180,9 @@
                                 (current-campaign-limits))]
                            [current-typed-timeout?
                             (= (hash-ref manifest 'timing_version 1) 2)]
+                           [current-campaign-provider-model-limit-ms
+                            (and (= (hash-ref manifest 'timing_version 1) 2)
+                                 (hash-ref ceiling 'per_run_model_time_ms #f))]
                            [current-campaign-monotonic-ms (current-campaign-monotonic-ms)]
                            [current-campaign-admission-log admission-log]
                            [current-monetary-accounting? #f])
@@ -1273,6 +1298,7 @@
                #:evidence-class evidence-class
                #:config (make-v10311-cfg evidence-class
                                          ceiling
+                                         #:timing-version (hash-ref manifest 'timing_version 1)
                                          #:tool-set (and v2? (v10313-tool-set workload))
                                          #:permission-config
                                          (and v2? (v10313-permission-config workload)))

@@ -328,28 +328,41 @@
                       (for/and ([key '(observed-input observed-output)])
                         (= (hash-ref totals key) (hash-ref raw key)))))
                (unless ok?
+                 (define base-detail
+                   (hasheq 'expected
+                           expected
+                           'completed
+                           completed
+                           'unresolved
+                           (hash-ref totals 'unresolved)
+                           'physical-requests
+                           (hash-ref totals 'physical-requests)
+                           'settled-failures
+                           (hash-ref totals 'settled-failures)
+                           'unsettled
+                           (hash-ref totals 'unsettled)
+                           'observed-input
+                           (hash-ref totals 'observed-input)
+                           'observed-output
+                           (hash-ref totals 'observed-output)
+                           'reported-input
+                           (hash-ref raw 'observed-input #f)
+                           'reported-output
+                           (hash-ref raw 'observed-output #f)))
+                 ;; A timeout-interrupted attempt carries allowlisted typed
+                 ;; diagnostics; surface them on reconciliation failure too.
+                 (define detail
+                   (for/fold ([d base-detail])
+                             ([row (in-list rows)])
+                     (for/fold ([acc d])
+                               ([k (in-list '(timeout-clock timeout-phase
+                                             timeout-measured-ms timeout-ceiling-ms))])
+                       (if (hash-has-key? row k)
+                           (hash-set acc k (hash-ref row k))
+                           acc))))
                  (raise-controlled! 'adapter-reconciliation
                                     "adapter reconciliation failed"
-                                    (hasheq 'expected
-                                            expected
-                                            'completed
-                                            completed
-                                            'unresolved
-                                            (hash-ref totals 'unresolved)
-                                            'physical-requests
-                                            (hash-ref totals 'physical-requests)
-                                            'settled-failures
-                                            (hash-ref totals 'settled-failures)
-                                            'unsettled
-                                            (hash-ref totals 'unsettled)
-                                            'observed-input
-                                            (hash-ref totals 'observed-input)
-                                            'observed-output
-                                            (hash-ref totals 'observed-output)
-                                            'reported-input
-                                            (hash-ref raw 'observed-input #f)
-                                            'reported-output
-                                            (hash-ref raw 'observed-output #f))))
+                                    detail))
                ;; Rows are physical requests: completed streams plus settled
                ;; failures. Locally rejected assemblies are not rows.
                (set! expected (+ completed (hash-ref totals 'settled-failures 0)))
@@ -405,11 +418,11 @@
              (when (and diag (evidence-defect-code? (hash-ref diag 'code)))
                (raise-controlled! (hash-ref diag 'code)
                                   "evidence acceptance predicate failed"
-                                  (hash-set (hash-ref diag 'detail)
-                                            'diagnostic-class
-                                            (symbol->string (hash-ref diag 'code))
-                                            'phase
-                                            "run")))
+                                  (hash-set* (hash-ref diag 'detail)
+                                             'diagnostic-class
+                                             (symbol->string (hash-ref diag 'code))
+                                             'phase
+                                             "run")))
              result*))))))
   (hasheq 'version
           2
