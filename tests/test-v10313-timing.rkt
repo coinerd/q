@@ -6,18 +6,28 @@
 ;; @speed fast
 ;; @suite default
 ;; @boundary unit
+;; @timeout 600
 
 (require json
          racket/file
          rackunit
          "helpers/v10311-loopback.rkt"
          racket/runtime-path
+         (only-in "../llm/model.rkt" make-model-response make-model-request)
+         (only-in "../llm/provider.rkt" provider-send make-provider)
          (only-in "../util/json/checksum.rkt" sha256-file)
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook)
          (only-in "../benchmarks/eval/v10311-driver.rkt"
                   run-v10311-campaign!
                   current-v10311-clock
-                  current-v10311-ancestry-check)
+                  current-v10311-ancestry-check
+                  make-v10311-cfg)
+         (only-in "../benchmarks/eval/real-provider.rkt"
+                  make-controlled-provider-factory
+                  current-monetary-accounting?
+                  controlled-config-ceilings
+                  controlled-ceilings-wall-ms
+                  current-campaign-provider-model-limit-ms)
          (only-in "../benchmarks/eval/campaign-accounting.rkt"
                   initialize-campaign!
                   call-with-campaign-arm
@@ -379,3 +389,176 @@
   (check-true (> (* 1000 (- (unbox clock-box) start-clock)) 120000))
   (for ([pair (in-list (hash-ref report 'runs))])
     (check-equal? (hash-ref pair 'status) "complete")))
+
+;; ------------------------------------------------------------
+;; Scaled REAL-TIME regressions through the production driver and
+;; provider wrapper (real elapsed time, no fake clocks).
+;; ------------------------------------------------------------
+
+(define (scaled-driver-campaign!
+         #:model-ms [model 1500]
+         #:exec-ms [exec 8000]
+         #:cumulative-model-ms [cum 30000]
+         #:local-delay-ms [local-delay 0]
+         #:provider-delay-ms [provider-delay 0]
+         #:faults [faults (hasheq)])
+  (define dir (make-temporary-file "q-v10313-rt~a" 'directory))
+  (file-or-directory-permissions dir #o700)
+  (define ws (build-path dir "ws"))
+  (make-directory* ws)
+  (file-or-directory-permissions ws #o700)
+  (define base (call-with-input-file (build-path fixture-dir "MANIFEST.json") read-json))
+  (define m
+    (hash-set* base
+               'timing_version 2
+               'ceilings
+               (hash-set* (hash-ref base 'ceilings)
+                          'per_run_model_time_ms model
+                          'per_arm_execution_deadline_ms exec
+                          'cumulative_model_time_ms cum
+                          'total_elapsed_ms 600000)))
+  (define mp (build-path dir "MANIFEST.json"))
+  (call-with-output-file mp (lambda (o) (write-json m o)) #:exists 'truncate/replace)
+  (define manifest-sha (sha256-file mp))
+  (define rp (build-path dir "REVIEW.md"))
+  (call-with-output-file rp
+                         (lambda (o)
+                           (display (format "Decision: APPROVED\nManifest SHA-256: ~a\n" manifest-sha)
+                                    o))
+                         #:exists 'truncate/replace)
+  (define review-sha (sha256-file rp))
+  (define a (call-with-input-file (build-path fixture-dir "AUTHORIZATION.json") read-json))
+  (define ap (build-path dir "AUTHORIZATION.json"))
+  (call-with-output-file ap
+                         (lambda (o)
+                           (write-json (hash-set* a 'manifest_sha256 manifest-sha
+                                                  'review
+                                                  (hash-set (hash-ref a 'review)
+                                                            'review_sha256 review-sha))
+                                      o))
+                         #:exists 'truncate/replace)
+  (define failure-out (build-path dir "failure.json"))
+  (define ids (box '()))
+  (define fixed-clock (lambda () (* 1000 (+ (hash-ref a 'grant_unix) 60))))
+  (define (run-with-local-delay)
+    (parameterize ([current-v10311-clock fixed-clock]
+                   [current-v10311-ancestry-check
+                    (lambda (sha head)
+                      (and (equal? sha (hash-ref a 'qualified_implementation_sha256))
+                           (string? head)
+                           (regexp-match? #px"^[0-9a-f]{40}$" head)))]
+                   [current-campaign-local-delay-hook
+                    (lambda (_phase) (when (positive? local-delay)
+                                       (sleep (/ local-delay 1000.0))))])
+      (call-with-v10311-loopback
+       (lambda (endpoint)
+         (parameterize ([current-campaign-permit-hook
+                         (lambda (id) (set-box! ids (append (unbox ids) (list id))))])
+           (run-v10311-campaign! #:manifest mp
+                                 #:authorization ap
+                                 #:review rp
+                                 #:workspace-root ws
+                                 #:consumption-record (build-path dir "consume.json")
+                                 #:out failure-out
+                                 #:simulated? #t
+                                 #:rehearsal-endpoint endpoint)))
+       #:id-box ids
+       #:faults faults
+       #:per-request-delay-ms provider-delay)))
+  (define outcome
+    (with-handlers ([exn:fail? (lambda (e) (list 'exception e))])
+      (run-with-local-delay)))
+  (values outcome failure-out))
+
+(test-case "real-time: single arm survives local work exceeding its model-time ceiling but inside its execution deadline"
+  ;; 2500 ms real local work in each phase per arm (> 2000 ms per-run model
+  ;; ceiling) while provider attempts stay inside both budgets and wall time
+  ;; remains inside the 15000 ms per-arm execution deadline.
+  (define-values (outcome failure-out)
+    (scaled-driver-campaign! #:model-ms 2000 #:exec-ms 15000 #:local-delay-ms 2500))
+  (check-false (pair? outcome))
+  (define report outcome)
+  (check-equal? (hash-ref report 'timing-version) 2)
+  (check-equal? (hash-ref (call-with-input-file failure-out read-json) 'status) "completed")
+  (check-equal? (hash-ref report 'status) "completed")
+  (check-true (hash-ref report 'accounting-integrity))
+  (check-equal? (hash-ref (hash-ref report 'summary) 'skipped-runs) 0)
+  (check-true (>= (hash-ref (hash-ref report 'summary) 'complete-pairs) 8))
+  (for ([pair (in-list (hash-ref report 'runs))])
+    (check-equal? (hash-ref pair 'status) "complete")))
+
+(test-case "real-time: slow provider attempts fail closed with the per-run-model clock"
+  ;; A stalled provider stream exceeds the 1000 ms per-run model budget while
+  ;; the outer execution deadline is 8000 ms.
+  (define-values (outcome failure-out)
+    (scaled-driver-campaign! #:model-ms 1000 #:exec-ms 8000
+                             #:faults (hasheq 1 'timeout)))
+  (define detail (hash-ref (hash-ref (call-with-input-file failure-out read-json) 'failure)
+                           'detail))
+  (check-equal? (hash-ref detail 'timeout-clock) "per-run-model")
+  (check-equal? (hash-ref detail 'timeout-phase) "provider-attempt")
+  (check-equal? (hash-ref detail 'timeout-ceiling-ms) 1000)
+  (check-true (>= (hash-ref detail 'timeout-measured-ms) 1000))
+  (when (pair? outcome)
+    (define e (second outcome))
+    (check-equal? (failure-stage e) "model-time-exhausted")
+    (when (exn:fail:q-timeout? e)
+      (check-equal? (q-timeout-clock e) "per-run-model")
+      (check-equal? (q-timeout-ceiling-ms e) 1000))))
+
+(test-case "real-time: excessive local execution fails closed with the per-arm-execution clock"
+  ;; 9000 ms real local work per phase exceeds the 6000 ms execution deadline,
+  ;; while provider attempts stay below the 1500 ms per-run model ceiling.
+  (define-values (outcome failure-out)
+    (scaled-driver-campaign! #:model-ms 1500 #:exec-ms 6000 #:local-delay-ms 9000))
+  (define detail (hash-ref (hash-ref (call-with-input-file failure-out read-json) 'failure)
+                           'detail))
+  (check-equal? (hash-ref detail 'timeout-clock) "per-arm-execution")
+  (check-equal? (hash-ref detail 'timeout-phase) "local-tools")
+  (check-equal? (hash-ref detail 'timeout-ceiling-ms) 6000)
+  (check-true (>= (hash-ref detail 'timeout-measured-ms) 6000))
+  (when (pair? outcome)
+    (define e (second outcome))
+    (check-true (exn:fail:q-timeout? e))
+    (check-equal? (q-timeout-clock e) "per-arm-execution")
+    (check-equal? (q-timeout-ceiling-ms e) 6000)
+    (check-equal? (failure-stage e) "execution-deadline-exhausted")))
+
+(test-case "real-time: provider wrapper enforces attempt model time separately from execution wall time"
+  (define ceilings (hash 'per_run_tokens 110000
+                        'per_run_requests 15
+                        'per_run_model_time_ms 800
+                        'per_arm_execution_deadline_ms 4000
+                        'total_tokens 1760000
+                        'physical_provider_requests 240
+                        'cumulative_model_time_ms 30000
+                        'total_elapsed_ms 180000))
+  (define cfg (make-v10311-cfg 'controlled-real-model ceilings #:timing-version 2))
+  (check-equal? (controlled-ceilings-wall-ms (controlled-config-ceilings cfg)) 4000)
+  (define impl
+    (make-provider
+     (lambda () "glm-5.3-flash")
+     (lambda () (set))
+     (lambda (_req)
+       (sleep 0.35)
+       (make-model-response (list (hasheq)) (hasheq 'prompt_tokens 10 'completion_tokens 5)
+                            "glm-5.3-flash" 'stop))
+     (lambda (_req) (error 'unused))))
+  (define producer
+    (parameterize ([current-monetary-accounting? #f])
+      (make-controlled-provider-factory cfg (lambda (_s _p _ss) impl))))
+  (define-values (wrapped _accounts _perm) (producer 'spec 'project 'sessions))
+  (define e
+    (parameterize ([current-typed-timeout? #t]
+                   [current-campaign-provider-model-limit-ms 800])
+      (with-handlers ([exn:fail:q-timeout? values]
+                      [exn:fail? values])
+        (for ([i (in-range 4)])
+          (provider-send wrapped
+                         (make-model-request '() '()
+                                             (hasheq 'model "glm-5.3-flash" 'max-tokens 3333))))
+        #f)))
+  (check-true (exn:fail:q-timeout? e))
+  (check-equal? (q-timeout-clock e) "per-run-model")
+  (check-equal? (q-timeout-ceiling-ms e) 800)
+  (check-true (>= (q-timeout-measured-ms e) 800)))

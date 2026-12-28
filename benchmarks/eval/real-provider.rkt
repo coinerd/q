@@ -93,6 +93,10 @@
 ;; v1.03.13 timing wave: timing_version 2 enables typed timeout diagnostics
 ;; on ceiling violations; historical manifests keep raise-controlled! semantics.
 (define current-typed-timeout? (make-parameter #f))
+;; Provider-attempt model budget for the wrapper. Under v2, wall-ms in the
+;; controlled config is the separate per-arm execution deadline, while this
+;; bound constrains actual cumulative provider-attempt duration (call wait-ms).
+(define current-campaign-provider-model-limit-ms (make-parameter #f))
 
 (provide (struct-out controlled-identity)
          (struct-out controlled-ceilings)
@@ -111,6 +115,7 @@
          check-ceilings!
          enforce-ceiling!
          current-typed-timeout?
+         current-campaign-provider-model-limit-ms
          authorize-controlled-run!
          verify-provider-identity!
          compute-cost-usd
@@ -434,6 +439,13 @@
   (define calls (unbox (usage-state-calls-box st)))
   (define retries (unbox (usage-state-retries-box st)))
   (define elapsed (- (current-inexact-milliseconds) (unbox (usage-state-start-box st))))
+  ;; Actual cumulative provider-attempt duration, never wall time spent in
+  ;; local tools, sandbox setup, verification or evidence collection.
+  (define attempt-ms
+    (for/sum ([rec (in-list (unbox (usage-state-records-box st)))]
+              #:when (hash? rec))
+      (define w (hash-ref rec 'wait-ms 0))
+      (if (and (real? w) (not (negative? w))) w 0)))
   (define spend (and (current-monetary-accounting?) (or (compute-cost-usd model in out) 0)))
   (enforce-ceiling! 'input-tokens in (controlled-ceilings-input-tokens c))
   (enforce-ceiling! 'output-tokens out (controlled-ceilings-output-tokens c))
@@ -441,7 +453,20 @@
   (when spend
     (enforce-ceiling! 'spend-usd spend (controlled-ceilings-spend-usd c)))
   (enforce-ceiling! 'retries retries (controlled-ceilings-retries c))
-  (enforce-ceiling! 'wall-ms elapsed (controlled-ceilings-wall-ms c)))
+  (if (current-typed-timeout?)
+      (let ([model-limit (current-campaign-provider-model-limit-ms)]
+            [exec-limit (controlled-ceilings-wall-ms c)])
+        (when (and model-limit (>= attempt-ms model-limit))
+          (raise-campaign-timeout! "per-run-model"
+                                   (current-campaign-execution-phase)
+                                   (inexact->exact (floor attempt-ms))
+                                   model-limit))
+        (when (and exec-limit (>= elapsed exec-limit))
+          (raise-campaign-timeout! "per-arm-execution"
+                                   (current-campaign-execution-phase)
+                                   (inexact->exact (floor elapsed))
+                                   exec-limit)))
+      (enforce-ceiling! 'wall-ms elapsed (controlled-ceilings-wall-ms c))))
 
 ;; A ceiling breach must be visible even when the production loop swallows
 ;; the provider exception and returns a normal-looking result.
