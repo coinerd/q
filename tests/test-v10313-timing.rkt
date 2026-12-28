@@ -562,3 +562,21 @@
   (check-equal? (q-timeout-clock e) "per-run-model")
   (check-equal? (q-timeout-ceiling-ms e) 800)
   (check-true (>= (q-timeout-measured-ms e) 800)))
+
+(test-case "v2 non-budget provider timeout error is not fabricated as a typed budget timeout"
+  (set-box! clock 0)
+  (define root (fresh-root))
+  (define e
+    (with-fake-clock
+     clock-now
+     (lambda ()
+       (parameterize ([current-campaign-limits (limits #:timing-version 2)])
+         (with-handlers ([exn:fail? values])
+           (call-with-campaign-arm
+            root
+            'B
+            (lambda (_dispatch)
+              (error 'provider "HTTP request timeout (30 seconds)"))))))))
+  (check-true (exn:fail? e))
+  (check-false (exn:fail:q-timeout? e))
+  (check-true (regexp-match? #px"HTTP request timeout" (exn-message e))))

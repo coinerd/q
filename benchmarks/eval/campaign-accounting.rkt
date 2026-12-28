@@ -843,31 +843,26 @@
                     (parameterize ([current-custodian owner])
                       (with-handlers ([exn:fail:q-timeout? (lambda (e) (raise e))]
                                       [(lambda (e)
+                                         ;; Only an actually exhausted budget candidate
+                                         ;; produces a typed timeout diagnostic. Other
+                                         ;; errors (including provider/network timeouts)
+                                         ;; propagate unchanged for honest classification.
                                          (and (exn:fail? e)
-                                              (or (and (not (current-typed-timeout?))
-                                                       (regexp-match? #px"(?i:out of time|time limit)"
-                                                                      (exn-message e)))
-                                                  (and (current-typed-timeout?)
-                                                       (or (regexp-match? #px"(?i:out of time|time limit|timeout)"
-                                                                          (exn-message e))
-                                                           (and (procedure? candidate-thunk)
-                                                                (let ([c (candidate-thunk)])
-                                                                  (and c (<= (timeout-candidate-remaining-ms c)
-                                                                             0)))))))))
+                                              (if (current-typed-timeout?)
+                                                  (and (procedure? candidate-thunk)
+                                                       (let ([c (candidate-thunk)])
+                                                         (and c (<= (timeout-candidate-remaining-ms c)
+                                                                    0))))
+                                                  (regexp-match? #px"(?i:out of time|time limit)"
+                                                                 (exn-message e)))))
                                        (lambda (e)
                                          (if (current-typed-timeout?)
-                                             (let ([c (and candidate-thunk (candidate-thunk))])
+                                             (let ([c (candidate-thunk)])
                                                (raise-campaign-timeout!
-                                                (if c (timeout-candidate-clock c)
-                                                    (current-campaign-timeout-clock))
+                                                (timeout-candidate-clock c)
                                                 (current-campaign-execution-phase)
-                                                (if c (timeout-candidate-measured-ms c)
-                                                    (inexact->exact
-                                                     (floor (- ((current-campaign-monotonic-ms))
-                                                               start))))
-                                                (if c (timeout-candidate-ceiling-ms c)
-                                                    (limit-value (current-campaign-limits)
-                                                                 'arm-time-ms 600000))))
+                                                (timeout-candidate-measured-ms c)
+                                                (timeout-candidate-ceiling-ms c)))
                                              (raise e)))])
                         (call-with-limits seconds #f thunk))))
                   (lambda () (custodian-shutdown-all owner))))
