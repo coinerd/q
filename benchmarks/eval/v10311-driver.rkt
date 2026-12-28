@@ -43,7 +43,13 @@
                   attempt-model-time
                   transport-failure-stage
                   transport-diagnostic-class
-                  transport-diagnostic-origin)
+                  transport-diagnostic-origin
+                  exn:fail:q-timeout?
+                  q-timeout-clock
+                  q-timeout-phase
+                  q-timeout-measured-ms
+                  q-timeout-ceiling-ms
+                  campaign-timeout-diagnostic)
          "controlled-campaign.rkt"
          "evidence-diagnostics.rkt"
          (only-in "v10311-offline-evaluation.rkt"
@@ -228,6 +234,16 @@
                    (equal? (sort (map (lambda (r) (hash-ref r 'arm)) group) string<?) '("OFF" "ON")))
         (fail 'schedule "each workload/replicate must pair OFF and ON" (format "~a/~a" w rep))))))
 
+(define (validate-timing-version! manifest)
+  (define v (hash-ref manifest 'timing_version 1))
+  (unless (memv v '(1 2))
+    (fail 'schema "unsupported timing_version" v))
+  (when (= v 2)
+    (unless (exact-positive-integer?
+             (hash-ref (hash-ref manifest 'ceilings (hasheq)) 'per_arm_execution_deadline_ms #f))
+      (fail 'ceilings "timing_version 2 requires per_arm_execution_deadline_ms")))
+  v)
+
 (define (validate-ceilings! ceilings)
   (require-hash! ceilings "ceilings")
   (for ([k CEILING-KEYS])
@@ -358,6 +374,7 @@
   (validate-v10313-runs! (hash-ref manifest 'runs #f))
   (validate-ceilings! (hash-ref manifest 'ceilings #f))
   (validate-accounting-flags! (hash-ref manifest 'accounting #f))
+  (validate-timing-version! manifest)
   manifest)
 
 (define (v10313-gate-runtimes ledger-arms workspace-key workload)
@@ -456,7 +473,8 @@
           'timeout
           60))
 
-(define (v10311-manifest-limits ceilings prior-states started started-ms)
+(define (v10311-manifest-limits ceilings prior-states started started-ms
+                                #:timing-version [timing-version 1])
   ;; `started` is the authorization wall clock. All deadline arithmetic and
   ;; campaign enforcement use one monotonic domain.
   (define used-tokens
@@ -502,7 +520,15 @@
           'retries
           0
           'arm-time-ms
-          (hash-ref ceilings 'per_run_model_time_ms)
+          (if (= timing-version 2)
+              (hash-ref ceilings 'per_arm_execution_deadline_ms)
+              (hash-ref ceilings 'per_run_model_time_ms))
+          'timing-version
+          timing-version
+          'per-run-model-time-ms
+          (and (= timing-version 2) (hash-ref ceilings 'per_run_model_time_ms))
+          'per-arm-execution-deadline-ms
+          (and (= timing-version 2) (hash-ref ceilings 'per_arm_execution_deadline_ms))
           'campaign-time-ms
           (hash-ref ceilings 'total_elapsed_ms)
           ;; W15: the per-send output cap is an explicit reviewed ceiling.
@@ -654,7 +680,11 @@
              x-ratelimit-limit
              x-ratelimit-remaining
              x-ratelimit-reset
-             metadata-status))
+             metadata-status
+             timeout-clock
+             timeout-phase
+             timeout-measured-ms
+             timeout-ceiling-ms))
 
 (define (sanitize-controlled-detail detail)
   (if (hash? detail)
@@ -670,6 +700,7 @@
 (define (failure-stage e [ctx #f])
   (define m (exn-message e))
   (cond
+    [(exn:fail:q-timeout? e) (transport-failure-stage e)]
     [(regexp-match? #px"(?i:authorization|review|consume-once|single.use)" m) "authorization"]
     [(exn:fail:controlled-run? e)
      (case (exn:fail:controlled-run-code e)
@@ -718,24 +749,39 @@
                                                      'stop-reason
                                                      (hash-ref ctx 'stop-reason #f)
                                                      'continuation
-                                                     (hash-ref ctx 'continuation #f))))
+                                                     (hash-ref ctx 'continuation #f)
+                                                     'timeout-clock
+                                                     (hash-ref (campaign-timeout-diagnostic e)
+                                                               'timeout-clock #f)
+                                                     'timeout-phase
+                                                     (hash-ref (campaign-timeout-diagnostic e)
+                                                               'timeout-phase #f)
+                                                     'timeout-measured-ms
+                                                     (hash-ref (campaign-timeout-diagnostic e)
+                                                               'timeout-measured-ms #f)
+                                                     'timeout-ceiling-ms
+                                                     (hash-ref (campaign-timeout-diagnostic e)
+                                                               'timeout-ceiling-ms #f))))
       (hasheq 'code
               stage
               'detail
-              (sanitize-controlled-detail (hasheq 'kind
-                                                  "exception"
-                                                  'stage
-                                                  stage
-                                                  'diagnostic-class
-                                                  cls
-                                                  'diagnostic-origin
-                                                  (transport-diagnostic-origin e)
-                                                  'phase
-                                                  (hash-ref ctx 'phase #f)
-                                                  'pair
-                                                  (hash-ref ctx 'pair #f)
-                                                  'workload
-                                                  (hash-ref ctx 'workload #f))))))
+              (sanitize-controlled-detail
+               (for/fold ([h (hasheq 'kind
+                                     "exception"
+                                     'stage
+                                     stage
+                                     'diagnostic-class
+                                     cls
+                                     'diagnostic-origin
+                                     (transport-diagnostic-origin e)
+                                     'phase
+                                     (hash-ref ctx 'phase #f)
+                                     'pair
+                                     (hash-ref ctx 'pair #f)
+                                     'workload
+                                     (hash-ref ctx 'workload #f))])
+                         ([(k v) (in-hash (campaign-timeout-diagnostic e))])
+                 (hash-set h k v))))))
 
 ;; W13: campaign.json is the authoritative ledger. Preserve settled rows even
 ;; when ledger.jsonl is absent or a later settlement is incomplete.
@@ -875,7 +921,8 @@
           #t))
 
 (define (run-diagnostic-class e ctx)
-  (define base (transport-diagnostic-class e))
+  (define base
+    (if (exn:fail:q-timeout? e) "local-timeout" (transport-diagnostic-class e)))
   (if (and (equal? base "unclassified") (exn:fail:controlled-run? e))
       (case (exn:fail:controlled-run-code e)
         [(infrastructure) "genuine-transport"]
@@ -993,7 +1040,7 @@
   (when v2?
     (set-box! (current-v10313-surface-log) '()))
   (define started ((current-v10311-clock)))
-  (define started-ms (current-inexact-monotonic-milliseconds))
+  (define started-ms ((current-campaign-monotonic-ms)))
   (define prior-states '())
   (define pair-reports '())
   (define skipped-reports '())
@@ -1105,9 +1152,13 @@
                             (and (not simulated?) (live-authorization manifest-sha api-key #f))]
                            [current-campaign-limits
                             (if (or (not simulated?) v2?)
-                                (v10311-manifest-limits ceiling prior-states started started-ms)
+                                (v10311-manifest-limits ceiling prior-states started started-ms
+                                                        #:timing-version
+                                                        (hash-ref manifest 'timing_version 1))
                                 (current-campaign-limits))]
-                           [current-campaign-monotonic-ms current-inexact-monotonic-milliseconds]
+                           [current-typed-timeout?
+                            (= (hash-ref manifest 'timing_version 1) 2)]
+                           [current-campaign-monotonic-ms (current-campaign-monotonic-ms)]
                            [current-campaign-admission-log admission-log]
                            [current-monetary-accounting? #f])
               (call-with-offline-pair
@@ -1454,6 +1505,8 @@
                    V10313-TREATMENT
                    'pair-count
                    (length pairs)
+                   'timing-version
+                   (hash-ref manifest 'timing_version 1)
                    'e3-attribution
                    (v10313-e3-attribution (append (reverse pair-reports) (reverse skipped-reports))
                                           (reverse (unbox (current-v10313-surface-log)))

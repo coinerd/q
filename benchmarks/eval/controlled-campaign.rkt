@@ -8,6 +8,7 @@
          "coding.rkt"
          "real-provider.rkt"
          "campaign-accounting.rkt"
+         "campaign-timing.rkt"
          "evidence-diagnostics.rkt"
          "../mission/provider.rkt"
          "../mission/missions.rkt"
@@ -301,10 +302,15 @@
                          register!
                          endpoint
                          #:settings settings))
+             (define (simulate-local-work phase)
+               (define hook (current-campaign-local-delay-hook))
+               (when (procedure? hook) (hook phase)))
              (define raw
-               (if arm-parameterize
-                   (arm-parameterize arm (lambda () (run arm cfg make-producer)))
-                   (run arm cfg make-producer)))
+               (parameterize ([current-campaign-execution-phase "local-tools"])
+                 (simulate-local-work "local-tools")
+                 (if arm-parameterize
+                     (arm-parameterize arm (lambda () (run arm cfg make-producer)))
+                     (run arm cfg make-producer))))
              ;; A rejection is observed before any physical send. The ledger
              ;; therefore contains only physical requests; the log contains
              ;; locally rejected assemblies.
@@ -381,11 +387,13 @@
                     (hash-ref economy 'tool-outcome-classes '())))
              (define bytes (bytes-length (jsexpr->bytes (jsonable result))))
              (define diag
-               (classify-evidence-diagnostic #:expected-rows expected
-                                             #:rows rows
-                                             #:economy economy
-                                             #:result-bytes bytes
-                                             #:tool-outcomes outcome-classes))
+               (parameterize ([current-campaign-execution-phase "verification"])
+                 (simulate-local-work "verification")
+                 (classify-evidence-diagnostic #:expected-rows expected
+                                               #:rows rows
+                                               #:economy economy
+                                               #:result-bytes bytes
+                                               #:tool-outcomes outcome-classes)))
              (define result*
                (hash-set* result
                           'evidence-diagnostic

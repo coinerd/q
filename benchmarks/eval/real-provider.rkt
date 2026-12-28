@@ -85,7 +85,14 @@
                   coding-task-budget
                   task-check-results
                   current-coding-price-table)
+         (only-in "campaign-timing.rkt"
+                  raise-campaign-timeout!
+                  current-campaign-execution-phase)
          (only-in "run.rkt" build-eval-meta))
+
+;; v1.03.13 timing wave: timing_version 2 enables typed timeout diagnostics
+;; on ceiling violations; historical manifests keep raise-controlled! semantics.
+(define current-typed-timeout? (make-parameter #f))
 
 (provide (struct-out controlled-identity)
          (struct-out controlled-ceilings)
@@ -103,6 +110,7 @@
          check-identity!
          check-ceilings!
          enforce-ceiling!
+         current-typed-timeout?
          authorize-controlled-run!
          verify-provider-identity!
          compute-cost-usd
@@ -298,9 +306,19 @@
 ;; tests. Raises a structured refusal rather than silently clamping.
 (define (enforce-ceiling! kind value ceiling)
   (when (and ceiling (> value ceiling))
-    (raise-controlled! (string->symbol (format "ceiling-~a-exceeded" kind))
-                       (format "~a ceiling exceeded: ~a > ~a" kind value ceiling)
-                       (hasheq 'kind kind 'value value 'ceiling ceiling)))
+    (if (and (current-typed-timeout?)
+             (memq kind '(per-run-model-time-ms cumulative-model-time-ms total-elapsed-ms)))
+        (raise-campaign-timeout!
+         (case kind
+           [(per-run-model-time-ms) "per-run-model"]
+           [(cumulative-model-time-ms) "cumulative-model"]
+           [else "campaign-elapsed"])
+         (current-campaign-execution-phase)
+         (if (integer? value) value 0)
+         (if (integer? ceiling) ceiling 0))
+        (raise-controlled! (string->symbol (format "ceiling-~a-exceeded" kind))
+                           (format "~a ceiling exceeded: ~a > ~a" kind value ceiling)
+                           (hasheq 'kind kind 'value value 'ceiling ceiling))))
   value)
 
 ;; The explicit authorization gate. Called before any provider impl is built.
