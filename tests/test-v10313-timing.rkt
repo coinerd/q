@@ -16,7 +16,8 @@
          (only-in "../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook)
          (only-in "../benchmarks/eval/v10311-driver.rkt"
                   run-v10311-campaign!
-                  current-v10311-clock)
+                  current-v10311-clock
+                  current-v10311-ancestry-check)
          (only-in "../benchmarks/eval/campaign-accounting.rkt"
                   initialize-campaign!
                   call-with-campaign-arm
@@ -346,6 +347,11 @@
   (define out (build-path dir "report.json"))
   (define report
     (parameterize ([current-v10311-clock clock-now]
+                   [current-v10311-ancestry-check
+                    (lambda (sha head)
+                      (and (equal? sha (hash-ref a 'qualified_implementation_sha256))
+                           (string? head)
+                           (regexp-match? #px"^[0-9a-f]{40}$" head)))]
                    [current-campaign-monotonic-ms clock-now]
                    [current-campaign-wall-ms clock-now]
                    [current-campaign-local-delay-hook (lambda (_phase) (advance! 12000))])
