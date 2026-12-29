@@ -36,6 +36,7 @@
                   current-campaign-settlement-hook
                   current-campaign-monotonic-ms
                   current-campaign-wall-ms
+                  current-campaign-timeout-hook
                   current-campaign-execution-phase
                   attempt-model-time
                   exn:fail:q-timeout?
@@ -580,3 +581,78 @@
   (check-true (exn:fail? e))
   (check-false (exn:fail:q-timeout? e))
   (check-true (regexp-match? #px"HTTP request timeout" (exn-message e))))
+
+(test-case "real-time fractional per-run model budget times out without a one-second minimum"
+  (define root (fresh-root))
+  (define t0 (current-inexact-milliseconds))
+  (define e
+    (parameterize ([current-typed-timeout? #t]
+                   [current-campaign-limits (limits #:per-run-model 450)])
+      (with-handlers ([exn:fail? values])
+        (call-with-campaign-arm
+         root
+         'B
+         (lambda (dispatch)
+           (dispatch 'task 100000 1024
+                     (lambda ()
+                       (sleep 0.8)
+                       (values '() (hasheq 'prompt_tokens 1000 'completion_tokens 20)))))))))
+  (define elapsed (- (current-inexact-milliseconds) t0))
+  (check-true (exn:fail:q-timeout? e))
+  (check-equal? (q-timeout-clock e) "per-run-model")
+  (check-equal? (q-timeout-phase e) "provider-attempt")
+  (check-equal? (q-timeout-ceiling-ms e) 450)
+  (check-true (>= (q-timeout-measured-ms e) 400))
+  (check-true (< (q-timeout-measured-ms e) 800))
+  (check-true (< elapsed 750))
+  ;; The interrupted attempt is still conclusively settled with its measured duration.
+  (check-true (> (attempt-model-time (hash-ref (campaign-state root) 'attempts)) 0))
+  (check-true (< (attempt-model-time (hash-ref (campaign-state root) 'attempts)) 800)))
+
+(test-case "real-time fractional cumulative model budget attributes exact exhaustion before completion"
+  (define root (fresh-root))
+  (define t0 (current-inexact-milliseconds))
+  (define e
+    (parameterize ([current-typed-timeout? #t]
+                   [current-campaign-limits
+                    (hash-set (limits #:per-run-model 1000 #:cumulative-model 500)
+                              'prior-model-time-ms 450)])
+      (with-handlers ([exn:fail? values])
+        (call-with-campaign-arm
+         root
+         'B
+         (lambda (dispatch)
+           (dispatch 'task 100000 1024
+                     (lambda ()
+                       (sleep 0.4)
+                       (values '() (hasheq 'prompt_tokens 1000 'completion_tokens 20)))))))))
+  (define elapsed (- (current-inexact-milliseconds) t0))
+  (check-true (exn:fail:q-timeout? e))
+  (check-equal? (q-timeout-clock e) "cumulative-model")
+  (check-equal? (q-timeout-phase e) "provider-attempt")
+  (check-true (>= (q-timeout-measured-ms e) 500))
+  (check-true (< (q-timeout-measured-ms e) 550))
+  (check-equal? (q-timeout-ceiling-ms e) 500)
+  (check-true (< elapsed 350)))
+
+(test-case "exact model budget exhaustion rejects the next dispatch before reservation"
+  (set-box! clock 0)
+  (define root (fresh-root))
+  (define e
+    (with-fake-clock
+     clock-now
+     (lambda ()
+       (parameterize ([current-campaign-limits (limits #:per-run-model 1000)])
+         (with-handlers ([exn:fail? values])
+           (call-with-campaign-arm
+            root
+            'B
+            (lambda (dispatch)
+              (attempt! dispatch 1000)
+              (dispatch 'task 100000 1024 (fixture-source 1))
+              'done)))))))
+  (check-true (exn:fail:q-timeout? e))
+  (check-equal? (q-timeout-clock e) "per-run-model")
+  (check-equal? (q-timeout-measured-ms e) 1000)
+  (check-equal? (q-timeout-ceiling-ms e) 1000)
+  (check-equal? (length (hash-ref (campaign-state root) 'attempts)) 1))

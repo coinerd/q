@@ -1162,25 +1162,27 @@
           (reserve!))
         (define limits-now (current-campaign-limits))
         (define exec-sec
-          (max 1 (quotient (limit-value limits-now 'arm-time-ms 600000) 1000)))
+          (/ (limit-value limits-now 'arm-time-ms 600000) 1000.0))
         ;; A provider attempt is model time: its wall bound may be governed by
         ;; any of the model budgets or execution deadlines, and the governing
         ;; clock is selected from the actual candidate deadlines. The in-flight
         ;; attempt duration counts against model time before it is settled.
+        ;; Preserve full fractional-second precision: never round remaining time
+        ;; upward and never impose a one-second minimum.
         (define attempt-start-mono ((current-campaign-monotonic-ms)))
         (define (attempt-candidates)
-          (define in-flight
-            (inexact->exact
-             (floor (max 0 (- ((current-campaign-monotonic-ms)) attempt-start-mono)))))
+          (define in-flight (max 0 (- ((current-campaign-monotonic-ms)) attempt-start-mono)))
           (define-values (execution model)
             (deadline-candidates #:in-flight-ms in-flight))
           (append model execution))
         (define governing (governing-timeout (attempt-candidates)))
-        (define bound-sec
-          (max 1 (min exec-sec
-                      (quotient (inexact->exact
-                                 (floor (timeout-candidate-remaining-ms governing)))
-                                1000))))
+        (define remaining-ms (timeout-candidate-remaining-ms governing))
+        (when (<= remaining-ms 0)
+          (raise-clock-exhaustion! (timeout-candidate-clock governing)
+                                   (current-campaign-execution-phase)
+                                   (timeout-candidate-measured-ms governing)
+                                   (timeout-candidate-ceiling-ms governing)))
+        (define bound-sec (min exec-sec (/ remaining-ms 1000.0)))
         (parameterize ([current-campaign-execution-phase "provider-attempt"]
                        [current-campaign-timeout-clock (timeout-candidate-clock governing)])
           (bounded
