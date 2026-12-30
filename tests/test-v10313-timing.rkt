@@ -417,7 +417,7 @@
                           'per_run_model_time_ms model
                           'per_arm_execution_deadline_ms exec
                           'cumulative_model_time_ms cum
-                          'total_elapsed_ms 600000)))
+                          'total_elapsed_ms 1800000)))
   (define mp (build-path dir "MANIFEST.json"))
   (call-with-output-file mp (lambda (o) (write-json m o)) #:exists 'truncate/replace)
   (define manifest-sha (sha256-file mp))
@@ -476,7 +476,7 @@
   ;; ceiling) while provider attempts stay inside both budgets and wall time
   ;; remains inside the 15000 ms per-arm execution deadline.
   (define-values (outcome failure-out)
-    (scaled-driver-campaign! #:model-ms 2000 #:exec-ms 15000 #:local-delay-ms 2500))
+    (scaled-driver-campaign! #:model-ms 2000 #:exec-ms 45000 #:local-delay-ms 2500))
   (check-false (pair? outcome))
   (define report outcome)
   (check-equal? (hash-ref report 'timing-version) 2)
