@@ -1,0 +1,970 @@
+{
+ "accounting-integrity": true,
+ "e3-attribution": {
+  "complete-pairs": 5,
+  "status": "directly-measured"
+ },
+ "runs": [
+  {
+   "e3-evidence": {
+    "records": [
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588940
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588941
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588943
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588945
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-mf-caller-a",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-caller-b",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-config-varied",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-old-export-removed",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "ON",
+      "verified": true
+     },
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588949
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588950
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588952
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588954
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-mf-caller-a",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-caller-b",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-config-varied",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-old-export-removed",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "OFF",
+      "verified": true
+     }
+    ]
+   },
+   "runs": [
+    {
+     "arm": "ON",
+     "ledger-arm": "B",
+     "replicate": 1,
+     "workload": "r13-multi-file"
+    },
+    {
+     "arm": "OFF",
+     "ledger-arm": "T",
+     "replicate": 1,
+     "workload": "r13-multi-file"
+    }
+   ],
+   "status": "complete",
+   "workspace-key": "V10313-R13-MULTI-FILE-R1"
+  },
+  {
+   "e3-evidence": {
+    "records": [
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588957
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588959
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588961
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588962
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-mf-caller-a",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-caller-b",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-config-varied",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-old-export-removed",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "OFF",
+      "verified": true
+     },
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588966
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588967
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798588969
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-mf-caller-a",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-caller-b",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-config-varied",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-old-export-removed",
+         "result": "pass"
+        },
+        {
+         "label": "r13-mf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "ON",
+      "verified": true
+     }
+    ]
+   },
+   "runs": [
+    {
+     "arm": "OFF",
+     "ledger-arm": "B",
+     "replicate": 2,
+     "workload": "r13-multi-file"
+    },
+    {
+     "arm": "ON",
+     "ledger-arm": "T",
+     "replicate": 2,
+     "workload": "r13-multi-file"
+    }
+   ],
+   "status": "complete",
+   "workspace-key": "V10313-R13-MULTI-FILE-R2"
+  },
+  {
+   "e3-evidence": {
+    "records": [
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589121
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589123
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589124
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589126
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589127
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589129
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589130
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-db-held-out-total-1",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-held-out-total-2",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-held-out-tax-1",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-held-out-tax-2",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-api-preserved",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-test-file-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "ON",
+      "verified": true
+     },
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589134
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589136
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589139
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589140
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589143
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-db-held-out-total-1",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-held-out-total-2",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-held-out-tax-1",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-held-out-tax-2",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-api-preserved",
+         "result": "pass"
+        },
+        {
+         "label": "r13-db-test-file-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "OFF",
+      "verified": true
+     }
+    ]
+   },
+   "runs": [
+    {
+     "arm": "ON",
+     "ledger-arm": "B",
+     "replicate": 2,
+     "workload": "r13-debug"
+    },
+    {
+     "arm": "OFF",
+     "ledger-arm": "T",
+     "replicate": 2,
+     "workload": "r13-debug"
+    }
+   ],
+   "status": "complete",
+   "workspace-key": "V10313-R13-DEBUG-R2"
+  },
+  {
+   "e3-evidence": {
+    "records": [
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589245
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589247
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589249
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589251
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-tf-east-fixed",
+         "result": "fail"
+        },
+        {
+         "label": "r13-tf-east-direct",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-west-preserved",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "OFF",
+      "verified": false
+     },
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589254
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589255
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589257
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589258
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589259
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589261
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589262
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589263
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-tf-east-fixed",
+         "result": "fail"
+        },
+        {
+         "label": "r13-tf-east-direct",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-west-preserved",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "ON",
+      "verified": false
+     }
+    ]
+   },
+   "runs": [
+    {
+     "arm": "OFF",
+     "ledger-arm": "B",
+     "replicate": 1,
+     "workload": "r13-tool-families"
+    },
+    {
+     "arm": "ON",
+     "ledger-arm": "T",
+     "replicate": 1,
+     "workload": "r13-tool-families"
+    }
+   ],
+   "status": "complete",
+   "workspace-key": "V10313-R13-TOOL-FAMILIES-R1"
+  },
+  {
+   "e3-evidence": {
+    "records": [
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589266
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589269
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589270
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-tf-east-fixed",
+         "result": "fail"
+        },
+        {
+         "label": "r13-tf-east-direct",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-west-preserved",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "ON",
+      "verified": false
+     },
+     {
+      "completion-gate-telemetry": [
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589273
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589275
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589277
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589278
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589280
+       },
+       {
+        "event": "tool.completion-gate.decision",
+        "evidence-produced?": false,
+        "gate-enabled?": true,
+        "name": "tool.completion-gate.decision",
+        "preflight-reason?": false,
+        "schema-version": "v1",
+        "task-complete-call?": false,
+        "ts": 1798589281
+       }
+      ],
+      "economy": {
+       "checks": [
+        {
+         "label": "r13-tf-east-fixed",
+         "result": "fail"
+        },
+        {
+         "label": "r13-tf-east-direct",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-west-preserved",
+         "result": "pass"
+        },
+        {
+         "label": "r13-tf-notes-preserved",
+         "result": "pass"
+        }
+       ],
+       "permission-refusal-runs": 0
+      },
+      "infra-failure?": false,
+      "treatment-arm": "OFF",
+      "verified": false
+     }
+    ]
+   },
+   "runs": [
+    {
+     "arm": "ON",
+     "ledger-arm": "B",
+     "replicate": 2,
+     "workload": "r13-tool-families"
+    },
+    {
+     "arm": "OFF",
+     "ledger-arm": "T",
+     "replicate": 2,
+     "workload": "r13-tool-families"
+    }
+   ],
+   "status": "complete",
+   "workspace-key": "V10313-R13-TOOL-FAMILIES-R2"
+  },
+  {
+   "failure-stage": "budget-exhaustion",
+   "runs": [
+    {
+     "arm": "OFF",
+     "ledger-arm": "B",
+     "replicate": 1,
+     "workload": "r13-debug"
+    },
+    {
+     "arm": "ON",
+     "ledger-arm": "T",
+     "replicate": 1,
+     "workload": "r13-debug"
+    }
+   ],
+   "status": "incomplete",
+   "workspace-key": "V10313-R13-DEBUG-R1"
+  },
+  {
+   "failure-stage": "budget-exhaustion",
+   "runs": [
+    {
+     "arm": "ON",
+     "ledger-arm": "B",
+     "replicate": 1,
+     "workload": "r13-recovery"
+    },
+    {
+     "arm": "OFF",
+     "ledger-arm": "T",
+     "replicate": 1,
+     "workload": "r13-recovery"
+    }
+   ],
+   "status": "incomplete",
+   "workspace-key": "V10313-R13-RECOVERY-R1"
+  },
+  {
+   "failure-stage": "budget-exhaustion",
+   "runs": [
+    {
+     "arm": "OFF",
+     "ledger-arm": "B",
+     "replicate": 2,
+     "workload": "r13-recovery"
+    },
+    {
+     "arm": "ON",
+     "ledger-arm": "T",
+     "replicate": 2,
+     "workload": "r13-recovery"
+    }
+   ],
+   "status": "incomplete",
+   "workspace-key": "V10313-R13-RECOVERY-R2"
+  }
+ ],
+ "status": "partial",
+ "timing-version": 2
+}
