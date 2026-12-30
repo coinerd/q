@@ -1,4 +1,38 @@
 {
+ "B": {
+  "admission-outcome": "complete",
+  "assemblies": 5,
+  "completed-streams": 5,
+  "evidence-diagnostic": {
+   "code": "clean",
+   "detail": {}
+  },
+  "infra-failure?": false,
+  "local-rejections": [],
+  "observed-input": 10404,
+  "observed-output": 296,
+  "physical-sends": 5,
+  "terminal-outcome": "verified-completion",
+  "treatment-arm": "ON",
+  "verified": true
+ },
+ "T": {
+  "admission-outcome": "complete",
+  "assemblies": 5,
+  "completed-streams": 5,
+  "evidence-diagnostic": {
+   "code": "clean",
+   "detail": {}
+  },
+  "infra-failure?": false,
+  "local-rejections": [],
+  "observed-input": 33769,
+  "observed-output": 303,
+  "physical-sends": 5,
+  "terminal-outcome": "verified-completion",
+  "treatment-arm": "OFF",
+  "verified": true
+ },
  "attempts": [
   {
    "actual": [

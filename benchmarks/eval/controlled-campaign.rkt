@@ -269,15 +269,12 @@
        (lambda (dispatch)
          ;; W14: record local admission rejections separately from physical
          ;; sends. A rejected request never becomes an attempt row, so it
-         ;; must be traced here for strict reconciliation.
-         ;; Share an ambient log when the caller (e.g. the driver) binds one,
-         ;; so a locally rejected request stays visible to durable failure
-         ;; classification; otherwise use a local box.
-         (define ambient-log (current-campaign-admission-log))
-         (define admission-log
-           (if (box? ambient-log)
-               ambient-log
-               (box '())))
+         ;; must be traced here for strict reconciliation. The log is strictly
+         ;; arm-local: an earlier arm's rejection must never contaminate the
+         ;; second arm's assembly coverage or admission-outcome. Durable
+         ;; pair-level failure classification reads campaign-admission-rejections
+         ;; from the signed campaign state instead of an ambient box.
+         (define admission-log (box '()))
          (parameterize ([current-completion-verification-runtime (hash-ref gate-runtimes arm #f)])
            ;; Experimental control: both arms receive identical non-treatment
            ;; settings. The ledger arm is only a sequence label; enabling the

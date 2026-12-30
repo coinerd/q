@@ -1,4 +1,44 @@
 {
+ "B": {
+  "admission-outcome": "complete",
+  "assemblies": 9,
+  "completed-streams": 9,
+  "evidence-diagnostic": {
+   "code": "clean",
+   "detail": {}
+  },
+  "infra-failure?": false,
+  "local-rejections": [],
+  "observed-input": 22950,
+  "observed-output": 1161,
+  "physical-sends": 9,
+  "terminal-outcome": "capability-failure",
+  "treatment-arm": "ON",
+  "verified": false
+ },
+ "T": {
+  "admission-outcome": "budget-exhaustion",
+  "assemblies": 10,
+  "completed-streams": 9,
+  "evidence-diagnostic": {
+   "code": "clean",
+   "detail": {}
+  },
+  "infra-failure?": true,
+  "local-rejections": [
+   {
+    "bound": 30603,
+    "reason": "admission-bound",
+    "wire-bytes": 40864
+   }
+  ],
+  "observed-input": 74596,
+  "observed-output": 1468,
+  "physical-sends": 9,
+  "terminal-outcome": "infra-failure",
+  "treatment-arm": "OFF",
+  "verified": false
+ },
  "attempts": [
   {
    "actual": [
