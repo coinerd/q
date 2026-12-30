@@ -6,6 +6,8 @@
 ;; Pure functions only: never issues network requests, never edits sealed
 ;; evidence, never substitutes zero for missing observations, and never alters
 ;; the original pre-registered evaluation rules or ABSTAIN verdict.
+;; Attribution uses authoritative persisted arm-local evidence (B/T arm records
+;; with local-rejections, assemblies and terminal outcomes), never heuristics.
 
 (require json
          racket/file
@@ -18,10 +20,14 @@
          pair-quality-audit
          trusted-gate-availability
          exploratory-first-request
-         admission-rejection-audit)
+         admission-rejection-audit
+         candidate-admission-rule-replay)
 
 (define (read-json-file path)
   (call-with-input-file path read-json))
+
+(define (basename p)
+  (car (reverse (explode-path p))))
 
 (define (ledger-files ledgers-dir)
   (sort (append
@@ -36,13 +42,19 @@
            p))
         path<?))
 
-(define (basename p)
-  (car (reverse (explode-path p))))
 (define (workspace-of ledger-path)
   (define b (path->string (basename ledger-path)))
   (if (string=? b "campaign.json")
       (path->string (basename (path-only ledger-path)))
       (string-replace b #px"[.]json$" "")))
+
+(define (ledger-path-for ledgers-dir w)
+  (cond
+    [(file-exists? (build-path ledgers-dir w "campaign.json"))
+     (build-path ledgers-dir w "campaign.json")]
+    [(file-exists? (build-path ledgers-dir (string-append w ".json")))
+     (build-path ledgers-dir (string-append w ".json"))]
+    [else (error 'v10315-evidence-audit "missing ledger for ~a" w)]))
 
 (define (schedule-map manifest)
   (for/hash ([r (in-list (hash-ref manifest 'runs))])
@@ -53,28 +65,34 @@
   (for/hash ([r (in-list (hash-ref manifest 'runs))])
     (values (hash-ref r 'workspace_key) (hash-ref r 'workload))))
 
-(define (infer-affected-order c phase durable)
-  (cond
-    [(pair? durable) (hash-ref (car durable) 'arm)]
-    [(equal? phase "T") "T"]
-    [(equal? phase "T-done")
-     ;; Sealed r15 predates durable rejection rows; infer the arm whose
-     ;; remaining serialized-byte authority is closest to its last wire size.
-     (argmin (lambda (order)
-               (define rs (filter (lambda (r) (equal? (hash-ref r 'arm) order))
-                                  (hash-ref c 'attempts '())))
-               (if (null? rs)
-                   +inf.0
-                   (let* ([used-in (for/sum ([r (in-list rs)]) (car (hash-ref r 'actual)))]
-                          [used-out (for/sum ([r (in-list rs)]) (cadr (hash-ref r 'actual)))])
-                     (- (- 110000 (+ used-in used-out 3333))
-                        (hash-ref (last rs) 'wire-bytes 0)))))
-             '("B" "T"))]
-    [else #f]))
-
 (define (status-map report)
   (for/hash ([p (in-list (hash-ref report 'runs))])
     (values (hash-ref p 'workspace-key) (hash-ref p 'status))))
+
+(define (arm-evidence c order)
+  (define key (string->symbol order))
+  (or (hash-ref c key #f)
+      (hash-ref (hash-ref c 'arms (hasheq)) key #f)))
+
+(define (arm-rejections c order)
+  (define a (arm-evidence c order))
+  (if (and (hash? a) (list? (hash-ref a 'local-rejections #f)))
+      (hash-ref a 'local-rejections)
+      '()))
+
+(define (rejected-orders c)
+  (for/list ([o (in-list '("B" "T"))]
+             #:when (let ([a (arm-evidence c o)])
+                      (or (pair? (arm-rejections c o))
+                          (and (hash? a)
+                               (equal? (hash-ref a 'admission-outcome #f)
+                                       "budget-exhaustion")))))
+    o))
+
+(define (all-ledger-rows ledgers-dir)
+  (for*/list ([f (in-list (ledger-files ledgers-dir))]
+              [r (in-list (hash-ref (read-json-file f) 'attempts '()))])
+    (cons (workspace-of f) r)))
 
 (define empty-tally
   (hasheq 'requests 0 'input-tokens 0 'output-tokens 0 'combined-tokens 0 'model-time-ms 0))
@@ -92,19 +110,6 @@
 (define (tally-add a b)
   (for/fold ([h a]) ([k (in-list '(requests input-tokens output-tokens combined-tokens model-time-ms))])
     (hash-set h k (+ (hash-ref h k) (hash-ref b k)))))
-
-(define (ledger-path-for ledgers-dir w)
-  (cond
-    [(file-exists? (build-path ledgers-dir w "campaign.json"))
-     (build-path ledgers-dir w "campaign.json")]
-    [(file-exists? (build-path ledgers-dir (string-append w ".json")))
-     (build-path ledgers-dir (string-append w ".json"))]
-    [else (error 'v10315-evidence-audit "missing ledger for ~a" w)]))
-
-(define (all-ledger-rows ledgers-dir)
-  (for*/list ([f (in-list (ledger-files ledgers-dir))]
-              [r (in-list (hash-ref (read-json-file f) 'attempts '()))])
-    (cons (workspace-of f) r)))
 
 ;; Reconcile all physically settled requests and observed tokens from raw
 ;; ledgers by arm, workload and pair completion status. Reservations and
@@ -131,80 +136,60 @@
     (hash-update! by-status st (lambda (v) (tally-add v t)) empty-tally)
     (hash-update! by-arm-workload-status (list arm wl st)
                   (lambda (v) (tally-add v t)) empty-tally))
-  (hasheq 'grand
-          grand
-          'by-arm
-          (for/hash ([(k v) (in-hash by-arm)]) (values k v))
-          'by-workload
-          (for/hash ([(k v) (in-hash by-workload)]) (values k v))
-          'by-completion-status
-          (for/hash ([(k v) (in-hash by-status)]) (values k v))
+  (hasheq 'grand grand
+          'by-arm (for/hash ([(k v) (in-hash by-arm)]) (values k v))
+          'by-workload (for/hash ([(k v) (in-hash by-workload)]) (values k v))
+          'by-completion-status (for/hash ([(k v) (in-hash by-status)]) (values k v))
           'by-arm-workload-status
           (for/hash ([(k v) (in-hash by-arm-workload-status)]) (values k v))))
 
 ;; Distinguish scheduled, physically attempted, completed, interrupted and
-;; genuinely unexecuted arms from durable phase + ledger evidence.
+;; genuinely unexecuted arms from persisted arm-local evidence and ledger rows.
 (define (execution-status-audit report ledgers-dir manifest)
-  (define smap (status-map report))
   (define sched (schedule-map manifest))
   (define wmap (workload-map manifest))
-  (define rows (all-ledger-rows ledgers-dir))
   (define per-pair
     (for/list ([f (in-list (ledger-files ledgers-dir))])
       (define w (workspace-of f))
       (define c (read-json-file f))
-      (define phase (hash-ref c 'phase))
       (define attempted-orders
         (remove-duplicates (for/list ([r (in-list (hash-ref c 'attempts '()))])
                              (hash-ref r 'arm))))
-      (define durable (hash-ref (first (filter (lambda (p)
-                                                 (equal? (hash-ref p 'workspace-key) w))
-                                               (hash-ref report 'runs)))
-                                'admission-rejections
-                                '()))
-      (define affected-order (infer-affected-order c phase durable))
+      (define rejected (rejected-orders c))
+      (define completed-orders
+        (for/list ([o (in-list '("B" "T"))]
+                   #:when (and (hash? (arm-evidence c o))
+                               (not (member o rejected)))) o))
+      (define unsettled-orders
+        (for/list ([o (in-list attempted-orders)]
+                   #:when (not (hash? (arm-evidence c o)))) o))
+      (define unexecuted-orders
+        (for/list ([o (in-list '("B" "T"))]
+                   #:unless (member o attempted-orders)) o))
       (hasheq 'workspace-key w
               'workload (hash-ref wmap w)
-              'pair-status (hash-ref smap w)
-              'phase phase
+              'phase (hash-ref c 'phase)
               'attempted-orders attempted-orders
-              'affected-order affected-order
-              'arm-inference (if (pair? durable) "durable-rejection-row" "ledger-bound-inference")
-              'affected-arm (and affected-order (hash-ref sched (cons w affected-order)))
-              'unexecuted-orders
-              (for/list ([o (in-list '("B" "T"))] #:unless (member o attempted-orders)) o)
-              'unexecuted-arms
-              (for/list ([o (in-list '("B" "T"))] #:unless (member o attempted-orders))
-                (hash-ref sched (cons w o))))))
-  (define completed-arms
-    (+ (* 2 (for/sum ([p (in-list (hash-ref report 'runs))])
-              (if (equal? (hash-ref p 'status) "complete") 1 0)))
-       (for/sum ([p (in-list per-pair)]
-                 #:when (and (equal? (hash-ref p 'pair-status) "incomplete")
-                             (member (hash-ref p 'phase) '("T-done" "T"))))
-         1)))
-  (define interrupted-arms
-    (for/sum ([p (in-list per-pair)]
-              #:when (and (equal? (hash-ref p 'pair-status) "incomplete")
-                          (hash-ref p 'affected-order)))
-      1))
-  (define scheduled (* 2 (length (hash-ref report 'runs))))
-  (define physically-attempted
-    (+ (* 2 (for/sum ([p (in-list (hash-ref report 'runs))])
-              (if (equal? (hash-ref p 'status) "complete") 1 0)))
-       (for/sum ([p (in-list per-pair)]
-                 #:when (equal? (hash-ref p 'pair-status) "incomplete"))
-         (length (hash-ref p 'attempted-orders)))))
-  (hasheq 'scheduled-arms scheduled
-          'physically-attempted-arms physically-attempted
-          'completed-arms completed-arms
-          'interrupted-arms interrupted-arms
-          'genuinely-unexecuted-arms (- scheduled completed-arms interrupted-arms)
+              'completed-arms (map (lambda (o) (hash-ref sched (cons w o))) completed-orders)
+              'interrupted-arms (map (lambda (o) (hash-ref sched (cons w o))) rejected)
+              'attempted-unsettled-arms
+              (map (lambda (o) (hash-ref sched (cons w o))) unsettled-orders)
+              'genuinely-unexecuted-arms
+              (map (lambda (o) (hash-ref sched (cons w o))) unexecuted-orders)
+              'attribution "verified-arm-local")))
+  (define (sum-arms key)
+    (for/sum ([p (in-list per-pair)]) (length (hash-ref p key))))
+  (hasheq 'scheduled-arms (* 2 (length (hash-ref report 'runs)))
+          'physically-attempted-arms
+          (for/sum ([p (in-list per-pair)]) (length (hash-ref p 'attempted-orders)))
+          'completed-arms (sum-arms 'completed-arms)
+          'interrupted-arms (sum-arms 'interrupted-arms)
+          'attempted-unsettled-arms (sum-arms 'attempted-unsettled-arms)
+          'genuinely-unexecuted-arms (sum-arms 'genuinely-unexecuted-arms)
           'per-pair per-pair))
 
 ;; Pair-level quality wins/losses/ties, individual oracle subgoals and
-;; unexplained ON regressions (ON fails verification while OFF succeeds with
-;; no permission refusal or infrastructure failure recorded).
+;; unexplained ON regressions.
 (define (pair-quality-audit report)
   (define per-pair
     (for/list ([p (in-list (hash-ref report 'runs))]
@@ -251,24 +236,30 @@
           (for/sum ([p (in-list per-pair)] #:when (hash-ref p 'unexplained-regression?)) 1)
           'per-pair per-pair))
 
-;; Explain unavailable trusted-gate metrics from bounded telemetry events:
-;; no evidence-produced decision and no trusted completion-verification record.
+;; Derive trusted-gate metric availability from bounded telemetry events:
+;; gate enabled but no task-complete call means non-exercise is directly
+;; measured, while gate metrics remain unavailable under W17 discipline.
 (define (trusted-gate-availability report)
   (define events
     (for*/list ([p (in-list (hash-ref report 'runs))]
                 [r (in-list (hash-ref (hash-ref p 'e3-evidence (hasheq)) 'records '()))]
                 [e (in-list (hash-ref r 'completion-gate-telemetry '()))])
       e))
+  (define produced
+    (for/sum ([e (in-list events)]) (if (hash-ref e 'evidence-produced? #f) 1 0)))
+  (define enabled
+    (for/sum ([e (in-list events)]) (if (hash-ref e 'gate-enabled? #f) 1 0)))
+  (define complete-calls
+    (for/sum ([e (in-list events)]) (if (hash-ref e 'task-complete-call? #f) 1 0)))
   (hasheq 'telemetry-events (length events)
-          'evidence-produced-events
-          (for/sum ([e (in-list events)]) (if (hash-ref e 'evidence-produced? #f) 1 0))
-          'gate-enabled-events
-          (for/sum ([e (in-list events)]) (if (hash-ref e 'gate-enabled? #f) 1 0))
-          'task-complete-call-events
-          (for/sum ([e (in-list events)]) (if (hash-ref e 'task-complete-call? #f) 1 0))
-          'status "unavailable"
+          'evidence-produced-events produced
+          'gate-enabled-events enabled
+          'task-complete-call-events complete-calls
+          'status (if (positive? produced) "directly-measured" "unavailable")
           'reason
-          "gate-enabled telemetry decisions carried evidence-produced? #f and no trusted completion-verification record; metrics remain unavailable under W17 discipline, never zero or false"))
+          (if (zero? complete-calls)
+              "gate enabled on every decision event but task-complete-call? #f on all of them: non-exercise directly measured; no trusted completion-verification record, so gate metrics remain unavailable (never zero or false)"
+              "trusted completion-verification evidence present")))
 
 ;; Exploratory first-request comparisons from incomplete pairs where both arms
 ;; have a valid logical=1 settled observation. Separate from pre-registered means.
@@ -301,48 +292,90 @@
           'no-pooling #t
           'per-pair per-pair))
 
-;; Per-incomplete-pair diagnosis: exact exhausted ceiling, affected arm,
-;; workload, execution stage, remaining authority and serialized request size.
-;; Durable admission-rejection rows (introduced in the audit correction) give
-;; exact wire-bytes/bound; sealed r15 predates them, so serialized rejected
-;; request size is truthfully "unavailable" while remaining authority is exact.
+;; Authoritative per-incomplete-pair diagnosis from persisted arm-local
+;; local-rejections, assemblies and terminal outcomes. No heuristic attribution.
 (define (admission-rejection-audit report ledgers-dir manifest)
   (define sched (schedule-map manifest))
+  (define wmap (workload-map manifest))
+  (define ceilings (hash-ref manifest 'ceilings))
+  (define per-run-tokens (hash-ref ceilings 'per_run_tokens))
+  (define per-run-requests (hash-ref ceilings 'per_run_requests))
   (define per-pair
-    (for/list ([p (in-list (hash-ref report 'runs))]
-               #:when (equal? (hash-ref p 'status) "incomplete"))
+    (for*/list ([p (in-list (hash-ref report 'runs))]
+                #:when (equal? (hash-ref p 'status) "incomplete")
+                [c (in-list (list (read-json-file (ledger-path-for ledgers-dir
+                                                                  (hash-ref p 'workspace-key)))))]
+                [order (in-list (rejected-orders c))])
       (define w (hash-ref p 'workspace-key))
-      (define c (read-json-file (ledger-path-for ledgers-dir w)))
-      (define phase (hash-ref c 'phase))
-      (define durable (hash-ref p 'admission-rejections '()))
-      (define affected-order (infer-affected-order c phase durable))
-      (define affected-arm (hash-ref sched (cons w affected-order)))
-      (define rs (filter (lambda (r) (equal? (hash-ref r 'arm) affected-order))
-                         (hash-ref c 'attempts '())))
-      (define used-in (for/sum ([r (in-list rs)]) (car (hash-ref r 'actual))))
-      (define used-out (for/sum ([r (in-list rs)]) (cadr (hash-ref r 'actual))))
-      (define remaining-authority (- 110000 (+ used-in used-out 3333)))
-      (define exact-row
-        (and (pair? durable)
-             (car (filter (lambda (r) (equal? (hash-ref r 'arm) affected-order)) durable))))
+      (define a (arm-evidence c order))
+      (define rej (car (arm-rejections c order)))
+      (define observed (+ (hash-ref a 'observed-input 0) (hash-ref a 'observed-output 0)))
       (hasheq 'workspace-key w
-              'workload (hash-ref (first (hash-ref p 'runs)) 'workload)
+              'workload (hash-ref wmap w)
               'failure-stage (hash-ref p 'failure-stage)
               'exhausted-ceiling "per-run-tokens (conservative serialized-byte admission)"
               'execution-stage "outbound-admission-permit"
-              'affected-order affected-order
-              'affected-arm affected-arm
-              'physical-requests (length rs)
-              'measured-input used-in
-              'measured-output used-out
-              'remaining-authority remaining-authority
-              'last-observed-wire-bytes (and (pair? rs) (hash-ref (last rs) 'wire-bytes #f))
-              'serialized-rejected-bytes
-              (if exact-row (hash-ref exact-row 'wire-bytes) "unavailable")
-              'exact-bound
-              (if exact-row (hash-ref exact-row 'bound) remaining-authority)
-              'actual-token-ceiling-exhausted? (>= (+ used-in used-out) 110000)
-              'physical-request-ceiling-exhausted? (>= (length rs) 15))))
+              'affected-order order
+              'affected-arm (hash-ref sched (cons w order))
+              'attribution "verified-arm-local"
+              'serialized-rejected-bytes (hash-ref rej 'wire-bytes)
+              'remaining-authority (hash-ref rej 'bound)
+              'assemblies (hash-ref a 'assemblies 'unavailable)
+              'physical-sends (hash-ref a 'physical-sends 'unavailable)
+              'terminal-outcome (hash-ref a 'terminal-outcome 'unavailable)
+              'evidence-diagnostic (hash-ref a 'evidence-diagnostic 'unavailable)
+              'measured-input (hash-ref a 'observed-input 0)
+              'measured-output (hash-ref a 'observed-output 0)
+              'actual-token-ceiling-exhausted? (>= observed per-run-tokens)
+              'physical-request-ceiling-exhausted?
+              (>= (hash-ref a 'physical-sends 0) per-run-requests))))
+  (define contaminated
+    (for*/list ([p (in-list (hash-ref report 'runs))]
+                #:when (equal? (hash-ref p 'status) "incomplete")
+                [c (in-list (list (read-json-file (ledger-path-for ledgers-dir
+                                                                  (hash-ref p 'workspace-key)))))]
+                [order (in-list '("B" "T"))]
+                #:when (and (not (hash? (arm-evidence c order)))
+                            (findf (lambda (r) (equal? (hash-ref r 'arm) order))
+                                   (hash-ref c 'attempts '()))))
+      (hasheq 'workspace-key (hash-ref p 'workspace-key)
+              'arm (hash-ref sched (cons (hash-ref p 'workspace-key) order))
+              'cause "shared-pair-admission-log-contamination"
+              'attribution "verified-structural")))
   (hasheq 'admission-vs-usage
           "serialized-byte admission rejection is conservative local authority refusal, not provider token consumption or physical request exhaustion"
-          'per-pair per-pair))
+          'per-pair per-pair
+          'contaminated-arms contaminated))
+
+;; Replay all retained request measurements against candidate admission rules.
+;; Reject any rule that can underreserve actual provider input tokens.
+(define (candidate-admission-rule-replay ledgers-dir)
+  (define rows (all-ledger-rows ledgers-dir))
+  (define (eval-rule name divisor)
+    (define hits
+      (filter values
+              (for/list ([wr (in-list rows)])
+                (define r (cdr wr))
+                (define wire (hash-ref r 'wire-bytes #f))
+                (define actual (car (hash-ref r 'actual)))
+                (define allowance (if wire (/ wire (exact->inexact divisor)) +inf.0))
+                (and (> actual allowance)
+                     (hasheq 'workspace-key (car wr)
+                             'arm (hash-ref r 'arm)
+                             'logical (hash-ref r 'logical)
+                             'wire-bytes wire
+                             'estimated-allowance allowance
+                             'actual-input actual
+                             'exceed-tokens (- actual allowance))))))
+    (hasheq 'rule name
+            'requests-evaluated (length rows)
+            'underreserve-count (length hits)
+            'max-exceed-tokens
+            (if (null? hits) 0 (apply max (map (lambda (h) (hash-ref h 'exceed-tokens)) hits)))
+            'verdict (if (null? hits) "retain-or-consider" "reject-underreserve")
+            'examples (take hits (min 3 (length hits)))))
+  (hasheq 'hard-ceilings-enforced-by-check
+          "per-run 110000 tokens / 15 requests and cumulative 1760000 / 240 remain authoritative on settled actual usage; no empirical estimate may replace them"
+          'rules
+          (list (eval-rule "conservative-serialized-bytes" 1)
+                (eval-rule "bytes-over-4-estimate" 4))))

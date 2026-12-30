@@ -1,4 +1,29 @@
 {
+ "B": {
+  "admission-outcome": "budget-exhaustion",
+  "assemblies": 11,
+  "completed-streams": 10,
+  "evidence-diagnostic": {
+   "code": "blocked-operation",
+   "detail": {
+    "denied": 1
+   }
+  },
+  "infra-failure?": true,
+  "local-rejections": [
+   {
+    "bound": 34102,
+    "reason": "admission-bound",
+    "wire-bytes": 35731
+   }
+  ],
+  "observed-input": 71569,
+  "observed-output": 996,
+  "physical-sends": 10,
+  "terminal-outcome": "infra-failure",
+  "treatment-arm": "OFF",
+  "verified": false
+ },
  "attempts": [
   {
    "actual": [

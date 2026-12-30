@@ -40,7 +40,6 @@
                   current-live-authorization
                   current-campaign-limits
                   current-campaign-monotonic-ms
-                  current-campaign-admission-log
                   attempt-model-time
                   transport-failure-stage
                   transport-diagnostic-class
@@ -1154,22 +1153,27 @@
            pair
            ledger-arms))
 
+    ;; Durable arm-attributed rejection rows from signed campaign state are the
+    ;; authority; never a shared pair-level ambient box (which contaminated the
+    ;; second arm in sealed r15 RECOVERY-R2).
+    (define (pair-rejections)
+      (with-handlers ([exn:fail? (lambda (_) '())])
+        (campaign-admission-rejections (campaign-state pair-root))))
     (define outcome
       (with-handlers ([exn:fail? (lambda (e) (list 'failed e))])
-        (define admission-log (box '()))
         (define pair-result
           (with-handlers ([exn:fail?
                            (lambda (e)
                              ;; A locally rejected request can surface as a
                              ;; generic fixture completion error. Only when
-                             ;; the admission log proves the cause do we
+                             ;; durable rejection rows prove the cause do we
                              ;; reclassify; all other failures propagate.
-                             (if (and (pair? (unbox admission-log))
+                             (if (and (pair? (pair-rejections))
                                       (regexp-match? #px"incomplete evidence|assembly coverage"
                                                      (exn-message e)))
                                  (fail 'budget-exhaustion
                                        "controlled run exhausted its admission bound"
-                                       (hasheq 'local-rejections (length (unbox admission-log))))
+                                       (hasheq 'local-rejections (length (pair-rejections))))
                                  (raise e)))])
             (parameterize ([current-live-authorization
                             (and (not simulated?) (live-authorization manifest-sha api-key #f))]
@@ -1185,7 +1189,6 @@
                             (and (= (hash-ref manifest 'timing_version 1) 2)
                                  (hash-ref ceiling 'per_run_model_time_ms #f))]
                            [current-campaign-monotonic-ms (current-campaign-monotonic-ms)]
-                           [current-campaign-admission-log admission-log]
                            [current-monetary-accounting? #f])
               (call-with-offline-pair
                pair-root
@@ -1310,10 +1313,10 @@
             ;; A locally rejected request is bounded admission exhaustion, not
             ;; an infrastructure failure. It stops fail-closed and is reported
             ;; as a separately classified experimental outcome.
-            (if (pair? (unbox admission-log))
+            (if (pair? (pair-rejections))
                 (fail 'budget-exhaustion
                       "controlled run exhausted its admission bound"
-                      (hasheq 'local-rejections (length (unbox admission-log))))
+                      (hasheq 'local-rejections (length (pair-rejections))))
                 (fail 'infrastructure "controlled run reported an infrastructure failure"))))
         (list 'ok pair-result)))
 
