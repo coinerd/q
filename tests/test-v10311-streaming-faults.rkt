@@ -22,7 +22,8 @@
                   run-v10311-campaign!
                   current-v10311-clock
                   current-v10311-ancestry-check)
-         "helpers/v10311-loopback.rkt")
+         "helpers/v10311-loopback.rkt"
+         "helpers/v10311-streaming-rehearsal.rkt")
 
 (define-runtime-path fixture-dir "fixtures/v10311-campaign")
 (define manifest-path (build-path fixture-dir "MANIFEST.json"))
@@ -36,7 +37,18 @@
          (string? head)
          (regexp-match? #px"^[0-9a-f]{40}$" head))))
 
-(define (fresh-path suffix)
+(define fresh-path fresh-streaming-path)
+
+(test-case "18-run production rehearsal with multi-frame tool-call frames"
+  (run-18-run-rehearsal 'multi-frame
+                        #:manifest-path manifest-path
+                        #:auth-path auth-path
+                        #:review-path review-path
+                        #:auth auth
+                        #:fixed-clock fixed-clock
+                        #:pinned-ancestry pinned-ancestry))
+
+(define (fresh-path-orig suffix)
   (define p
     (build-path (find-system-path 'temp-dir)
                 (format "q-v10311-w12-~a-~a" suffix (random 1000000000))))
