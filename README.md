@@ -282,7 +282,7 @@ q/
 ├── runtime/        Agent session, compaction, resource loading, auth
 ├── sandbox/        Subprocess management, execution limits
 ├── skills/         Skill loading, context files, prompt templates
-├── tests/          Full test suite (1821 files)
+├── tests/          Full test suite (1822 files)
 ├── tools/          Tool registry, scheduler, 36 built-in tools
 ├── tui/            Terminal UI: rendering, input, state, clipboard
 ├── util/           JSONL, ANSI, markdown, IDs, cancellation, paths
@@ -295,10 +295,10 @@ q/
 
 | Metric | Value |
 |--------|-------|
-| Test files | 1821 |
+| Test files | 1822 |
 | Source modules | 1086 |
 | Source lines | 288390 |
-| Test lines | 400197 |
+| Test lines | 400250 |
 | Test assertions | 58417 |
 | Tests passing | 5835+ | `racket scripts/run-tests.rkt` results |
 
