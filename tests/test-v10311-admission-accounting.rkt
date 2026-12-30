@@ -23,7 +23,8 @@
                   current-campaign-limits
                   current-live-authorization
                   campaign-state
-                  campaign-totals)
+                  campaign-totals
+                  campaign-admission-rejections)
          (only-in "../benchmarks/eval/controlled-campaign.rkt" call-with-offline-pair)
          (only-in "../benchmarks/eval/real-provider.rkt"
                   make-controlled-config
@@ -191,6 +192,17 @@
               "a locally rejected request must be traced explicitly")
   (for ([r (in-list rejections)])
     (check-equal? (hash-ref r 'reason #f) "admission-bound"))
+  ;; Durable redacted rejection evidence preserves exact size and bound
+  ;; without inflating physical request totals or retaining raw bodies.
+  (define durable (campaign-admission-rejections (campaign-state root)))
+  (check-true (and (list? durable) (= (length durable) (length rejections))))
+  (for ([r (in-list durable)])
+    (check-equal? (hash-ref r 'reason) "admission-bound")
+    (check-equal? (hash-ref r 'wire-bytes) (hash-ref (car rejections) 'wire-bytes))
+    (check-equal? (hash-ref r 'bound) (hash-ref (car rejections) 'bound))
+    (check-true (exact-nonnegative-integer? (hash-ref r 'offset-ms)))
+    (check-false (hash-has-key? r 'body))
+    (check-false (hash-has-key? r 'messages)))
   (check-equal? (hash-ref arm-record 'admission-outcome #f) "budget-exhaustion")
   ;; Strict reconciliation: assemblies = completed + settled failures + rejections.
   (define assemblies (length (hash-ref arm-record 'assemblies)))

@@ -36,6 +36,7 @@
                   initialize-campaign!
                   campaign-state
                   campaign-totals
+                  campaign-admission-rejections
                   current-live-authorization
                   current-campaign-limits
                   current-campaign-monotonic-ms
@@ -1446,6 +1447,12 @@
                     (if budget-exhaustion? "per-run-budget-exhaustion" "incomplete")
                     'stop-reason
                     stop-reason
+                    'failure-phase
+                    (and failed-state (hash-ref failed-state 'phase #f))
+                    ;; Durable redacted admission-rejection rows carry the exact
+                    ;; serialized size, remaining bound, arm and offset-ms.
+                    'admission-rejections
+                    (and failed-state (campaign-admission-rejections failed-state))
                     'totals
                     (and failed-state (campaign-totals failed-state))))
           (set! skipped-reports (cons skipped skipped-reports))

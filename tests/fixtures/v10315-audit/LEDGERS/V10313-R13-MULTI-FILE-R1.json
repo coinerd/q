@@ -1,0 +1,155 @@
+{
+ "attempts": [
+  {
+   "actual": [
+    1805,
+    26
+   ],
+   "arm": "B",
+   "end-ms": 1597,
+   "logical": 1,
+   "reserved": [
+    106667,
+    3333
+   ],
+   "start-ms": 46,
+   "wire-bytes": 7819
+  },
+  {
+   "actual": [
+    2021,
+    39
+   ],
+   "arm": "B",
+   "end-ms": 2656,
+   "logical": 2,
+   "reserved": [
+    104836,
+    3333
+   ],
+   "start-ms": 1631,
+   "wire-bytes": 8891
+  },
+  {
+   "actual": [
+    2096,
+    55
+   ],
+   "arm": "B",
+   "end-ms": 4185,
+   "logical": 3,
+   "reserved": [
+    102776,
+    3333
+   ],
+   "start-ms": 2687,
+   "wire-bytes": 9320
+  },
+  {
+   "actual": [
+    2187,
+    92
+   ],
+   "arm": "B",
+   "end-ms": 5995,
+   "logical": 4,
+   "reserved": [
+    100625,
+    3333
+   ],
+   "start-ms": 4222,
+   "wire-bytes": 9815
+  },
+  {
+   "actual": [
+    2295,
+    84
+   ],
+   "arm": "B",
+   "end-ms": 8787,
+   "logical": 5,
+   "reserved": [
+    98346,
+    3333
+   ],
+   "start-ms": 7212,
+   "wire-bytes": 10316
+  },
+  {
+   "actual": [
+    6391,
+    38
+   ],
+   "arm": "T",
+   "end-ms": 1228,
+   "logical": 1,
+   "reserved": [
+    106667,
+    3333
+   ],
+   "start-ms": 94,
+   "wire-bytes": 27573
+  },
+  {
+   "actual": [
+    6714,
+    39
+   ],
+   "arm": "T",
+   "end-ms": 2481,
+   "logical": 2,
+   "reserved": [
+    100238,
+    3333
+   ],
+   "start-ms": 1328,
+   "wire-bytes": 29166
+  },
+  {
+   "actual": [
+    6789,
+    55
+   ],
+   "arm": "T",
+   "end-ms": 4024,
+   "logical": 3,
+   "reserved": [
+    93485,
+    3333
+   ],
+   "start-ms": 2570,
+   "wire-bytes": 29595
+  },
+  {
+   "actual": [
+    6880,
+    84
+   ],
+   "arm": "T",
+   "end-ms": 5832,
+   "logical": 4,
+   "reserved": [
+    86641,
+    3333
+   ],
+   "start-ms": 4174,
+   "wire-bytes": 30090
+  },
+  {
+   "actual": [
+    6995,
+    87
+   ],
+   "arm": "T",
+   "end-ms": 8109,
+   "logical": 5,
+   "reserved": [
+    79677,
+    3333
+   ],
+   "start-ms": 6651,
+   "wire-bytes": 30623
+  }
+ ],
+ "phase": "T-done"
+}

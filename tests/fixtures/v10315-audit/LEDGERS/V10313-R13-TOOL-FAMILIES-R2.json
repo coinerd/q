@@ -1,0 +1,170 @@
+{
+ "attempts": [
+  {
+   "actual": [
+    2817,
+    64
+   ],
+   "arm": "B",
+   "end-ms": 1293,
+   "logical": 1,
+   "reserved": [
+    106667,
+    3333
+   ],
+   "start-ms": 22,
+   "wire-bytes": 12446
+  },
+  {
+   "actual": [
+    3086,
+    134
+   ],
+   "arm": "B",
+   "end-ms": 3427,
+   "logical": 2,
+   "reserved": [
+    103786,
+    3333
+   ],
+   "start-ms": 1387,
+   "wire-bytes": 13642
+  },
+  {
+   "actual": [
+    3275,
+    38
+   ],
+   "arm": "B",
+   "end-ms": 4632,
+   "logical": 3,
+   "reserved": [
+    100566,
+    3333
+   ],
+   "start-ms": 3584,
+   "wire-bytes": 14618
+  },
+  {
+   "actual": [
+    3362,
+    125
+   ],
+   "arm": "B",
+   "end-ms": 6351,
+   "logical": 4,
+   "reserved": [
+    97253,
+    3333
+   ],
+   "start-ms": 4712,
+   "wire-bytes": 15137
+  },
+  {
+   "actual": [
+    6385,
+    54
+   ],
+   "arm": "T",
+   "end-ms": 1757,
+   "logical": 1,
+   "reserved": [
+    106667,
+    3333
+   ],
+   "start-ms": 72,
+   "wire-bytes": 27559
+  },
+  {
+   "actual": [
+    6587,
+    108
+   ],
+   "arm": "T",
+   "end-ms": 3432,
+   "logical": 2,
+   "reserved": [
+    100228,
+    3333
+   ],
+   "start-ms": 1829,
+   "wire-bytes": 28430
+  },
+  {
+   "actual": [
+    7115,
+    69
+   ],
+   "arm": "T",
+   "end-ms": 4773,
+   "logical": 3,
+   "reserved": [
+    93533,
+    3333
+   ],
+   "start-ms": 3511,
+   "wire-bytes": 30405
+  },
+  {
+   "actual": [
+    7380,
+    107
+   ],
+   "arm": "T",
+   "end-ms": 6542,
+   "logical": 4,
+   "reserved": [
+    86349,
+    3333
+   ],
+   "start-ms": 4853,
+   "wire-bytes": 31624
+  },
+  {
+   "actual": [
+    7531,
+    65
+   ],
+   "arm": "T",
+   "end-ms": 8031,
+   "logical": 5,
+   "reserved": [
+    78862,
+    3333
+   ],
+   "start-ms": 6658,
+   "wire-bytes": 32284
+  },
+  {
+   "actual": [
+    7685,
+    79
+   ],
+   "arm": "T",
+   "end-ms": 9623,
+   "logical": 6,
+   "reserved": [
+    71266,
+    3333
+   ],
+   "start-ms": 8176,
+   "wire-bytes": 32983
+  },
+  {
+   "actual": [
+    7778,
+    139
+   ],
+   "arm": "T",
+   "end-ms": 11805,
+   "logical": 7,
+   "reserved": [
+    63502,
+    3333
+   ],
+   "start-ms": 9772,
+   "wire-bytes": 33517
+  }
+ ],
+ "phase": "T-done"
+}

@@ -74,6 +74,7 @@
          campaign-state
          call-with-campaign-arm
          campaign-totals
+         campaign-admission-rejections
          usage-pair
          current-live-authorization
          current-campaign-limits
@@ -403,6 +404,8 @@
   state)
 (define (campaign-state root)
   (locked root load!))
+(define (campaign-admission-rejections state)
+  (hash-ref state 'admission-rejections '()))
 (define (transition! root change)
   (locked root
           (lambda (path)
@@ -982,11 +985,33 @@
       (define size (bytes-length bs))
       ;; A size rejection is local admission exhaustion, not a provider
       ;; failure. Record it before raising so callers can reconcile it.
-      (when (and (> size in) (box? (current-campaign-admission-log)))
-        (define log (current-campaign-admission-log))
-        (set-box! log
-                  (append (unbox log)
-                          (list (hasheq 'reason "admission-bound" 'wire-bytes size 'bound in)))))
+      ;; Durable redacted rejection row: preserves the exact exhausted bound,
+      ;; serialized body size, arm, purpose and monotonic offset without any
+      ;; raw request body, arguments, messages or credentials. Distinct from
+      ;; attempt rows so physical-request counts are never inflated.
+      (when (> size in)
+        (transition!
+         root
+         (lambda (s)
+           (hash-update
+            s
+            'admission-rejections
+            (lambda (rs)
+              (append rs
+                      (list (hasheq 'arm name
+                                    'purpose (symbol->string purpose)
+                                    'reason "admission-bound"
+                                    'wire-bytes size
+                                    'bound in
+                                    'offset-ms (offset-ms)))))
+            '())))
+        (when (box? (current-campaign-admission-log))
+          (define log (current-campaign-admission-log))
+          (set-box! log
+                    (append (unbox log)
+                            (list (hasheq 'reason "admission-bound"
+                                          'wire-bytes size
+                                          'bound in))))))
       (unless (and (equal? url (string-append endpoint "/chat/completions"))
                    (<= size in)
                    (for/and ([k (in-hash-keys body)])

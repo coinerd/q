@@ -1,0 +1,260 @@
+{
+ "attempts": [
+  {
+   "actual": [
+    6387,
+    27
+   ],
+   "arm": "B",
+   "end-ms": 1057,
+   "logical": 1,
+   "reserved": [
+    106667,
+    3333
+   ],
+   "start-ms": 35,
+   "wire-bytes": 27546
+  },
+  {
+   "actual": [
+    6517,
+    42
+   ],
+   "arm": "B",
+   "end-ms": 2987,
+   "logical": 2,
+   "reserved": [
+    100253,
+    3333
+   ],
+   "start-ms": 1859,
+   "wire-bytes": 28203
+  },
+  {
+   "actual": [
+    6788,
+    222
+   ],
+   "arm": "B",
+   "end-ms": 6361,
+   "logical": 3,
+   "reserved": [
+    93694,
+    3333
+   ],
+   "start-ms": 3035,
+   "wire-bytes": 29557
+  },
+  {
+   "actual": [
+    7084,
+    19
+   ],
+   "arm": "B",
+   "end-ms": 7568,
+   "logical": 4,
+   "reserved": [
+    86684,
+    3333
+   ],
+   "start-ms": 6509,
+   "wire-bytes": 30755
+  },
+  {
+   "actual": [
+    7124,
+    84
+   ],
+   "arm": "B",
+   "end-ms": 10281,
+   "logical": 5,
+   "reserved": [
+    79581,
+    3333
+   ],
+   "start-ms": 8403,
+   "wire-bytes": 31089
+  },
+  {
+   "actual": [
+    7222,
+    104
+   ],
+   "arm": "B",
+   "end-ms": 11967,
+   "logical": 6,
+   "reserved": [
+    72373,
+    3333
+   ],
+   "start-ms": 10333,
+   "wire-bytes": 31642
+  },
+  {
+   "actual": [
+    1801,
+    56
+   ],
+   "arm": "T",
+   "end-ms": 1468,
+   "logical": 1,
+   "reserved": [
+    106667,
+    3333
+   ],
+   "start-ms": 88,
+   "wire-bytes": 7792
+  },
+  {
+   "actual": [
+    1964,
+    46
+   ],
+   "arm": "T",
+   "end-ms": 9487,
+   "logical": 2,
+   "reserved": [
+    104810,
+    3333
+   ],
+   "start-ms": 8287,
+   "wire-bytes": 8695
+  },
+  {
+   "actual": [
+    2737,
+    42
+   ],
+   "arm": "T",
+   "end-ms": 12835,
+   "logical": 3,
+   "reserved": [
+    102800,
+    3333
+   ],
+   "start-ms": 11589,
+   "wire-bytes": 10698
+  },
+  {
+   "actual": [
+    2852,
+    47
+   ],
+   "arm": "T",
+   "end-ms": 14769,
+   "logical": 4,
+   "reserved": [
+    100021,
+    3333
+   ],
+   "start-ms": 13082,
+   "wire-bytes": 11265
+  },
+  {
+   "actual": [
+    3063,
+    67
+   ],
+   "arm": "T",
+   "end-ms": 16771,
+   "logical": 5,
+   "reserved": [
+    97122,
+    3333
+   ],
+   "start-ms": 15494,
+   "wire-bytes": 12118
+  },
+  {
+   "actual": [
+    3174,
+    96
+   ],
+   "arm": "T",
+   "end-ms": 30158,
+   "logical": 6,
+   "reserved": [
+    93992,
+    3333
+   ],
+   "start-ms": 28280,
+   "wire-bytes": 12767
+  },
+  {
+   "actual": [
+    9011,
+    112
+   ],
+   "arm": "T",
+   "end-ms": 120624,
+   "logical": 7,
+   "reserved": [
+    90722,
+    3333
+   ],
+   "start-ms": 118140,
+   "wire-bytes": 27340
+  },
+  {
+   "actual": [
+    9252,
+    66
+   ],
+   "arm": "T",
+   "end-ms": 122186,
+   "logical": 8,
+   "reserved": [
+    81599,
+    3333
+   ],
+   "start-ms": 120830,
+   "wire-bytes": 28221
+  },
+  {
+   "actual": [
+    9520,
+    264
+   ],
+   "arm": "T",
+   "end-ms": 126814,
+   "logical": 9,
+   "reserved": [
+    72281,
+    3333
+   ],
+   "start-ms": 123086,
+   "wire-bytes": 29309
+  },
+  {
+   "actual": [
+    11832,
+    366
+   ],
+   "arm": "T",
+   "end-ms": 131013,
+   "logical": 10,
+   "reserved": [
+    62497,
+    3333
+   ],
+   "start-ms": 127216,
+   "wire-bytes": 35372
+  },
+  {
+   "actual": [
+    12416,
+    112
+   ],
+   "arm": "T",
+   "end-ms": 133977,
+   "logical": 11,
+   "reserved": [
+    50299,
+    3333
+   ],
+   "start-ms": 132191,
+   "wire-bytes": 37626
+  }
+ ],
+ "phase": "T-done"
+}

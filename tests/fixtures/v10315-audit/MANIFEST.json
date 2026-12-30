@@ -1,0 +1,225 @@
+{
+  "accounting": {
+    "extra_usage_purchase": false,
+    "fresh_allocation_separately": true,
+    "include_failed_attempts": true,
+    "model_substitution": false,
+    "monetary_calculation": false,
+    "paid_fallback": false,
+    "prior_consumption_separately": true,
+    "quota_only": true
+  },
+  "authorization_scope": "ONE fresh 24-hour single-use owner-authorized subscription-only E3 policy-aware tool-schema projection 16-run controlled campaign (r15) at exact qualified commit e4b84dfc68b2eae8951e38a607026b7fcd79c9e8 with fractional-second deadline precision (timing_version 2)",
+  "backend": {
+    "alias": "zai-coding-plan",
+    "endpoint": "https://api.z.ai/api/coding/paas/v4",
+    "fallback": false,
+    "max_tokens": 131072,
+    "model": "glm-5.3-flash",
+    "protocol": "openai-compatible-stream",
+    "provider_name": "openai-compatible",
+    "reasoning_effort": "low",
+    "route_resolution": "exactly-one-matching-provider-config",
+    "thinking": {
+      "type": "enabled"
+    }
+  },
+  "base_head": "e4b84dfc68b2eae8951e38a607026b7fcd79c9e8",
+  "ceilings": {
+    "cumulative_model_time_ms": 960000,
+    "per_arm_execution_deadline_ms": 300000,
+    "per_run_model_time_ms": 60000,
+    "per_run_requests": 15,
+    "per_run_tokens": 110000,
+    "per_send_output_tokens": 3333,
+    "physical_provider_requests": 240,
+    "total_elapsed_ms": 10800000,
+    "total_tokens": 1760000
+  },
+  "duration_seconds": 86400,
+  "evidence_policy": {
+    "allowed_live_class": "controlled-real-model",
+    "if_any_check_fails": "ABSTAIN and record failure outcome",
+    "no_pooling_with": [
+      "v1.03.07 stage A",
+      "v1.03.10 baseline",
+      "v1.03.11 r8/r9",
+      "v1.03.13 r13",
+      "v1.03.13 r14"
+    ]
+  },
+  "expiry_unix": 1798674742,
+  "expiry_utc": "2026-12-30T23:52:22Z",
+  "fail_closed_checks": [
+    "authorization-valid",
+    "review-approved",
+    "workspace-isolated",
+    "accounting-unresolved-zero",
+    "identity-match",
+    "budget-within-ceilings"
+  ],
+  "grant_unix": 1798588342,
+  "grant_utc": "2026-12-29T23:52:22Z",
+  "implementation_sha256": "e4b84dfc68b2eae8951e38a607026b7fcd79c9e8",
+  "prior_consumed_allocations": {
+    "r13": {
+      "consumed_utc": "1798359822",
+      "do_not_relaunch": true,
+      "outcome": "fail-closed http-rate-limit; 2 physical requests, 0 completed streams, 0 measured tokens",
+      "single_use": true
+    },
+    "r14": {
+      "consumed_utc": "1798372763",
+      "do_not_relaunch": true,
+      "outcome": "fail-closed unclassified local arm timeout; 20 physical requests, 92781 input / 1137 output, 1 complete pair R1, 1 partial pair R2, 6 unexecuted; ABSTAIN; preserved as independent historical evidence",
+      "single_use": true
+    },
+    "r8": {
+      "do_not_relaunch": true,
+      "single_use": true
+    },
+    "r9": {
+      "do_not_relaunch": true,
+      "single_use": true
+    }
+  },
+  "recommended_launch_window": {
+    "basis": "off-peak window (Tuesday 2026-12-29T23:52:22Z, outside Mon-Fri 06:00-10:00 UTC peak); no specific hour proven safer by available evidence; 5-hour and weekly credit headroom accepted on owner authorization without a probing request",
+    "peak_utc_mon_fri": "06:00-10:00 (14:00-18:00 SGT)",
+    "preferred_off_peak_utc": "10:00-06:00 next day Mon-Fri or weekends (SGT 18:00-14:00); launch now at 2026-12-29T23:52:22Z off-peak"
+  },
+  "runs": [
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 1,
+      "seq": 1,
+      "workload": "r13-multi-file",
+      "workspace_key": "V10313-R13-MULTI-FILE-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 1,
+      "seq": 101,
+      "workload": "r13-multi-file",
+      "workspace_key": "V10313-R13-MULTI-FILE-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 2,
+      "seq": 2,
+      "workload": "r13-multi-file",
+      "workspace_key": "V10313-R13-MULTI-FILE-R2"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 2,
+      "seq": 102,
+      "workload": "r13-multi-file",
+      "workspace_key": "V10313-R13-MULTI-FILE-R2"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 1,
+      "seq": 3,
+      "workload": "r13-debug",
+      "workspace_key": "V10313-R13-DEBUG-R1"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 1,
+      "seq": 103,
+      "workload": "r13-debug",
+      "workspace_key": "V10313-R13-DEBUG-R1"
+    },
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 2,
+      "seq": 4,
+      "workload": "r13-debug",
+      "workspace_key": "V10313-R13-DEBUG-R2"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 2,
+      "seq": 104,
+      "workload": "r13-debug",
+      "workspace_key": "V10313-R13-DEBUG-R2"
+    },
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 1,
+      "seq": 5,
+      "workload": "r13-recovery",
+      "workspace_key": "V10313-R13-RECOVERY-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 1,
+      "seq": 105,
+      "workload": "r13-recovery",
+      "workspace_key": "V10313-R13-RECOVERY-R1"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 2,
+      "seq": 6,
+      "workload": "r13-recovery",
+      "workspace_key": "V10313-R13-RECOVERY-R2"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 2,
+      "seq": 106,
+      "workload": "r13-recovery",
+      "workspace_key": "V10313-R13-RECOVERY-R2"
+    },
+    {
+      "arm": "OFF",
+      "order": "B",
+      "replicate": 1,
+      "seq": 7,
+      "workload": "r13-tool-families",
+      "workspace_key": "V10313-R13-TOOL-FAMILIES-R1"
+    },
+    {
+      "arm": "ON",
+      "order": "T",
+      "replicate": 1,
+      "seq": 107,
+      "workload": "r13-tool-families",
+      "workspace_key": "V10313-R13-TOOL-FAMILIES-R1"
+    },
+    {
+      "arm": "ON",
+      "order": "B",
+      "replicate": 2,
+      "seq": 8,
+      "workload": "r13-tool-families",
+      "workspace_key": "V10313-R13-TOOL-FAMILIES-R2"
+    },
+    {
+      "arm": "OFF",
+      "order": "T",
+      "replicate": 2,
+      "seq": 108,
+      "workload": "r13-tool-families",
+      "workspace_key": "V10313-R13-TOOL-FAMILIES-R2"
+    }
+  ],
+  "schema": "q-v10313-campaign-manifest-v2",
+  "status": "SEALED_LIVE_PENDING_REVIEW",
+  "timing_version": 2,
+  "treatment": "e3-tool-projection"
+}
