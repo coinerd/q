@@ -1,0 +1,7 @@
+{
+  "provenance": "sealed r15 V10313-LIVE-REPORT-R15.json / live-workspaces-r15 campaign.json durable admission-rejections; redacted sizes only, no body or messages",
+  "rejected-wire-bytes": [38530, 40864, 35731],
+  "r15-bounds": [37771, 30603, 34102],
+  "affected-arms": ["ON", "OFF", "OFF"],
+  "r15-closed-report-sha256": "9bb82a9655512edda5afc2d227ec75a2e88be686990ac6540ba0e793e97b781f"
+}
