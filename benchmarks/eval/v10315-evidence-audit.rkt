@@ -21,7 +21,8 @@
          trusted-gate-availability
          exploratory-first-request
          admission-rejection-audit
-         candidate-admission-rule-replay)
+         candidate-admission-rule-replay
+         r16-allocation-replay)
 
 (define (read-json-file path)
   (call-with-input-file path read-json))
@@ -379,3 +380,78 @@
           'rules
           (list (eval-rule "conservative-serialized-bytes" 1)
                 (eval-rule "bytes-over-4-estimate" 4))))
+
+;; Offline replay of the proposed r16 allocation (125000 per-run tokens,
+;; unchanged 1760000 cumulative ceiling, unchanged conservative serialized-byte
+;; admission and 3333 per-send output cap) over all 109 retained measurements
+;; and the three sealed r15 rejected request sizes. Never modifies sealed
+;; evidence and never claims provider usage for rejected requests.
+(define (r16-allocation-replay ledgers-dir
+                               #:per-run-tokens [per-run 125000]
+                               #:total-tokens [total 1760000]
+                               #:per-send-output-tokens [out-cap 3333]
+                               #:output-tokens [output-ceiling 4000]
+                               #:rejected-sizes [rejected '(38530 40864 35731)])
+  (define rows (all-ledger-rows ledgers-dir))
+  (define by-arm
+    (group-by (lambda (wr) (list (car wr) (hash-ref (cdr wr) 'arm)))
+              rows))
+  (define measured
+    (for/list ([grp (in-list by-arm)])
+      (define key (list (caar grp) (hash-ref (cdar grp) 'arm)))
+      (define ordered (sort (map cdr grp) < #:key (lambda (r) (hash-ref r 'logical))))
+      (let loop ([rs ordered] [used-in 0] [used-out 0] [admitted 0] [refusals '()])
+        (cond
+          [(null? rs)
+           (hasheq 'workspace-key (first key)
+                   'arm (second key)
+                   'requests admitted
+                   'used-in used-in
+                   'used-out used-out
+                   'remaining-bound
+                   (min (- per-run used-in)
+                        (- per-run (+ used-in used-out out-cap))
+                        (- total (+ used-in used-out out-cap)))
+                   'refusals (reverse refusals))]
+          [else
+           (define r (first rs))
+           (define out (min out-cap (- output-ceiling used-out)))
+           (define bound (min (- per-run used-in)
+                              (- per-run (+ used-in used-out out))
+                              (- total (+ used-in used-out out))))
+           (define wire (hash-ref r 'wire-bytes))
+           (define actual (hash-ref r 'actual))
+           (if (<= wire bound)
+               (loop (rest rs) (+ used-in (car actual)) (+ used-out (cadr actual))
+                     (add1 admitted) refusals)
+               (loop (rest rs) used-in used-out admitted
+                     (cons (hasheq 'logical (hash-ref r 'logical) 'wire-bytes wire 'bound bound)
+                           refusals)))]))))
+  (define rejected-replay
+    (for/list ([size (in-list rejected)])
+      ;; Every sealed r15 rejection happened at the end of an affected arm's
+      ;; settled history; replay against the minimum remaining authority over
+      ;; all arms, which is a conservative lower bound for any insertion point.
+      (define worst-bound
+        (for/fold ([b +inf.0]) ([m (in-list measured)])
+          (min b (hash-ref m 'remaining-bound))))
+      (hasheq 'wire-bytes size
+              'conservative-bound worst-bound
+              'admitted? (<= size worst-bound)
+              'margin (- worst-bound size))))
+  (hasheq 'per-run-tokens per-run
+          'total-tokens total
+          'per-send-output-tokens out-cap
+          'measured-requests (length rows)
+          'measured-admitted (for/sum ([m (in-list measured)]) (hash-ref m 'requests))
+          'measured-refusals (for/sum ([m (in-list measured)]) (length (hash-ref m 'refusals)))
+          'rejected-replay rejected-replay
+          'rejected-admitted (count (lambda (r) (hash-ref r 'admitted?)) rejected-replay)
+          'per-run-times-runs (* per-run 16)
+          'cumulative-ceiling total
+          'cumulative-stricter-than-sum-of-runs? (> (* per-run 16) total)
+          'verdict
+          (if (and (= (length rows) (for/sum ([m (in-list measured)]) (hash-ref m 'requests)))
+                   (= (length rejected) (count (lambda (r) (hash-ref r 'admitted?)) rejected-replay)))
+              "admit-all-measured-and-rejected"
+              "refusal-remains")))

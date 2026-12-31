@@ -74,7 +74,8 @@
          remaining-quota?
          budget-exhaustion-continuable?
          failure-classification
-         failure-stage)
+         failure-stage
+         classify-mixed-arm-failure)
 
 ;; Every live outbound body must carry the manifest-pinned thinking and
 ;; reasoning-effort fields. The pair harness injects these when `#:settings`
@@ -707,6 +708,43 @@
 ;; tokens. Free-form messages are never exported to durable reports; in
 ;; particular a local message containing "incomplete" must never be mistaken
 ;; for a provider transport failure.
+;; Mixed-failure attribution across paired arms. Durable rejection rows carry
+;; the ledger arm that rejected them; a rejection in one arm is never evidence
+;; about the other arm's failure. Only a same-arm generic fixture completion
+;; error (or same-arm infra-failure? with zero settled physical failures) may
+;; be attributed to local bounded admission exhaustion.
+(define (classify-mixed-arm-failure pair-root ledger-arm failure-kind message
+                                    #:settled-failures [settled-failures 0]
+                                    #:infra-failure-code [infra-failure-code #f]
+                                    #:independent-failure? [independent-failure? #f])
+  (define rejections
+    (with-handlers ([exn:fail? (lambda (_) '())])
+      (campaign-admission-rejections (campaign-state pair-root))))
+  (define arm (and ledger-arm
+                   (if (symbol? ledger-arm) (symbol->string ledger-arm) ledger-arm)))
+  (define own (if arm
+                  (filter (lambda (r) (equal? arm (hash-ref r 'arm))) rejections)
+                  '()))
+  (define arm-totals
+    (with-handlers ([exn:fail? (lambda (_) (hasheq))])
+      (if arm (campaign-totals (campaign-state pair-root) arm) (hasheq))))
+  (define physical-settled (max settled-failures (hash-ref arm-totals 'settled-failures 0)))
+  (define admission-caused?
+    (and (pair? own)
+         (zero? physical-settled)
+         (not independent-failure?)
+         (or (not infra-failure-code) (eq? infra-failure-code 'budget-exhaustion))
+         (or (eq? failure-kind 'fixture)
+             (eq? failure-kind 'infrastructure))
+         (or (eq? failure-kind 'infrastructure)
+             (regexp-match? #px"incomplete evidence|assembly coverage" (or message "")))))
+  (hasheq 'classification (if admission-caused? 'budget-exhaustion failure-kind)
+          'budget-exhaustion? admission-caused?
+          'arm arm
+          'pair-rejection-count (length rejections)
+          'arm-rejection-count (length own)
+          'settled-failures physical-settled))
+
 (define (failure-stage e [ctx #f])
   (define m (exn-message e))
   (cond
@@ -1155,25 +1193,34 @@
 
     ;; Durable arm-attributed rejection rows from signed campaign state are the
     ;; authority; never a shared pair-level ambient box (which contaminated the
-    ;; second arm in sealed r15 RECOVERY-R2).
-    (define (pair-rejections)
-      (with-handlers ([exn:fail? (lambda (_) '())])
-        (campaign-admission-rejections (campaign-state pair-root))))
+    ;; second arm in sealed r15 RECOVERY-R2), and never a pair-wide rejection
+    ;; count that could mask an independent failure in the other arm.
     (define outcome
       (with-handlers ([exn:fail? (lambda (e) (list 'failed e))])
         (define pair-result
           (with-handlers ([exn:fail?
                            (lambda (e)
                              ;; A locally rejected request can surface as a
-                             ;; generic fixture completion error. Only when
-                             ;; durable rejection rows prove the cause do we
-                             ;; reclassify; all other failures propagate.
-                             (if (and (pair? (pair-rejections))
-                                      (regexp-match? #px"incomplete evidence|assembly coverage"
-                                                     (exn-message e)))
-                                 (fail 'budget-exhaustion
-                                       "controlled run exhausted its admission bound"
-                                       (hasheq 'local-rejections (length (pair-rejections))))
+                             ;; generic fixture completion error. Only durable
+                             ;; rejections belonging to the failing arm, with
+                             ;; no settled physical failures, justify
+                             ;; reclassifying; all other failures propagate.
+                             (define ctx (unbox (current-v10311-failure-context)))
+                             (define failing-arm (hash-ref ctx 'ledger-arm #f))
+                             (define cls
+                               (classify-mixed-arm-failure pair-root failing-arm 'fixture
+                                                           (exn-message e)))
+                             (if (hash-ref cls 'budget-exhaustion?)
+                                 (begin
+                                   (set-box!
+                                    (current-v10311-failure-context)
+                                    (hash-set* (unbox (current-v10311-failure-context))
+                                               'stop-reason "predictable-budget-exhaustion"
+                                               'continuation "stop"))
+                                   (fail 'budget-exhaustion
+                                         "controlled run exhausted its admission bound"
+                                         (hasheq 'local-rejections
+                                                 (hash-ref cls 'arm-rejection-count))))
                                  (raise e)))])
             (parameterize ([current-live-authorization
                             (and (not simulated?) (live-authorization manifest-sha api-key #f))]
@@ -1205,7 +1252,9 @@
                                             pair))
                              'arm))
                  (set-box! (current-v10311-failure-context)
-                           (hash-set (unbox (current-v10311-failure-context)) 'phase "run"))
+                           (hash-set* (unbox (current-v10311-failure-context))
+                                      'phase "run"
+                                      'ledger-arm (symbol->string ledger-arm)))
                  (parameterize ([current-coding-price-table #f]
                                 [current-request-child-scripts (hasheq)]
                                 ;; Sole OFF/ON treatment: completion-verification runtime. Every
@@ -1246,7 +1295,9 @@
                              'completion-claim
                              (hash-ref rec 'completion-claim #f)
                              'infra-failure?
-                             (and (hash-ref rec 'infra-failure? #f) #t)))
+                             (and (hash-ref rec 'infra-failure? #f) #t)
+                             'infra-failure-code
+                             (hash-ref rec 'infra-failure-code #f)))
                    (define condensed
                      (if (not v2?)
                          condensed-base
@@ -1308,22 +1359,48 @@
                                          (and v2? (v10313-permission-config workload)))
                #:gate-runtimes gate-runtimes
                #:arm-parameterize arm-parameterize))))
-        (for ([rec (in-list (hash-ref pair-result 'records))])
-          (when (hash-ref rec 'infra-failure? #f)
-            ;; A locally rejected request is bounded admission exhaustion, not
-            ;; an infrastructure failure. It stops fail-closed and is reported
-            ;; as a separately classified experimental outcome.
-            (if (pair? (pair-rejections))
-                (fail 'budget-exhaustion
-                      "controlled run exhausted its admission bound"
-                      (hasheq 'local-rejections (length (pair-rejections))))
-                (fail 'infrastructure "controlled run reported an infrastructure failure"))))
         (list 'ok pair-result)))
 
     (if (eq? (car outcome) 'ok)
         (let* ([pair-result (cadr outcome)]
                [state (campaign-state pair-root)]
                [totals (campaign-totals state)])
+          ;; Mixed-failure precedence: inspect both arms before attributing the
+          ;; pair to bounded admission exhaustion. A locally rejected request
+          ;; on one arm must never mask an independent infrastructure,
+          ;; protocol, accounting or evidence failure in the other arm,
+          ;; regardless of arm order.
+          (define arm-classifications
+            (for/list ([rec (in-list (hash-ref pair-result 'records))]
+                       #:when (hash-ref rec 'infra-failure? #f))
+              (classify-mixed-arm-failure pair-root (hash-ref rec 'arm #f) 'infrastructure
+                                          "infrastructure failure"
+                                          #:infra-failure-code
+                                          (hash-ref rec 'infra-failure-code #f))))
+          (define independent
+            (for/first ([c (in-list arm-classifications)]
+                        #:unless (hash-ref c 'budget-exhaustion?)) c))
+          (define admission
+            (for/first ([c (in-list arm-classifications)]
+                        #:when (hash-ref c 'budget-exhaustion?)) c))
+          (cond
+            [independent
+             (set-box!
+              (current-v10311-failure-context)
+              (hash-set* (unbox (current-v10311-failure-context))
+                         'stop-reason "non-transport-or-identity-failure"
+                         'continuation "stop"))
+             (fail 'infrastructure "controlled run reported an infrastructure failure")]
+            [admission
+             (set-box!
+              (current-v10311-failure-context)
+              (hash-set* (unbox (current-v10311-failure-context))
+                         'stop-reason "predictable-budget-exhaustion"
+                         'continuation "stop"))
+             (fail 'budget-exhaustion
+                   "controlled run exhausted its admission bound"
+                   (hasheq 'local-rejections
+                           (hash-ref admission 'arm-rejection-count)))])
           (unless (or (zero? (hash-ref totals 'unresolved)) (conclusive-accounting? state))
             (fail 'accounting "unresolved or ambiguous accounting rows"))
           (when (and (not simulated?) (not (identity-clean? state MODEL)))
@@ -1358,8 +1435,14 @@
                [ctx (unbox (current-v10311-failure-context))]
                [failed-state (with-handlers ([exn:fail? (lambda (_) #f)])
                                (campaign-state pair-root))]
+               ;; Arm-attributed diagnostic rows: an earlier arm's admission
+               ;; rejection or failed attempt must never dictate the
+               ;; failing arm's diagnostic class or failure stage.
                [failed-rows (if failed-state
-                                (hash-ref failed-state 'attempts '())
+                                (filter (lambda (r)
+                                          (equal? (hash-ref ctx 'ledger-arm #f)
+                                                  (hash-ref r 'arm #f)))
+                                        (hash-ref failed-state 'attempts '()))
                                 '())]
                [ctx (hash-set ctx 'failed-rows failed-rows)]
                [stage (failure-stage e ctx)]
