@@ -18,13 +18,15 @@
 (define current-tool-phase-observer (make-parameter #f))
 (define (call-with-tool-phase label action)
   (define observer (current-tool-phase-observer))
+  (define (observer-fault? v)
+    (not (exn:break? v)))
   (cond
     [(and observer (memq label '(permission-check permission-request tool-execution)))
      (define finish #f)
      (dynamic-wind
       (lambda ()
         (set! finish
-              (with-handlers ([exn:fail? (lambda (_) #f)])
+              (with-handlers ([observer-fault? (lambda (_) #f)])
                 (call-with-values (lambda () (observer label))
                                   (case-lambda
                                     [(v) (and (procedure? v) (procedure-arity-includes? v 0) v)]
@@ -32,7 +34,7 @@
       action
       (lambda ()
         (when (procedure? finish)
-          (with-handlers ([exn:fail? void])
+          (with-handlers ([observer-fault? void])
             (finish)))))]
     [else (action)]))
 

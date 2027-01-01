@@ -228,6 +228,9 @@
     [(equal? status "not-applicable") status]
     [(and (list? checks)
           (equal? (hget eco 'independent-checks (length checks)) (length checks))
+          ;; The binding already requires one verdict per distinct label.
+          (let ([passed (count (lambda (c) (equal? (hget c 'result) "pass")) checks)])
+            (equal? (hget eco 'verified-subgoals passed) passed))
           (eq? success? (hget run 'verified success?))
           (or (eq? outcome 'missing)
               (if success?

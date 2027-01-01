@@ -26,6 +26,12 @@
     (for ([start (list (lambda (_) (values)) (lambda (_) (values void void)))])
       (parameterize ([observe start])
         (check-equal? (measured 'tool-execution (lambda () 7)) 7)))
+    (for ([start (list (lambda (_) (raise 'clock-failed))
+                       (lambda (_) (lambda () (raise 'clock-failed))))])
+      (parameterize ([observe start])
+        (check-false (measured 'permission-request (lambda () #f)))
+        (check-exn #rx"original"
+                   (lambda () (measured 'tool-execution (lambda () (error 'fixture "original")))))))
     (for ([broken '(entry exit neither)])
       (define seen '())
       (define (start site)
