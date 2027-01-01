@@ -1359,48 +1359,56 @@
                                          (and v2? (v10313-permission-config workload)))
                #:gate-runtimes gate-runtimes
                #:arm-parameterize arm-parameterize))))
-        (list 'ok pair-result)))
+        ;; Mixed-failure precedence: inspect both arms before attributing the
+        ;; pair to bounded admission exhaustion. A locally rejected request
+        ;; on one arm must never mask an independent infrastructure,
+        ;; protocol, accounting or evidence failure in the other arm,
+        ;; regardless of arm order.
+        (define arm-classifications
+          (for/list ([rec (in-list (hash-ref pair-result 'records))]
+                     #:when (hash-ref rec 'infra-failure? #f))
+            (classify-mixed-arm-failure pair-root
+                                        (hash-ref rec 'arm #f)
+                                        'infrastructure
+                                        "infrastructure failure"
+                                        #:infra-failure-code (hash-ref rec 'infra-failure-code #f))))
+        (define independent
+          (for/first ([c (in-list arm-classifications)]
+                      #:unless (hash-ref c 'budget-exhaustion?))
+            c))
+        (define admission
+          (for/first ([c (in-list arm-classifications)]
+                      #:when (hash-ref c 'budget-exhaustion?))
+            c))
+        ;; Record-level exhaustion must take the same checkpoint and safety
+        ;; path as an exception. Never promote an independent record failure
+        ;; to a continuable transport exception.
+        (define failure (or independent admission))
+        (when failure
+          (set-box!
+           (current-v10311-failure-context)
+           (hash-set (unbox (current-v10311-failure-context)) 'ledger-arm (hash-ref failure 'arm))))
+        (cond
+          [independent (list 'independent)]
+          [admission
+           (fail 'budget-exhaustion
+                 "controlled run exhausted its admission bound"
+                 (hasheq 'local-rejections (hash-ref admission 'arm-rejection-count)))]
+          [else (list 'ok pair-result)])))
+
+    (when (eq? (car outcome) 'independent)
+      (set-box! (current-v10311-failure-context)
+                (hash-set* (unbox (current-v10311-failure-context))
+                           'stop-reason
+                           "non-transport-or-identity-failure"
+                           'continuation
+                           "stop"))
+      (fail 'infrastructure "controlled run reported an infrastructure failure"))
 
     (if (eq? (car outcome) 'ok)
         (let* ([pair-result (cadr outcome)]
                [state (campaign-state pair-root)]
                [totals (campaign-totals state)])
-          ;; Mixed-failure precedence: inspect both arms before attributing the
-          ;; pair to bounded admission exhaustion. A locally rejected request
-          ;; on one arm must never mask an independent infrastructure,
-          ;; protocol, accounting or evidence failure in the other arm,
-          ;; regardless of arm order.
-          (define arm-classifications
-            (for/list ([rec (in-list (hash-ref pair-result 'records))]
-                       #:when (hash-ref rec 'infra-failure? #f))
-              (classify-mixed-arm-failure pair-root (hash-ref rec 'arm #f) 'infrastructure
-                                          "infrastructure failure"
-                                          #:infra-failure-code
-                                          (hash-ref rec 'infra-failure-code #f))))
-          (define independent
-            (for/first ([c (in-list arm-classifications)]
-                        #:unless (hash-ref c 'budget-exhaustion?)) c))
-          (define admission
-            (for/first ([c (in-list arm-classifications)]
-                        #:when (hash-ref c 'budget-exhaustion?)) c))
-          (cond
-            [independent
-             (set-box!
-              (current-v10311-failure-context)
-              (hash-set* (unbox (current-v10311-failure-context))
-                         'stop-reason "non-transport-or-identity-failure"
-                         'continuation "stop"))
-             (fail 'infrastructure "controlled run reported an infrastructure failure")]
-            [admission
-             (set-box!
-              (current-v10311-failure-context)
-              (hash-set* (unbox (current-v10311-failure-context))
-                         'stop-reason "predictable-budget-exhaustion"
-                         'continuation "stop"))
-             (fail 'budget-exhaustion
-                   "controlled run exhausted its admission bound"
-                   (hasheq 'local-rejections
-                           (hash-ref admission 'arm-rejection-count)))])
           (unless (or (zero? (hash-ref totals 'unresolved)) (conclusive-accounting? state))
             (fail 'accounting "unresolved or ambiguous accounting rows"))
           (when (and (not simulated?) (not (identity-clean? state MODEL)))

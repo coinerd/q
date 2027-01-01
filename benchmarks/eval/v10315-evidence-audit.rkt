@@ -13,7 +13,8 @@
          racket/file
          racket/list
          racket/path
-         racket/string)
+         racket/string
+         (only-in "campaign-accounting.rkt" admission-bound))
 
 (provide reconcile-observed-usage
          execution-status-audit
@@ -390,68 +391,99 @@
                                #:per-run-tokens [per-run 125000]
                                #:total-tokens [total 1760000]
                                #:per-send-output-tokens [out-cap 3333]
-                               #:output-tokens [output-ceiling 4000]
+                               #:output-tokens [output-ceiling per-run]
                                #:rejected-sizes [rejected '(38530 40864 35731)])
+  (unless (= output-ceiling per-run)
+    (error 'r16-allocation-replay "output ceiling must match per-run tokens"))
+  ;; Match the driver's workspace order after sorting on seq. Within each
+  ;; pair use physical ledger order, not OFF/ON or alphabetical file order.
   (define rows (all-ledger-rows ledgers-dir))
-  (define by-arm
-    (group-by (lambda (wr) (list (car wr) (hash-ref (cdr wr) 'arm)))
-              rows))
-  (define measured
-    (for/list ([grp (in-list by-arm)])
-      (define key (list (caar grp) (hash-ref (cdar grp) 'arm)))
-      (define ordered (sort (map cdr grp) < #:key (lambda (r) (hash-ref r 'logical))))
-      (let loop ([rs ordered] [used-in 0] [used-out 0] [admitted 0] [refusals '()])
+  (define manifest-path (build-path ledgers-dir 'up "MANIFEST.json"))
+  (define ordered
+    (if (file-exists? manifest-path)
+        (let* ([runs (sort (hash-ref (read-json-file manifest-path) 'runs)
+                           <
+                           #:key (lambda (r) (hash-ref r 'seq)))]
+               [keys (remove-duplicates (map (lambda (r) (hash-ref r 'workspace_key)) runs))])
+          (sort rows < #:key (lambda (wr) (index-of keys (car wr))) #:cache-keys? #t))
+        rows))
+  (define by-arm (group-by (lambda (wr) (cons (car wr) (hash-ref (cdr wr) 'arm))) ordered))
+  (define-values (admitted _consumed worst-bound)
+    (for/fold ([count 0]
+               [prior 0]
+               [worst #f])
+              ([grp (in-list by-arm)])
+      (define limits
+        (hasheq 'per-run-tokens
+                per-run
+                'input-tokens
+                per-run
+                'output-tokens
+                per-run
+                'total-tokens
+                total
+                'prior-tokens
+                prior
+                'per-send-output-tokens
+                out-cap))
+      (let loop ([rs grp]
+                 [used-in 0]
+                 [used-out 0]
+                 [n count])
+        ;; Identical preview for both a measured request and the next
+        ;; hypothetical insertion after the arm's last settled request.
+        (define-values (bound out) (admission-bound limits used-in used-out #t 'remaining out-cap))
+        (define available
+          (if (positive? out)
+              (max 0 bound)
+              0))
         (cond
           [(null? rs)
-           (hasheq 'workspace-key (first key)
-                   'arm (second key)
-                   'requests admitted
-                   'used-in used-in
-                   'used-out used-out
-                   'remaining-bound
-                   (min (- per-run used-in)
-                        (- per-run (+ used-in used-out out-cap))
-                        (- total (+ used-in used-out out-cap)))
-                   'refusals (reverse refusals))]
+           (values n
+                   (+ prior used-in used-out)
+                   (if worst
+                       (min worst available)
+                       available))]
           [else
-           (define r (first rs))
-           (define out (min out-cap (- output-ceiling used-out)))
-           (define bound (min (- per-run used-in)
-                              (- per-run (+ used-in used-out out))
-                              (- total (+ used-in used-out out))))
-           (define wire (hash-ref r 'wire-bytes))
+           (define r (cdar rs))
            (define actual (hash-ref r 'actual))
-           (if (<= wire bound)
-               (loop (rest rs) (+ used-in (car actual)) (+ used-out (cadr actual))
-                     (add1 admitted) refusals)
-               (loop (rest rs) used-in used-out admitted
-                     (cons (hasheq 'logical (hash-ref r 'logical) 'wire-bytes wire 'bound bound)
-                           refusals)))]))))
+           (if (<= (hash-ref r 'wire-bytes) available)
+               (loop (cdr rs) (+ used-in (car actual)) (+ used-out (cadr actual)) (add1 n))
+               (loop (cdr rs) used-in used-out n))]))))
   (define rejected-replay
     (for/list ([size (in-list rejected)])
-      ;; Every sealed r15 rejection happened at the end of an affected arm's
-      ;; settled history; replay against the minimum remaining authority over
-      ;; all arms, which is a conservative lower bound for any insertion point.
-      (define worst-bound
-        (for/fold ([b +inf.0]) ([m (in-list measured)])
-          (min b (hash-ref m 'remaining-bound))))
-      (hasheq 'wire-bytes size
-              'conservative-bound worst-bound
-              'admitted? (<= size worst-bound)
-              'margin (- worst-bound size))))
-  (hasheq 'per-run-tokens per-run
-          'total-tokens total
-          'per-send-output-tokens out-cap
-          'measured-requests (length rows)
-          'measured-admitted (for/sum ([m (in-list measured)]) (hash-ref m 'requests))
-          'measured-refusals (for/sum ([m (in-list measured)]) (length (hash-ref m 'refusals)))
-          'rejected-replay rejected-replay
-          'rejected-admitted (count (lambda (r) (hash-ref r 'admitted?)) rejected-replay)
-          'per-run-times-runs (* per-run 16)
-          'cumulative-ceiling total
-          'cumulative-stricter-than-sum-of-runs? (> (* per-run 16) total)
+      (hasheq 'wire-bytes
+              size
+              'conservative-bound
+              worst-bound
+              'admitted?
+              (<= size worst-bound)
+              'margin
+              (- worst-bound size))))
+  (define rejected-admitted (count (lambda (r) (hash-ref r 'admitted?)) rejected-replay))
+  (hasheq 'per-run-tokens
+          per-run
+          'total-tokens
+          total
+          'per-send-output-tokens
+          out-cap
+          'measured-requests
+          (length rows)
+          'measured-admitted
+          admitted
+          'measured-refusals
+          (- (length rows) admitted)
+          'rejected-replay
+          rejected-replay
+          'rejected-admitted
+          rejected-admitted
+          'per-run-times-runs
+          (* per-run 16)
+          'cumulative-ceiling
+          total
+          'cumulative-stricter-than-sum-of-runs?
+          (> (* per-run 16) total)
           'verdict
-          (if (and (= (length rows) (for/sum ([m (in-list measured)]) (hash-ref m 'requests)))
-                   (= (length rejected) (count (lambda (r) (hash-ref r 'admitted?)) rejected-replay)))
+          (if (and (= (length rows) admitted) (= (length rejected) rejected-admitted))
               "admit-all-measured-and-rejected"
               "refusal-remains")))
