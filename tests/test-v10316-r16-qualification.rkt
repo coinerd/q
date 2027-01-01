@@ -29,8 +29,7 @@
          (only-in "../benchmarks/eval/campaign-accounting.rkt"
                   current-campaign-monotonic-ms
                   current-campaign-wall-ms)
-         (only-in "../benchmarks/eval/campaign-timing.rkt"
-                  current-campaign-local-delay-hook)
+         (only-in "../benchmarks/eval/campaign-timing.rkt" current-campaign-local-delay-hook)
          (only-in "helpers/v10311-loopback.rkt" call-with-v10311-loopback))
 
 (define repo (simplify-path (build-path (current-directory) "..")))
@@ -38,14 +37,13 @@
 (define ledgers (build-path fixture "LEDGERS"))
 (define r16-manifest (call-with-input-file (build-path fixture "MANIFEST.json") read-json))
 (define auth-fixture
-  (call-with-input-file (build-path repo
-                                    "tests/fixtures/v10313-campaign/AUTHORIZATION.json")
-    read-json))
+  (call-with-input-file (build-path repo "tests/fixtures/v10313-campaign/AUTHORIZATION.json")
+                        read-json))
 
 (test-case "r16 allocation admits all 109 retained measurements and all three rejected sizes"
-  (define rejected (hash-ref (call-with-input-file (build-path fixture "R16-REJECTIONS.json")
-                                                   read-json)
-                             'rejected-wire-bytes))
+  (define rejected
+    (hash-ref (call-with-input-file (build-path fixture "R16-REJECTIONS.json") read-json)
+              'rejected-wire-bytes))
   (define replay (r16-allocation-replay ledgers #:rejected-sizes rejected))
   (check-equal? (hash-ref replay 'per-run-tokens) 125000)
   (check-equal? (hash-ref replay 'total-tokens) 1760000)
@@ -58,25 +56,39 @@
   (check-equal? (hash-ref replay 'verdict) "admit-all-measured-and-rejected")
   ;; No empirical estimate replaces conservative serialized-byte admission.
   (define rules (candidate-admission-rule-replay ledgers))
-  (define bytes4 (first (filter (lambda (r) (equal? (hash-ref r 'rule) "bytes-over-4-estimate"))
-                                (hash-ref rules 'rules))))
+  (define bytes4
+    (first (filter (lambda (r) (equal? (hash-ref r 'rule) "bytes-over-4-estimate"))
+                   (hash-ref rules 'rules))))
   (check-equal? (hash-ref bytes4 'verdict) "reject-underreserve"))
 
 (test-case "cumulative 1760000 ceiling stops fail-closed under 125000 per-run allocation"
   (define ceiling (hash-ref r16-manifest 'ceilings))
   (define (state-with tokens)
     (hasheq 'attempts
-            (list (hasheq 'arm "OFF" 'purpose "task" 'actual #f 'reserved (list tokens 0)
-                       'identity-disposition "match" 'diagnostic-class #f
-                       'start-ms 0 'end-ms 1000))))
+            (list (hasheq 'arm
+                          "OFF"
+                          'purpose
+                          "task"
+                          'actual
+                          #f
+                          'reserved
+                          (list tokens 0)
+                          'identity-disposition
+                          "match"
+                          'diagnostic-class
+                          #f
+                          'start-ms
+                          0
+                          'end-ms
+                          1000))))
   (define sixteen-runs-at-110000
-    (for/list ([i (in-range 16)]) (state-with 110000)))
+    (for/list ([i (in-range 16)])
+      (state-with 110000)))
   (check-false (remaining-quota? sixteen-runs-at-110000 ceiling 0))
   (check-false (budget-exhaustion-continuable? #t #t #f))
   (check-true (budget-exhaustion-continuable? #t #t #t))
   ;; One token below cumulative exhaustion still leaves quota.
-  (define almost-exhaustion
-    (cons (state-with 109999) (rest sixteen-runs-at-110000)))
+  (define almost-exhaustion (cons (state-with 109999) (rest sixteen-runs-at-110000)))
   (check-true (remaining-quota? almost-exhaustion ceiling 0)))
 
 (test-case "trusted-gate non-exercise is directly measured, not forced or inferred"
@@ -97,33 +109,35 @@
   (file-or-directory-permissions ws #o700)
   (define m
     (hash-set* r16-manifest
-               'timing_version 2
+               'timing_version
+               2
                'ceilings
                (hash-set (hash-ref r16-manifest 'ceilings) 'per_run_tokens 125000)))
   (define mp (build-path dir "MANIFEST.json"))
   (call-with-output-file mp (lambda (o) (write-json m o)) #:exists 'truncate/replace)
   (define manifest-sha (sha256-file mp))
   (define rp (build-path dir "REVIEW.md"))
-  (call-with-output-file rp
-                         (lambda (o)
-                           (display (format "Decision: APPROVED\nManifest SHA-256: ~a\n"
-                                            manifest-sha)
-                                    o))
-                         #:exists 'truncate/replace)
+  (call-with-output-file
+   rp
+   (lambda (o) (display (format "Decision: APPROVED\nManifest SHA-256: ~a\n" manifest-sha) o))
+   #:exists 'truncate/replace)
   (define review-sha (sha256-file rp))
   (define a
     (hash-set* auth-fixture
-               'manifest_sha256 manifest-sha
-               'review (hash-set (hash-ref auth-fixture 'review)
-                                 'review_sha256 review-sha)
-               'net_ceilings (hash-set (hash-ref auth-fixture 'net_ceilings)
-                                       'per_run_tokens 125000)))
+               'manifest_sha256
+               manifest-sha
+               'review
+               (hash-set (hash-ref auth-fixture 'review) 'review_sha256 review-sha)
+               'net_ceilings
+               (hash-set (hash-ref auth-fixture 'net_ceilings) 'per_run_tokens 125000)))
   (define ap (build-path dir "AUTHORIZATION.json"))
   (call-with-output-file ap (lambda (o) (write-json a o)) #:exists 'truncate/replace)
   (define start-clock 1798200060)
   (define clock-box (box start-clock))
-  (define (clock-now) (exact->inexact (* 1000 (unbox clock-box))))
-  (define (advance! ms) (set-box! clock-box (+ (unbox clock-box) (/ ms 1000))))
+  (define (clock-now)
+    (exact->inexact (* 1000 (unbox clock-box))))
+  (define (advance! ms)
+    (set-box! clock-box (+ (unbox clock-box) (/ ms 1000))))
   (define ids (box '()))
   (define out (build-path dir "report.json"))
   (define report
@@ -136,17 +150,17 @@
                    [current-campaign-monotonic-ms clock-now]
                    [current-campaign-wall-ms clock-now]
                    [current-campaign-local-delay-hook (lambda (_phase) (advance! 12000))])
-      (call-with-v10311-loopback
-       (lambda (endpoint)
-         (run-v10311-campaign! #:manifest mp
-                               #:authorization ap
-                               #:review rp
-                               #:workspace-root ws
-                               #:consumption-record (build-path dir "consume.json")
-                               #:out out
-                               #:simulated? #t
-                               #:rehearsal-endpoint endpoint))
-       #:id-box ids)))
+      (call-with-v10311-loopback (lambda (endpoint)
+                                   (run-v10311-campaign! #:manifest mp
+                                                         #:authorization ap
+                                                         #:review rp
+                                                         #:workspace-root ws
+                                                         #:consumption-record
+                                                         (build-path dir "consume.json")
+                                                         #:out out
+                                                         #:simulated? #t
+                                                         #:rehearsal-endpoint endpoint))
+                                 #:id-box ids)))
   (check-equal? (hash-ref report 'run-count) 16)
   (check-equal? (hash-ref report 'pair-count) 8)
   (check-equal? (hash-ref (hash-ref report 'summary) 'complete-pairs) 8)

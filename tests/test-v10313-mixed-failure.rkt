@@ -37,25 +37,47 @@
 (define repo (simplify-path (build-path (current-directory) "..")))
 
 (define r7-usage
-  '((6392 30) (6568 27) (6685 47) (6768 130) (7103 95)
-    (7238 48) (7388 31) (7432 56) (7528 52) (7600 50)
-    (8000 70) (8100 75)))
+  '((6392 30) (6568 27)
+              (6685 47)
+              (6768 130)
+              (7103 95)
+              (7238 48)
+              (7388 31)
+              (7432 56)
+              (7528 52)
+              (7600 50)
+              (8000 70)
+              (8100 75)))
 
 (define (limits #:per-run-tokens [per-run 40000])
-  (hasheq 'per-run-tokens per-run
-          'input-tokens per-run
-          'output-tokens per-run
-          'provider-quota 15
-          'total-tokens 1800000
-          'total-requests 270
-          'cumulative-model-time-ms 1080000
-          'total-elapsed-ms 10800000
-          'prior-tokens 0
-          'prior-requests 0
-          'prior-model-time-ms 0
-          'elapsed-start-ms #f
-          'arm-time-ms 600000
-          'campaign-time-ms 1200000))
+  (hasheq 'per-run-tokens
+          per-run
+          'input-tokens
+          per-run
+          'output-tokens
+          per-run
+          'provider-quota
+          15
+          'total-tokens
+          1800000
+          'total-requests
+          270
+          'cumulative-model-time-ms
+          1080000
+          'total-elapsed-ms
+          10800000
+          'prior-tokens
+          0
+          'prior-requests
+          0
+          'prior-model-time-ms
+          0
+          'elapsed-start-ms
+          #f
+          'arm-time-ms
+          600000
+          'campaign-time-ms
+          1200000))
 
 (define cfg
   (make-controlled-config
@@ -76,8 +98,8 @@
    #:tool-set '("read" "edit" "write" "bash" "set-task-state")))
 
 (define (fresh-root)
-  (define root (build-path (find-system-path 'temp-dir)
-                           (format "q-mixed-failure-~a" (random 1000000000))))
+  (define root
+    (build-path (find-system-path 'temp-dir) (format "q-mixed-failure-~a" (random 1000000000))))
   (make-directory* root)
   (file-or-directory-permissions root #o700)
   (initialize-campaign! root)
@@ -103,16 +125,26 @@
                                         (make-producer void)
                                         #:repo-dir repo))
           (define t (campaign-totals (campaign-state root) (if (eq? _arm 'B) "B" "T")))
-          (hasheq 'task "interface-change"
-                  'verified (hash-ref rec 'verified-completion? #f)
-                  'economy (hash-ref rec 'economy (hasheq))
-                  'infra-failure? (and (hash-ref rec 'infra-failure? #f) #t)
-                  'completed-streams (hash-ref t 'completed-streams 0)
-                  'observed-input (hash-ref t 'observed-input 0)
-                  'observed-output (hash-ref t 'observed-output 0)
-                  'physical-requests (hash-ref t 'physical-requests 0)
-                  'settled-failures (hash-ref t 'settled-failures 0)
-                  'unsettled (hash-ref t 'unsettled 0)))
+          (hasheq 'task
+                  "interface-change"
+                  'verified
+                  (hash-ref rec 'verified-completion? #f)
+                  'economy
+                  (hash-ref rec 'economy (hasheq))
+                  'infra-failure?
+                  (and (hash-ref rec 'infra-failure? #f) #t)
+                  'completed-streams
+                  (hash-ref t 'completed-streams 0)
+                  'observed-input
+                  (hash-ref t 'observed-input 0)
+                  'observed-output
+                  (hash-ref t 'observed-output 0)
+                  'physical-requests
+                  (hash-ref t 'physical-requests 0)
+                  'settled-failures
+                  (hash-ref t 'settled-failures 0)
+                  'unsettled
+                  (hash-ref t 'unsettled 0)))
         #:endpoint endpoint
         #:arms '(B T)
         #:settings #f
@@ -120,8 +152,8 @@
         #:config cfg
         #:arm-parameterize
         (lambda (arm thunk)
-          (parameterize ([current-campaign-limits
-                          (limits #:per-run-tokens (if (eq? arm 'B) 40000 100000))])
+          (parameterize ([current-campaign-limits (limits #:per-run-tokens
+                                                          (if (eq? arm 'B) 40000 100000))])
             (thunk))))))
    #:usage-sequence r7-usage))
 
@@ -140,8 +172,7 @@
   (define root (fresh-root))
   (run-pair-with-b-rejection root)
   (for ([kind '(protocol accounting evidence infrastructure)])
-    (define outcome (classify-mixed-arm-failure root "T" kind
-                                                "adapter reconciliation failed"))
+    (define outcome (classify-mixed-arm-failure root "T" kind "adapter reconciliation failed"))
     (check-equal? (hash-ref outcome 'classification) kind)
     (check-false (hash-ref outcome 'budget-exhaustion?)))
   (delete-directory/files root))
@@ -163,13 +194,18 @@
 (test-case "even in the rejecting arm an independent infrastructure failure is not masked"
   (define root (fresh-root))
   (run-pair-with-b-rejection root)
-  (define outcome (classify-mixed-arm-failure root "B" 'infrastructure
-                                                "infrastructure failure"
-                                                #:independent-failure? #t))
+  (define outcome
+    (classify-mixed-arm-failure root
+                                "B"
+                                'infrastructure
+                                "infrastructure failure"
+                                #:independent-failure? #t))
   (check-equal? (hash-ref outcome 'classification) 'infrastructure)
   (check-false (hash-ref outcome 'budget-exhaustion?))
   (define physical
-    (classify-mixed-arm-failure root "B" 'infrastructure
+    (classify-mixed-arm-failure root
+                                "B"
+                                'infrastructure
                                 "infrastructure failure"
                                 #:settled-failures 1))
   (check-equal? (hash-ref physical 'classification) 'infrastructure)
