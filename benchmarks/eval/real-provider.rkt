@@ -91,6 +91,7 @@
          (only-in "campaign-timing.rkt"
                   start-local-phase
                   raise-campaign-timeout!
+                  exn:fail:q-timeout?
                   current-campaign-execution-phase)
          (only-in "run.rkt" build-eval-meta))
 
@@ -477,7 +478,7 @@
       (enforce-ceiling! 'wall-ms elapsed (controlled-ceilings-wall-ms c))))
 
 (define (remember-controlled! e)
-  (when (and (current-record-failure) (exn:fail:controlled-run? e))
+  (when (and (current-record-failure) (or (exn:fail:controlled-run? e) (exn:fail:q-timeout? e)))
     (box-cas! (current-record-failure) #f e)))
 
 ;; A ceiling breach must be visible even when the production loop swallows
@@ -503,6 +504,9 @@
                                               (set-box! (usage-state-failure-box st) e)
                                               (raise e))]
                   [exn:fail? (lambda (e)
+                               ;; Remember the governing clock before retry accounting
+                               ;; can report a derivative ceiling breach.
+                               (remember-controlled! e)
                                (set-box! (usage-state-retries-box st)
                                          (add1 (unbox (usage-state-retries-box st))))
                                (mark-infra! st e))])
