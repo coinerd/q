@@ -1,7 +1,8 @@
 #lang racket/base
 ;; One private, pre-provisioned authority per OFFLINE pair. Not an approval
 ;; mechanism. No implicit initialization, recovery by resetting, or live adapter.
-(require racket/list
+(require "campaign-sites.rkt"
+         racket/list
          racket/string
          json
          (only-in "../../llm/provider.rkt" provider-stream)
@@ -13,8 +14,7 @@
                   provider-error-category
                   provider-error-status-code
                   provider-error-context)
-         (only-in "../../llm/rate-limit-diagnostics.rkt"
-                  RATE-LIMIT-DIAGNOSTIC-KEYS)
+         (only-in "../../llm/rate-limit-diagnostics.rkt" RATE-LIMIT-DIAGNOSTIC-KEYS)
          (only-in "../../llm/stream.rkt"
                   exn:fail:network:timeout:stream?
                   exn:fail:network:peer-closed?)
@@ -101,29 +101,30 @@
 ;; Bounded, allowlisted 429 metadata from a structured provider-error context.
 ;; Raw messages, header lines, body text and credentials are never exported.
 (define (provider-rate-limit-metadata e)
-  (if (and (provider-error? e)
-           (eq? (provider-error-category e) 'rate-limit))
+  (if (and (provider-error? e) (eq? (provider-error-category e) 'rate-limit))
       (let* ([ctx (provider-error-context e)]
-             [ctx (if (hash? ctx) ctx (hasheq))]
-             [fields
-              (for/fold ([h (hasheq)])
-                        ([k (in-list RATE-LIMIT-DIAGNOSTIC-KEYS)]
-                         #:when (hash-has-key? ctx k))
-                (define v (hash-ref ctx k))
-                (if (or (exact-nonnegative-integer? v)
-                        (and (string? v) (<= (string-length v) 32)
-                             (regexp-match? #px"^[A-Za-z0-9_.-]+$" v)))
-                    (hash-set h k v)
-                    h))])
+             [ctx (if (hash? ctx)
+                      ctx
+                      (hasheq))]
+             [fields (for/fold ([h (hasheq)])
+                               ([k (in-list RATE-LIMIT-DIAGNOSTIC-KEYS)]
+                                #:when (hash-has-key? ctx k))
+                       (define v (hash-ref ctx k))
+                       (if (or (exact-nonnegative-integer? v)
+                               (and (string? v)
+                                    (<= (string-length v) 32)
+                                    (regexp-match? #px"^[A-Za-z0-9_.-]+$" v)))
+                           (hash-set h k v)
+                           h))])
         (define context-status (hash-ref ctx 'metadata-status #f))
         (define allowlisted-status?
           (member context-status '("complete" "partial" "missing" "malformed")))
         (cond
           [(zero? (hash-count fields)) (hasheq 'metadata-status "missing")]
-          [allowlisted-status?
-           (hash-set fields 'metadata-status context-status)]
+          [allowlisted-status? (hash-set fields 'metadata-status context-status)]
           [else
-           (hash-set fields 'metadata-status
+           (hash-set fields
+                     'metadata-status
                      (if (and (hash-has-key? fields 'provider-error-code)
                               (hash-has-key? fields 'retry-after-ms))
                          "complete"
@@ -225,10 +226,10 @@
 ;; messages; timing_version 2 (current-typed-timeout? #t) emits typed diagnostics.
 (define (raise-clock-exhaustion! clock phase measured ceiling)
   (if (current-typed-timeout?)
-      (raise-campaign-timeout!
-       clock phase
-       (inexact->exact (floor (max 0 measured)))
-       (inexact->exact (floor (max 0 ceiling))))
+      (raise-campaign-timeout! clock
+                               phase
+                               (inexact->exact (floor (max 0 measured)))
+                               (inexact->exact (floor (max 0 ceiling))))
       (cond
         [(and (equal? clock "cumulative-model") (> measured ceiling))
          (enforce-ceiling! 'cumulative-model-time-ms measured ceiling)]
@@ -321,7 +322,7 @@
       [(= status 429) "http-rate-limit"]
       [(= status 413) "http-context-too-large"]
       [(= status 400) "http-bad-request"]
-      [(and (integer? status) (>= status 500)) "http-server"]
+      [(and (exact-integer? status) (<= 500 status 599)) "http-server"]
       [else "http-other"]))
   (define (category-stage category)
     (case category
@@ -396,7 +397,17 @@
           (lambda (path)
             (when (present? path)
               (error 'campaign "already provisioned"))
-            (atomic-write! path (seal (hasheq 'plan plan 'phase "ready" 'attempts '() 'start #f))))))
+            (atomic-write! path
+                           (seal (hasheq 'plan
+                                         plan
+                                         'phase
+                                         "ready"
+                                         'attempts
+                                         '()
+                                         'start
+                                         #f
+                                         'quota-only?
+                                         (not (current-monetary-accounting?))))))))
 (define (load! path)
   (define state (read-sealed path))
   (unless (equal? (hash-ref state 'plan) plan)
@@ -466,6 +477,7 @@
           (count (lambda (r) (not (hash-ref r 'actual))) rows)
           'spend-usd
           (and (current-monetary-accounting?)
+               (not (hash-ref state 'quota-only? #f))
                (parameterize ([current-coding-price-table prices])
                  (compute-cost-usd model in out)))))
 (define (check! state arm)
@@ -479,7 +491,7 @@
                        (limit-value limits 'provider-quota 12)
                        (limit-value limits 'retries 1))])
       (enforce-ceiling! key (hash-ref totals key) (* n limit)))
-    (when (current-monetary-accounting?)
+    (when (and (current-monetary-accounting?) (not (hash-ref state 'quota-only? #f)))
       (enforce-ceiling! 'spend-usd
                         (hash-ref totals 'spend-usd 0)
                         (* n (limit-value limits 'spend-usd 1.26))))
@@ -740,6 +752,36 @@
          [else (void)])
        (loop (cons c chunks) (or finished? final?) u next-frames next-chars)])))
 
+;; Commit the arm prefix in the very same sealed transition as settlement.
+;; These are observed quantities, not budget authority or a terminal verdict.
+;; Keep earlier snapshots immutable even after the sibling starts.
+(define (settled-state s rows arm)
+  (define next (hash-set s 'attempts rows))
+  (cond
+    [(not (hash-ref s 'quota-only? #f)) next]
+    [else
+     (define totals (campaign-totals next arm))
+     (define own (filter (lambda (r) (equal? arm (hash-ref r 'arm))) rows))
+     (hash-set next
+               'attempts
+               (for/list ([r (in-list rows)])
+                 (if (and (equal? arm (hash-ref r 'arm))
+                          (hash-ref r 'end-ms #f)
+                          (not (hash-has-key? r 'settlement-checkpoint)))
+                     (hash-set r
+                               'settlement-checkpoint
+                               (hasheq 'status
+                                       (if (hash-ref r 'actual #f) "measured" "failed")
+                                       'arm-requests
+                                       (length own)
+                                       'observed-input
+                                       (hash-ref totals 'observed-input)
+                                       'observed-output
+                                       (hash-ref totals 'observed-output)
+                                       'model-ms
+                                       (attempt-model-time own)))
+                     r)))]))
+
 ;; Claim once, before setup. A killed or interrupted owner strands its arm;
 ;; a pending physical request holds the entire bound. Never hold a lock over I/O.
 (define (call-with-campaign-arm root arm proc #:expected-phase [expected #f])
@@ -757,80 +799,77 @@
                    (when (and (hash-ref s 'start) (< t (hash-ref s 'end)))
                      (error 'campaign "clock rollback"))
                    (hash-set* s 'phase name 'start (or (hash-ref s 'start) t) 'arm-start t))))
-    ;; Manifest-derived deadlines are authoritative; the legacy defaults apply
-    ;; only to callers that do not supply explicit budgets.
-    ;; v1: arm-time-ms is per_run_model_time_ms and conflates the clocks.
-    ;; v2: arm-time-ms is the separate 300000 ms execution deadline, while
-    ;; per-run-model-time-ms bounds actual cumulative provider-attempt time.
-    ;; Execution deadlines and provider-attempt model budgets are kept in
-    ;; separate candidate lists so the outer arm NEVER inherits model time.
-    (define (deadline-candidates #:in-flight-ms [in-flight 0])
-      (define limits (current-campaign-limits))
-      (define t (now))
-      (define mono ((current-campaign-monotonic-ms)))
-      (define state (campaign-state root))
-      (define attempts (hash-ref state 'attempts '()))
-      (define arm-attempts
-        (filter (lambda (r) (equal? name (hash-ref r 'arm #f))) attempts))
-      (define elapsed (- t (hash-ref claimed 'arm-start)))
-      (define arm-ms (limit-value limits 'arm-time-ms 600000))
-      (define campaign-ms (limit-value limits 'campaign-time-ms 1200000))
-      (define elapsed-ceiling (limit-value limits 'total-elapsed-ms))
-      (define elapsed-used
-        (and (limit-value limits 'elapsed-start-ms)
-             (- mono (limit-value limits 'elapsed-start-ms))))
-      (define campaign-used (- t (hash-ref claimed 'start)))
-      (define exec-measured (max 0 elapsed (- mono start)))
-      (define campaign-measured (max 0 (or elapsed-used 0) campaign-used))
-      (define campaign-ceiling
-        (if (and elapsed-ceiling elapsed-used)
-            (min campaign-ms elapsed-ceiling)
-            campaign-ms))
-      (define execution-candidates
-        (list (timeout-candidate "per-arm-execution" exec-measured arm-ms)
-              (timeout-candidate "campaign-elapsed" campaign-measured campaign-ceiling)))
-      ;; Model budgets: actual cumulative provider-attempt duration (including
-      ;; failed attempts), never wall time spent outside provider calls.
-      (define per-run-limit (limit-value limits 'per-run-model-time-ms #f))
-      (define per-run-used (+ (attempt-model-time arm-attempts) in-flight))
-      (define model-ceiling (limit-value limits 'cumulative-model-time-ms))
-      (define model-used (+ (limit-value limits 'prior-model-time-ms 0)
-                            (attempt-model-time attempts)
-                            in-flight))
-      (define model-candidates
-        (append (if per-run-limit
-                    (list (timeout-candidate "per-run-model" per-run-used per-run-limit))
-                    '())
-                (if model-ceiling
-                    (list (timeout-candidate "cumulative-model" model-used model-ceiling))
-                    '())))
-      (values execution-candidates model-candidates))
-    (define (check-candidates! cs)
-      (cond
-        [(not (pair? cs)) (values #f +inf.0)]
-        [else
-         (define g (governing-timeout cs))
-         (define remaining-ms (timeout-candidate-remaining-ms g))
-         (when (<= remaining-ms 0)
-           (raise-clock-exhaustion! (timeout-candidate-clock g)
-                                    (current-campaign-execution-phase)
-                                    (timeout-candidate-measured-ms g)
-                                    (timeout-candidate-ceiling-ms g)))
-         (values g remaining-ms)]))
-    (define (execution-remaining)
-      (define-values (execution _model) (deadline-candidates))
-      (define-values (_g ms) (check-candidates! execution))
-      (/ ms 1000))
-    (define (model-remaining)
-      (define-values (_execution model) (deadline-candidates))
-      (define-values (_g ms) (check-candidates! model))
-      (/ ms 1000))
-    (define (remaining)
-      (define seconds (min (execution-remaining) (model-remaining)))
-      (define hook (current-campaign-timeout-hook))
-      (when (procedure? hook)
-        (hook seconds))
-      seconds)
+  ;; Manifest-derived deadlines are authoritative; the legacy defaults apply
+  ;; only to callers that do not supply explicit budgets.
+  ;; v1: arm-time-ms is per_run_model_time_ms and conflates the clocks.
+  ;; v2: arm-time-ms is the separate 300000 ms execution deadline, while
+  ;; per-run-model-time-ms bounds actual cumulative provider-attempt time.
+  ;; Execution deadlines and provider-attempt model budgets are kept in
+  ;; separate candidate lists so the outer arm NEVER inherits model time.
+  (define (deadline-candidates #:in-flight-ms [in-flight 0])
+    (define limits (current-campaign-limits))
+    (define t (now))
+    (define mono ((current-campaign-monotonic-ms)))
+    (define state (campaign-state root))
+    (define attempts (hash-ref state 'attempts '()))
+    (define arm-attempts (filter (lambda (r) (equal? name (hash-ref r 'arm #f))) attempts))
+    (define elapsed (- t (hash-ref claimed 'arm-start)))
+    (define arm-ms (limit-value limits 'arm-time-ms 600000))
+    (define campaign-ms (limit-value limits 'campaign-time-ms 1200000))
+    (define elapsed-ceiling (limit-value limits 'total-elapsed-ms))
+    (define elapsed-used
+      (and (limit-value limits 'elapsed-start-ms) (- mono (limit-value limits 'elapsed-start-ms))))
+    (define campaign-used (- t (hash-ref claimed 'start)))
+    (define exec-measured (max 0 elapsed (- mono start)))
+    (define campaign-measured (max 0 (or elapsed-used 0) campaign-used))
+    (define campaign-ceiling
+      (if (and elapsed-ceiling elapsed-used)
+          (min campaign-ms elapsed-ceiling)
+          campaign-ms))
+    (define execution-candidates
+      (list (timeout-candidate "per-arm-execution" exec-measured arm-ms)
+            (timeout-candidate "campaign-elapsed" campaign-measured campaign-ceiling)))
+    ;; Model budgets: actual cumulative provider-attempt duration (including
+    ;; failed attempts), never wall time spent outside provider calls.
+    (define per-run-limit (limit-value limits 'per-run-model-time-ms #f))
+    (define per-run-used (+ (attempt-model-time arm-attempts) in-flight))
+    (define model-ceiling (limit-value limits 'cumulative-model-time-ms))
+    (define model-used
+      (+ (limit-value limits 'prior-model-time-ms 0) (attempt-model-time attempts) in-flight))
+    (define model-candidates
+      (append (if per-run-limit
+                  (list (timeout-candidate "per-run-model" per-run-used per-run-limit))
+                  '())
+              (if model-ceiling
+                  (list (timeout-candidate "cumulative-model" model-used model-ceiling))
+                  '())))
+    (values execution-candidates model-candidates))
+  (define (check-candidates! cs)
+    (cond
+      [(not (pair? cs)) (values #f +inf.0)]
+      [else
+       (define g (governing-timeout cs))
+       (define remaining-ms (timeout-candidate-remaining-ms g))
+       (when (<= remaining-ms 0)
+         (raise-clock-exhaustion! (timeout-candidate-clock g)
+                                  (current-campaign-execution-phase)
+                                  (timeout-candidate-measured-ms g)
+                                  (timeout-candidate-ceiling-ms g)))
+       (values g remaining-ms)]))
+  (define (execution-remaining)
+    (define-values (execution _model) (deadline-candidates))
+    (define-values (_g ms) (check-candidates! execution))
+    (/ ms 1000))
+  (define (model-remaining)
+    (define-values (_execution model) (deadline-candidates))
+    (define-values (_g ms) (check-candidates! model))
+    (/ ms 1000))
+  (define (remaining)
+    (define seconds (min (execution-remaining) (model-remaining)))
+    (define hook (current-campaign-timeout-hook))
+    (when (procedure? hook)
+      (hook seconds))
+    seconds)
   (define (idle! state)
     (unless (and (equal? (hash-ref state 'phase) name)
                  (zero? (hash-ref (campaign-totals state) 'unresolved)))
@@ -841,35 +880,40 @@
   ;; The caller supplies the exact clock-domain candidate for typed diagnostics.
   (define (bounded seconds thunk #:timeout-candidate [candidate-thunk #f])
     (define owner (make-custodian))
-    (dynamic-wind void
-                  (lambda ()
-                    (parameterize ([current-custodian owner])
-                      (with-handlers ([exn:fail:q-timeout? (lambda (e) (raise e))]
-                                      [(lambda (e)
-                                         ;; Only an actually exhausted budget candidate
-                                         ;; produces a typed timeout diagnostic. Other
-                                         ;; errors (including provider/network timeouts)
-                                         ;; propagate unchanged for honest classification.
-                                         (and (exn:fail? e)
-                                              (if (current-typed-timeout?)
-                                                  (and (procedure? candidate-thunk)
-                                                       (let ([c (candidate-thunk)])
-                                                         (and c (<= (timeout-candidate-remaining-ms c)
-                                                                    0))))
-                                                  (regexp-match? #px"(?i:out of time|time limit)"
-                                                                 (exn-message e)))))
-                                       (lambda (e)
-                                         (if (current-typed-timeout?)
-                                             (let ([c (candidate-thunk)])
-                                               (raise-campaign-timeout!
-                                                (timeout-candidate-clock c)
-                                                (current-campaign-execution-phase)
-                                                (timeout-candidate-measured-ms c)
-                                                (timeout-candidate-ceiling-ms c)))
-                                             (raise e)))])
-                        (call-with-limits seconds #f thunk))))
-                  (lambda () (custodian-shutdown-all owner))))
+    (dynamic-wind
+     void
+     (lambda ()
+       (parameterize ([current-custodian owner])
+         (with-handlers ([exn:fail:q-timeout? (lambda (e) (raise e))]
+                         [(lambda (e)
+                            ;; Only an actually exhausted budget candidate
+                            ;; produces a typed timeout diagnostic. Other
+                            ;; errors (including provider/network timeouts)
+                            ;; propagate unchanged for honest classification.
+                            (and (exn:fail? e)
+                                 (if (current-typed-timeout?)
+                                     (and (procedure? candidate-thunk)
+                                          (let ([c (candidate-thunk)])
+                                            (and c (<= (timeout-candidate-remaining-ms c) 0))))
+                                     (regexp-match? #px"(?i:out of time|time limit)"
+                                                    (exn-message e)))))
+                          (lambda (e)
+                            (if (current-typed-timeout?)
+                                (let ([c (candidate-thunk)])
+                                  (raise-campaign-timeout! (timeout-candidate-clock c)
+                                                           (current-campaign-execution-phase)
+                                                           (timeout-candidate-measured-ms c)
+                                                           (timeout-candidate-ceiling-ms c)))
+                                (raise e)))])
+           (call-with-limits seconds #f thunk))))
+     (lambda () (custodian-shutdown-all owner))))
+  (define (note-settlement-failure! e)
+    (define slot (current-settlement-failure))
+    (when slot
+      (box-cas! slot #f e)))
   (define (dispatch purpose bound cap source #:stream-endpoint [target #f])
+    (at-campaign-site 'pre-dispatch (lambda () (dispatch* purpose bound cap source target))))
+  (define (dispatch* purpose bound cap source target)
     (define wire? (model-request? source))
     (define endpoint (and target (string->immutable-string target)))
     ;; A live peer is reachable only with a validated manifest-derived
@@ -1005,28 +1049,44 @@
       ;; raw request body, arguments, messages or credentials. Distinct from
       ;; attempt rows so physical-request counts are never inflated.
       (when (> size in)
-        (transition!
-         root
-         (lambda (s)
-           (hash-update
-            s
-            'admission-rejections
-            (lambda (rs)
-              (append rs
-                      (list (hasheq 'arm name
-                                    'purpose (symbol->string purpose)
-                                    'reason "admission-bound"
-                                    'wire-bytes size
-                                    'bound in
-                                    'offset-ms (offset-ms)))))
-            '())))
+        ;; Check whether the cumulative ceiling alone
+        ;; would reject this body, including ties with a per-arm ceiling.
+        (define total (limit-value preview-limits 'total-tokens))
+        (define cumulative?
+          (and total
+               totals
+               (> (+ size
+                     out
+                     (limit-value preview-limits 'prior-tokens 0)
+                     (hash-ref totals 'encumbered-input)
+                     (hash-ref totals 'encumbered-output))
+                  total)))
+        (transition! root
+                     (lambda (s)
+                       (hash-update s
+                                    'admission-rejections
+                                    (lambda (rs)
+                                      (append rs
+                                              (list (hasheq 'arm
+                                                            name
+                                                            'purpose
+                                                            (symbol->string purpose)
+                                                            'reason
+                                                            "admission-bound"
+                                                            'governing-bound
+                                                            (if cumulative? "cumulative" "per-run")
+                                                            'wire-bytes
+                                                            size
+                                                            'bound
+                                                            in
+                                                            'offset-ms
+                                                            (offset-ms)))))
+                                    '())))
         (when (box? (current-campaign-admission-log))
           (define log (current-campaign-admission-log))
           (set-box! log
                     (append (unbox log)
-                            (list (hasheq 'reason "admission-bound"
-                                          'wire-bytes size
-                                          'bound in))))))
+                            (list (hasheq 'reason "admission-bound" 'wire-bytes size 'bound in))))))
       (unless (and (equal? url (string-append endpoint "/chat/completions"))
                    (<= size in)
                    (for/and ([k (in-hash-keys body)])
@@ -1058,6 +1118,15 @@
                     'budget-exhaustion
                     'campaign-admission))
             (error 'campaign "unexpected outbound request")))
+      ;; The sibling may assemble a smaller body that fits the residual.
+      ;; A cumulative rejection is terminal even then. Preserve independent
+      ;; size evidence above, but never issue another permit or reservation.
+      (when (for/or ([r (in-list (campaign-admission-rejections preview))])
+              (equal? (hash-ref r 'governing-bound #f) "cumulative"))
+        (raise (exn:fail:q-local-protocol "cumulative admission exhausted"
+                                          (current-continuation-marks)
+                                          'budget-exhaustion
+                                          'campaign-local)))
       (set! outbound-id id)
       (define permit-hook (current-campaign-permit-hook))
       (when (procedure? permit-hook)
@@ -1131,8 +1200,7 @@
            (error 'campaign "settlement target already settled"))
          ;; Every settled attempt records its duration, including failed and
          ;; non-wire attempts, so model-time accounting is always conclusive.
-         (define row
-           (hash-set* base 'actual actual 'end-ms (offset-ms)))
+         (define row (hash-set* base 'actual actual 'end-ms (offset-ms)))
          (define identified
            (if disposition
                (hash-set row 'identity-disposition disposition)
@@ -1149,18 +1217,15 @@
                  (hash-set h k (hash-ref provider-metadata k)))
                staged))
          (define with-timeout
-           (for/fold ([h with-metadata])
-                     ([(k v) (in-hash timeout-diagnostic)])
+           (for/fold ([h with-metadata]) ([(k v) (in-hash timeout-diagnostic)])
              (hash-set h k v)))
          (define final
            (if reasoning
                (hash-set with-timeout 'reasoning-tokens reasoning)
                with-timeout))
-         (hash-set* s
-                    'attempts
-                    (append (take rows index) (list final) (drop rows (add1 index)))
-                    'phase
-                    phase)))
+         (settled-state (hash-set s 'phase phase)
+                        (append (take rows index) (list final) (drop rows (add1 index)))
+                        name)))
       (set-box! settled? #t))
     (define (reject! status)
       (record! "invalid" #f status #f (string-append "identity-" status))
@@ -1172,11 +1237,11 @@
       (define reported-stage stage)
       (when (and ticket (not (unbox settled?)))
         (define hook (current-campaign-settlement-hook))
-        (when (procedure? hook)
-          (hook (lambda (change) (transition! root change))))
         (with-handlers ([exn:fail? (lambda (se)
                                      (set! settled-cleanly? #f)
                                      (set! reported-stage (transport-failure-stage se)))])
+          (when (procedure? hook)
+            (hook (lambda (change) (transition! root change))))
           (record! "invalid"
                    #f
                    disposition
@@ -1186,7 +1251,9 @@
                    #:diagnostic-class (transport-diagnostic-class e)
                    #:provider-metadata (provider-rate-limit-metadata e)
                    #:timeout-diagnostic (campaign-timeout-diagnostic e))))
-      (raise (if settled-cleanly?
+      (unless settled-cleanly?
+        (note-settlement-failure! e))
+      (raise (if (or settled-cleanly? (not (current-monetary-accounting?)))
                  e
                  (exn:fail (format "~a [settlement-unavailable: ~a]" (exn-message e) reported-stage)
                            (exn-continuation-marks e)))))
@@ -1201,8 +1268,7 @@
         (unless wire?
           (reserve!))
         (define limits-now (current-campaign-limits))
-        (define exec-sec
-          (/ (limit-value limits-now 'arm-time-ms 600000) 1000.0))
+        (define exec-sec (/ (limit-value limits-now 'arm-time-ms 600000) 1000.0))
         ;; A provider attempt is model time: its wall bound may be governed by
         ;; any of the model budgets or execution deadlines, and the governing
         ;; clock is selected from the actual candidate deadlines. The in-flight
@@ -1212,8 +1278,7 @@
         (define attempt-start-mono ((current-campaign-monotonic-ms)))
         (define (attempt-candidates)
           (define in-flight (max 0 (- ((current-campaign-monotonic-ms)) attempt-start-mono)))
-          (define-values (execution model)
-            (deadline-candidates #:in-flight-ms in-flight))
+          (define-values (execution model) (deadline-candidates #:in-flight-ms in-flight))
           (append model execution))
         (define governing (governing-timeout (attempt-candidates)))
         (define remaining-ms (timeout-candidate-remaining-ms governing))
@@ -1225,29 +1290,32 @@
         (define bound-sec (min exec-sec (/ remaining-ms 1000.0)))
         (parameterize ([current-campaign-execution-phase "provider-attempt"]
                        [current-campaign-timeout-clock (timeout-candidate-clock governing)])
-          (bounded
-           bound-sec
-           (if endpoint
-               (lambda ()
-                 (define next (thunk))
-                 (unless ticket
-                   (error 'campaign "missing send permit"))
-                 (consume-stream next endpoint out reject! outbound-id))
-               thunk)
-           #:timeout-candidate (lambda () (governing-timeout (attempt-candidates)))))))
+          (bounded bound-sec
+                   (lambda ()
+                     (at-campaign-site 'provider-attempt
+                                       (if endpoint
+                                           (lambda ()
+                                             (define next (thunk))
+                                             (unless ticket
+                                               (error 'campaign "missing send permit"))
+                                             (consume-stream next endpoint out reject! outbound-id))
+                                           thunk)))
+                   #:timeout-candidate (lambda () (governing-timeout (attempt-candidates)))))))
     (define result
       (parameterize ([current-campaign-execution-phase "provider-attempt"])
         (with-handlers ([exn:fail? settle-accounting-failure!])
-          (define actual (usage-pair usage))
-          (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
-          (define details (hash-ref usage 'completion_tokens_details #f))
-          (record! (if overflow? "overrun" name)
-                   actual
-                   (and endpoint "match")
-                   (and details (hash-ref details 'reasoning_tokens)))
-          (when overflow?
-            (error 'campaign "producer violated bound"))
-          (remaining)
+          (at-campaign-site 'settlement
+                            (lambda ()
+                              (define actual (usage-pair usage))
+                              (define overflow? (or (> (car actual) in) (> (cadr actual) out)))
+                              (define details (hash-ref usage 'completion_tokens_details #f))
+                              (record! (if overflow? "overrun" name)
+                                       actual
+                                       (and endpoint "match")
+                                       (and details (hash-ref details 'reasoning_tokens)))
+                              (when overflow?
+                                (error 'campaign "producer violated bound"))))
+          (at-campaign-site 'post-settlement remaining)
           response)))
     result)
   ;; A timeout interruption must never silently lose accounting evidence.
@@ -1255,9 +1323,8 @@
   (define (settle-interrupted-evidence! e)
     (define hook (current-campaign-settlement-hook))
     (when (procedure? hook)
-      (call-with-values
-       (lambda () (hook (lambda (change) (transition! root change))))
-       (lambda _ (void))))
+      (call-with-values (lambda () (hook (lambda (change) (transition! root change))))
+                        (lambda _ (void))))
     (call-with-values
      (lambda ()
        (transition!
@@ -1268,47 +1335,51 @@
           (define settled
             (map (lambda (r)
                    (if (or (hash-ref r 'actual #f)
-                           (and (hash-ref r 'identity-disposition #f)
-                                (hash-ref r 'end-ms #f)))
+                           (and (hash-ref r 'identity-disposition #f) (hash-ref r 'end-ms #f)))
                        r
-                       (for/fold ([acc (hash-set* r
-                                                   'identity-disposition "infrastructure-failure"
-                                                   'end-ms
-                                                   (inexact->exact
-                                                    (floor
-                                                     (- ((current-campaign-monotonic-ms)) start)))
-                                                   'failure-stage (transport-failure-stage e)
-                                                   'diagnostic-class "local-timeout")])
+                       (for/fold ([acc (hash-set*
+                                        r
+                                        'identity-disposition
+                                        "infrastructure-failure"
+                                        'end-ms
+                                        (inexact->exact (floor (- ((current-campaign-monotonic-ms))
+                                                                  start)))
+                                        'failure-stage
+                                        (transport-failure-stage e)
+                                        'diagnostic-class
+                                        "local-timeout")])
                                  ([(k v) (in-hash diag)])
                          (hash-set acc k v))))
                  rows))
-          (hash-set s 'attempts settled))))
+          (settled-state s settled name))))
      (lambda _ (void))))
   (define result
     (with-handlers ([exn:fail:q-timeout?
                      (lambda (e)
-                       (settle-interrupted-evidence! e)
+                       (with-handlers ([exn:fail? (lambda (_) (note-settlement-failure! e))])
+                         (settle-interrupted-evidence! e))
                        (raise e))])
       (parameterize ([current-campaign-execution-phase "local-tools"])
-        (bounded
-         (execution-remaining)
-         (lambda () (proc dispatch))
-         #:timeout-candidate
-         (lambda ()
-           (define-values (execution _model) (deadline-candidates))
-           (governing-timeout execution))))))
+        (bounded (execution-remaining)
+                 (lambda () (proc dispatch))
+                 #:timeout-candidate (lambda ()
+                                       (define-values (execution _model) (deadline-candidates))
+                                       (governing-timeout execution))))))
   (parameterize ([current-campaign-execution-phase "evidence-collection"])
     (remaining))
-  (transition! root
-               (lambda (s)
-                 (idle! s)
-                 (unless (positive? (hash-ref (campaign-totals s name) 'provider-quota))
-                   (error 'campaign "empty arm"))
-                 ;; Only the v2 driver returns a redacted JSON record. Persist it
-                 ;; in the same commit as the terminal state, before final export.
-                 (define next
-                   (if (hash? result)
-                       (hash-set s arm result)
-                       s))
-                 (hash-set* next 'phase (string-append name "-done") 'end (now))))
+  (at-campaign-site
+   'terminal-persistence
+   (lambda ()
+     (transition! root
+                  (lambda (s)
+                    (idle! s)
+                    (unless (positive? (hash-ref (campaign-totals s name) 'provider-quota))
+                      (error 'campaign "empty arm"))
+                    ;; Only the v2 driver returns a redacted JSON record. Persist it
+                    ;; in the same commit as the terminal state, before final export.
+                    (define next
+                      (if (hash? result)
+                          (hash-set s arm result)
+                          s))
+                    (hash-set* next 'phase (string-append name "-done") 'end (now))))))
   result)

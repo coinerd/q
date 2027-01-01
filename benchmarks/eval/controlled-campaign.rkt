@@ -9,6 +9,7 @@
          "real-provider.rkt"
          "campaign-accounting.rkt"
          "campaign-timing.rkt"
+         "campaign-sites.rkt"
          "evidence-diagnostics.rkt"
          "../mission/provider.rkt"
          "../mission/missions.rkt"
@@ -242,6 +243,7 @@
                                 #:evidence-class [evidence-class 'deterministic-fixture]
                                 #:gate-runtimes [gate-runtimes (hasheq)]
                                 #:config [campaign-cfg #f]
+                                #:arm-start [arm-start void]
                                 #:arm-parameterize [arm-parameterize #f])
   (when (and port (not (and (eq? purpose 'task) (exact-integer? port) (<= 1 port 65535))))
     (error 'fixture "invalid loopback schedule"))
@@ -260,6 +262,7 @@
   (define records
     (for/list ([arm arms]
                [index (in-naturals)])
+      (arm-start arm)
       (call-with-campaign-arm
        root
        arm
@@ -290,8 +293,26 @@
                  (error 'fixture "unscheduled worker or attempt"))
                (set! expected n))
              (define assemblies '())
+             ;; The agent may convert dispatch exceptions to an infrastructure
+             ;; record. Do not lose the original local failure to a later
+             ;; reconciliation error or run the sibling after a failed settlement.
+             ;; Admission rejections and genuine transport use the existing
+             ;; authoritative row/rejection policies below.
+             (define local-failure #f)
+             (define (checked-dispatch purpose bound cap source #:stream-endpoint [peer #f])
+               (with-handlers
+                   ([exn:fail?
+                     (lambda (e)
+                       (when (and (not (current-monetary-accounting?))
+                                  (not local-failure)
+                                  (or (memq (campaign-failure-site e) '(settlement post-settlement))
+                                      (and (equal? (transport-diagnostic-origin e) "campaign-local")
+                                           (not (exn:fail:q-timeout? e)))))
+                         (set! local-failure e))
+                       (raise e))])
+                 (dispatch purpose bound cap source #:stream-endpoint peer)))
              (define (make-producer observe)
-               (producer dispatch
+               (producer checked-dispatch
                          purpose
                          (lambda (req)
                            (set! assemblies (cons (assembly req) assemblies))
@@ -301,126 +322,144 @@
                          #:settings settings))
              (define (simulate-local-work phase)
                (define hook (current-campaign-local-delay-hook))
-               (when (procedure? hook) (hook phase)))
+               (when (procedure? hook)
+                 (hook phase)))
+             (define (run-local)
+               (at-campaign-site 'local-tools
+                                 (lambda ()
+                                   (parameterize ([current-campaign-execution-phase "local-tools"])
+                                     (simulate-local-work "local-tools")
+                                     (if arm-parameterize
+                                         (arm-parameterize arm
+                                                           (lambda () (run arm cfg make-producer)))
+                                         (run arm cfg make-producer))))))
              (define raw
-               (parameterize ([current-campaign-execution-phase "local-tools"])
-                 (simulate-local-work "local-tools")
-                 (if arm-parameterize
-                     (arm-parameterize arm (lambda () (run arm cfg make-producer)))
-                     (run arm cfg make-producer))))
+               (with-handlers ([exn:fail? (lambda (e) (raise (or local-failure e)))])
+                 (run-local)))
+             (when local-failure
+               (raise local-failure))
              ;; A rejection is observed before any physical send. The ledger
              ;; therefore contains only physical requests; the log contains
              ;; locally rejected assemblies.
              (define rejections (reverse (unbox admission-log)))
-             (define state (campaign-state root))
-             (define name (symbol->string arm))
              (define rows
-               (filter (lambda (r) (equal? name (hash-ref r 'arm))) (hash-ref state 'attempts)))
-             (when endpoint
-               (define totals (campaign-totals state name))
-               (define completed (hash-ref raw 'completed-streams 0))
-               (define ok?
-                 (and (<= 1 completed expected)
-                      (zero? (hash-ref totals 'unresolved))
-                      (for/and ([key '(observed-input observed-output)])
-                        (= (hash-ref totals key) (hash-ref raw key)))))
-               (unless ok?
-                 (define base-detail
-                   (hasheq 'expected
-                           expected
-                           'completed
-                           completed
-                           'unresolved
-                           (hash-ref totals 'unresolved)
-                           'physical-requests
-                           (hash-ref totals 'physical-requests)
-                           'settled-failures
-                           (hash-ref totals 'settled-failures)
-                           'unsettled
-                           (hash-ref totals 'unsettled)
-                           'observed-input
-                           (hash-ref totals 'observed-input)
-                           'observed-output
-                           (hash-ref totals 'observed-output)
-                           'reported-input
-                           (hash-ref raw 'observed-input #f)
-                           'reported-output
-                           (hash-ref raw 'observed-output #f)))
-                 ;; A timeout-interrupted attempt carries allowlisted typed
-                 ;; diagnostics; surface them on reconciliation failure too.
-                 (define detail
-                   (for/fold ([d base-detail])
-                             ([row (in-list rows)])
-                     (for/fold ([acc d])
-                               ([k (in-list '(timeout-clock timeout-phase
-                                             timeout-measured-ms timeout-ceiling-ms))])
-                       (if (hash-has-key? row k)
-                           (hash-set acc k (hash-ref row k))
-                           acc))))
-                 (raise-controlled! 'adapter-reconciliation
-                                    "adapter reconciliation failed"
-                                    detail))
-               ;; Rows are physical requests: completed streams plus settled
-               ;; failures. Locally rejected assemblies are not rows.
-               (set! expected (+ completed (hash-ref totals 'settled-failures 0)))
-               ;; Strict reconciliation: every assembled request is exactly
-               ;; one of a completed stream, a settled physical failure, or a
-               ;; local admission rejection. Nothing may disappear silently.
-               (unless (= (length assemblies)
-                          (+ completed (hash-ref totals 'settled-failures 0) (length rejections)))
-                 (error 'fixture "assembly coverage")))
-             ;; Simulated runs have no completed-stream evidence and keep the
-             ;; scheduled-request coverage check.
-             (unless (or endpoint (= (length assemblies) expected))
-               (error 'fixture "assembly coverage"))
-             (define record
-               (hash-set* raw
-                          'assemblies
-                          (reverse assemblies)
-                          'local-rejections
-                          rejections
-                          'physical-sends
-                          expected
-                          'admission-outcome
-                          (if (pair? rejections) "budget-exhaustion" "complete")))
-             (define result (hash-set* record 'arm (symbol->string arm) 'requests rows))
-             ;; v1.03.11 W16: every acceptance predicate has an individually
-             ;; identifiable, bounded, redacted diagnostic. Legitimate model
-             ;; mistakes and permission refusals are recorded observations;
-             ;; protocol defects remain typed, fail-closed exceptions.
-             (define economy (hash-ref result 'economy))
-             (define outcome-classes
-               (map (lambda (v)
-                      (if (symbol? v)
-                          v
-                          (string->symbol (format "~a" v))))
-                    (hash-ref economy 'tool-outcome-classes '())))
-             (define bytes (bytes-length (jsexpr->bytes (jsonable result))))
-             (define diag
-               (parameterize ([current-campaign-execution-phase "verification"])
-                 (simulate-local-work "verification")
-                 (classify-evidence-diagnostic #:expected-rows expected
-                                               #:rows rows
-                                               #:economy economy
-                                               #:result-bytes bytes
-                                               #:tool-outcomes outcome-classes)))
-             (define result*
-               (hash-set* result
-                          'evidence-diagnostic
-                          (jsonable (or diag (hasheq 'code 'clean 'detail (hasheq))))
-                          'operation-stages
-                          (jsonable (tool-outcome-summary outcome-classes))
-                          'evidence-bytes
-                          bytes))
-             (when (and diag (evidence-defect-code? (hash-ref diag 'code)))
-               (raise-controlled! (hash-ref diag 'code)
-                                  "evidence acceptance predicate failed"
-                                  (hash-set* (hash-ref diag 'detail)
-                                             'diagnostic-class
-                                             (symbol->string (hash-ref diag 'code))
-                                             'phase
-                                             "run")))
-             result*))))))
+               (at-campaign-site
+                'reconciliation
+                (lambda ()
+                  (define state (campaign-state root))
+                  (define name (symbol->string arm))
+                  (define rows
+                    (filter (lambda (r) (equal? name (hash-ref r 'arm))) (hash-ref state 'attempts)))
+                  (when endpoint
+                    (define totals (campaign-totals state name))
+                    (define completed (hash-ref raw 'completed-streams 0))
+                    (define ok?
+                      (and (<= 1 completed expected)
+                           (zero? (hash-ref totals 'unresolved))
+                           (for/and ([key '(observed-input observed-output)])
+                             (= (hash-ref totals key) (hash-ref raw key)))))
+                    (unless ok?
+                      (define base-detail
+                        (hasheq 'expected
+                                expected
+                                'completed
+                                completed
+                                'unresolved
+                                (hash-ref totals 'unresolved)
+                                'physical-requests
+                                (hash-ref totals 'physical-requests)
+                                'settled-failures
+                                (hash-ref totals 'settled-failures)
+                                'unsettled
+                                (hash-ref totals 'unsettled)
+                                'observed-input
+                                (hash-ref totals 'observed-input)
+                                'observed-output
+                                (hash-ref totals 'observed-output)
+                                'reported-input
+                                (hash-ref raw 'observed-input #f)
+                                'reported-output
+                                (hash-ref raw 'observed-output #f)))
+                      ;; A timeout-interrupted attempt carries allowlisted typed
+                      ;; diagnostics; surface them on reconciliation failure too.
+                      (define detail
+                        (for/fold ([d base-detail]) ([row (in-list rows)])
+                          (for/fold ([acc d])
+                                    ([k (in-list '(timeout-clock timeout-phase
+                                                                 timeout-measured-ms
+                                                                 timeout-ceiling-ms))])
+                            (if (hash-has-key? row k)
+                                (hash-set acc k (hash-ref row k))
+                                acc))))
+                      (raise-controlled! 'adapter-reconciliation
+                                         "adapter reconciliation failed"
+                                         detail))
+                    ;; Rows are physical requests: completed streams plus settled
+                    ;; failures. Locally rejected assemblies are not rows.
+                    (set! expected (+ completed (hash-ref totals 'settled-failures 0)))
+                    ;; Strict reconciliation: every assembled request is exactly
+                    ;; one of a completed stream, a settled physical failure, or a
+                    ;; local admission rejection. Nothing may disappear silently.
+                    (unless (=
+                             (length assemblies)
+                             (+ completed (hash-ref totals 'settled-failures 0) (length rejections)))
+                      (raise-controlled! 'assembly-coverage "assembly coverage" (hasheq))))
+                  ;; Simulated runs have no completed-stream evidence and keep the
+                  ;; scheduled-request coverage check.
+                  (unless (or endpoint (= (length assemblies) expected))
+                    (raise-controlled! 'assembly-coverage "assembly coverage" (hasheq)))
+                  rows)))
+             (at-campaign-site
+              'evidence-validation
+              (lambda ()
+                (define record
+                  (hash-set* raw
+                             'assemblies
+                             (reverse assemblies)
+                             'local-rejections
+                             rejections
+                             'physical-sends
+                             expected
+                             'admission-outcome
+                             (if (pair? rejections) "budget-exhaustion" "complete")))
+                (define result (hash-set* record 'arm (symbol->string arm) 'requests rows))
+                ;; v1.03.11 W16: every acceptance predicate has an individually
+                ;; identifiable, bounded, redacted diagnostic. Legitimate model
+                ;; mistakes and permission refusals are recorded observations;
+                ;; protocol defects remain typed, fail-closed exceptions.
+                (define economy (hash-ref result 'economy))
+                (define outcome-classes
+                  (map (lambda (v)
+                         (if (symbol? v)
+                             v
+                             (string->symbol (format "~a" v))))
+                       (hash-ref economy 'tool-outcome-classes '())))
+                (define bytes (bytes-length (jsexpr->bytes (jsonable result))))
+                (define diag
+                  (parameterize ([current-campaign-execution-phase "verification"])
+                    (simulate-local-work "verification")
+                    (classify-evidence-diagnostic #:expected-rows expected
+                                                  #:rows rows
+                                                  #:economy economy
+                                                  #:result-bytes bytes
+                                                  #:tool-outcomes outcome-classes)))
+                (define result*
+                  (hash-set* result
+                             'evidence-diagnostic
+                             (jsonable (or diag (hasheq 'code 'clean 'detail (hasheq))))
+                             'operation-stages
+                             (jsonable (tool-outcome-summary outcome-classes))
+                             'evidence-bytes
+                             bytes))
+                (when (and diag (evidence-defect-code? (hash-ref diag 'code)))
+                  (raise-controlled! (hash-ref diag 'code)
+                                     "evidence acceptance predicate failed"
+                                     (hash-set* (hash-ref diag 'detail)
+                                                'diagnostic-class
+                                                (symbol->string (hash-ref diag 'code))
+                                                'phase
+                                                "run")))
+                result*))))))))
   (hasheq 'version
           2
           'evidence-class

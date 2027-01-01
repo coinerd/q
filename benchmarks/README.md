@@ -86,6 +86,16 @@ Each task gets a tailored mock response that produces plausible output for its c
 - Results are deterministic and reproducible
 - No network calls or API costs
 
+### Reading subscription campaign evidence
+
+For the controlled subscription driver, `campaign.json` is the authoritative sealed ledger. A `quota-only?` state disables pricing even on later reads. Count the physical `attempts` once. Each settled row includes a `settlement-checkpoint` with the arm's request count, measured input/output and model milliseconds through that row. `status: failed` is not measured usage: keep the reservation encumbered. Do not sum these cumulative snapshots or count copies in failure reports as more sends. A checkpoint is neither an oracle result nor permission to resume.
+
+A local size rejection identifies the `governing-bound`: `cumulative` if the body and reserved output would exceed the campaign allowance, even on a tie, otherwise `per-run`. A positive token balance does not prove that the request fits. The driver stops on cumulative exhaustion, mixed failures, provider refusals and unknown response categories. Only an isolated per-run rejection or a single eligible transient failure can pass the remaining safety checks.
+
+A failure report separates the original `failure.detail.failure-site` from the policy classification and the arm phase. A known site identifies an operation, not necessarily a specific cause; `unknown` is preferable to guessing from an error message. The two failure outputs are best effort. A missing output never turns an interrupted arm into a completed one.
+
+Run `raco test tests/test-v10317-*.rkt` from the checkout root for the offline pricing traps, fault injections and ten-request replay. The replay uses synthetic content, actual loopback serialization and a virtual clock. It does not reconstruct the historical tool sequence or establish a treatment effect.
+
 ## Adding New Benchmark Tasks
 
 1. Add a `benchmark-task` entry in `tasks.rkt`:
