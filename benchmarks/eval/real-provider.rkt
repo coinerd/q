@@ -484,10 +484,12 @@
 ;; A ceiling breach must be visible even when the production loop swallows
 ;; the provider exception and returns a normal-looking result.
 (define (preflight! st cfg)
-  (with-handlers ([exn:fail:controlled-run? (lambda (e)
-                                              (remember-controlled! e)
-                                              (set-box! (usage-state-failure-box st) e)
-                                              (raise e))])
+  (define (stop! e)
+    (remember-controlled! e)
+    (set-box! (usage-state-failure-box st) e)
+    (raise e))
+  (with-handlers ([exn:fail:controlled-run? stop!]
+                  [exn:fail:q-timeout? stop!])
     (check-budget! st cfg)))
 
 (define (mark-infra! st e)
@@ -1137,4 +1139,10 @@
                                (with-handlers ([exn:fail? void])
                                  (cleanup!))
                                (raise primary))])
-    (at-campaign-site 'evidence-assembly assemble)))
+    (define result (at-campaign-site 'evidence-assembly assemble))
+    ;; A converted loop result may reconcile perfectly against earlier
+    ;; completed streams. A typed deadline still forbids terminal success.
+    (define primary (and (current-record-failure) (unbox (current-record-failure))))
+    (when (exn:fail:q-timeout? primary)
+      (raise primary))
+    result))

@@ -12,6 +12,7 @@
          racket/file
          rackunit
          "helpers/v10311-loopback.rkt"
+         (only-in "../benchmarks/eval/campaign-sites.rkt" current-record-failure)
          racket/runtime-path
          (only-in "../llm/model.rkt" make-model-response make-model-request)
          (only-in "../llm/provider.rkt" provider-send make-provider)
@@ -572,9 +573,11 @@
   (define producer
     (parameterize ([current-monetary-accounting? #f])
       (make-controlled-provider-factory cfg (lambda (_s _p _ss) impl))))
-  (define-values (wrapped _accounts _perm) (producer 'spec 'project 'sessions))
+  (define-values (wrapped accounts _perm) (producer 'spec 'project 'sessions))
+  (define primary (box #f))
   (define e
-    (parameterize ([current-typed-timeout? #t]
+    (parameterize ([current-record-failure primary]
+                   [current-typed-timeout? #t]
                    [current-campaign-provider-model-limit-ms 800])
       (with-handlers ([exn:fail:q-timeout? values]
                       [exn:fail? values])
@@ -586,7 +589,9 @@
   (check-true (exn:fail:q-timeout? e))
   (check-equal? (q-timeout-clock e) "per-run-model")
   (check-equal? (q-timeout-ceiling-ms e) 800)
-  (check-true (>= (q-timeout-measured-ms e) 800)))
+  (check-true (>= (q-timeout-measured-ms e) 800))
+  (check-eq? (unbox primary) e)
+  (check-eq? ((hash-ref accounts 'failure)) e))
 
 (test-case "v2 non-budget provider timeout error is not fabricated as a typed budget timeout"
   (set-box! clock 0)

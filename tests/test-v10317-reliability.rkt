@@ -17,13 +17,15 @@
          "../benchmarks/eval/v10311-driver.rkt"
          (only-in "../benchmarks/eval/real-provider.rkt"
                   exn:fail:controlled-run
+                  current-campaign-provider-model-limit-ms
                   current-monetary-accounting?)
          (submod "../benchmarks/eval/real-provider.rkt" test-support)
          (only-in "../benchmarks/eval/campaign-sites.rkt" current-record-failure)
          (submod "../benchmarks/eval/campaign-sites.rkt" test-support)
          (only-in "../benchmarks/eval/campaign-timing.rkt"
                   current-campaign-local-delay-hook
-                  exn:fail:q-timeout)
+                  exn:fail:q-timeout
+                  [exn:fail:q-timeout? timeout?])
          (only-in "../benchmarks/eval/campaign-accounting.rkt"
                   campaign-state
                   transport-failure-stage
@@ -38,6 +40,7 @@
 (define (save p data)
   (call-with-output-file p (lambda (out) (write-json data out))))
 (define private "sensitive-accounting-payload")
+
 (define (inject!)
   (error 'fixture private))
 (define (detail report)
@@ -125,6 +128,48 @@
        (inspect outcome report root)
        (check-equal? invoked 0)))
    (lambda () (delete-directory/files d))))
+
+(test-case "successful physical rows cannot turn a captured timeout into a completed arm"
+  (define timeout
+    (exn:fail:q-timeout private
+                        (current-continuation-marks)
+                        "per-run-model"
+                        "local-tools"
+                        60000
+                        60000))
+  (exercise (lambda (site)
+              (when (eq? site 'evidence-assembly)
+                (box-cas! (current-record-failure) #f timeout))
+              (when (eq? site 'terminal-persistence)
+                (inject!)))
+            (lambda (e report root)
+              (check-eq? e timeout)
+              (check-false (hash-has-key? (hash-ref report 'context) 'secondary-site))
+              (define state (campaign-state root))
+              (check-equal? (hash-ref state 'phase) "B")
+              (check-true (pair? (hash-ref state 'attempts))))))
+
+(test-case "a typed preflight stop survives mission conversion and secondary evidence failure"
+  (for ([secondary? '(#f #t)])
+    (define captured #f)
+    (exercise (lambda (site)
+                (case site
+                  [(local-tools) (current-campaign-provider-model-limit-ms 0)]
+                  [(evidence-assembly)
+                   (set! captured (unbox (current-record-failure)))
+                   (when secondary?
+                     (inject!))]))
+              (lambda (e report root)
+                (check-true (timeout? e))
+                (check-eq? e captured)
+                (check-equal? (hash-ref (detail report) 'timeout-clock) "per-run-model")
+                (check-equal? (hash-ref (detail report) 'continuation) "stop")
+                (when secondary?
+                  (check-equal? (hash-ref (hash-ref report 'context) 'secondary-site)
+                                "evidence-assembly"))
+                (define s (campaign-state root))
+                (check-equal? (hash-ref s 'phase) "B")
+                (check-equal? (hash-ref s 'attempts) '())))))
 
 (test-case "unknown provider HTTP status is not a transient server failure"
   (for ([status '(500 599 600 999)])
