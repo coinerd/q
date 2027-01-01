@@ -322,7 +322,7 @@
       [(= status 429) "http-rate-limit"]
       [(= status 413) "http-context-too-large"]
       [(= status 400) "http-bad-request"]
-      [(and (integer? status) (>= status 500)) "http-server"]
+      [(and (exact-integer? status) (<= 500 status 599)) "http-server"]
       [else "http-other"]))
   (define (category-stage category)
     (case category
@@ -1118,6 +1118,15 @@
                     'budget-exhaustion
                     'campaign-admission))
             (error 'campaign "unexpected outbound request")))
+      ;; The sibling may assemble a smaller body that fits the residual.
+      ;; A cumulative rejection is terminal even then. Preserve independent
+      ;; size evidence above, but never issue another permit or reservation.
+      (when (for/or ([r (in-list (campaign-admission-rejections preview))])
+              (equal? (hash-ref r 'governing-bound #f) "cumulative"))
+        (raise (exn:fail:q-local-protocol "cumulative admission exhausted"
+                                          (current-continuation-marks)
+                                          'budget-exhaustion
+                                          'campaign-local)))
       (set! outbound-id id)
       (define permit-hook (current-campaign-permit-hook))
       (when (procedure? permit-hook)

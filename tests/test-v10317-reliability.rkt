@@ -11,6 +11,7 @@
 
 (require rackunit
          json
+         (only-in "../llm/provider-errors.rkt" provider-error)
          "helpers/v10311-loopback.rkt"
          (only-in "../util/json/checksum.rkt" sha256-file)
          "../benchmarks/eval/v10311-driver.rkt"
@@ -24,6 +25,7 @@
                   exn:fail:q-timeout)
          (only-in "../benchmarks/eval/campaign-accounting.rkt"
                   campaign-state
+                  transport-failure-stage
                   campaign-totals
                   initialize-campaign!
                   call-with-campaign-arm
@@ -47,7 +49,8 @@
                   #:blocked? [blocked? #f]
                   #:usage [usage #f]
                   #:faults [faults (hasheq)]
-                  #:total [total 1760000])
+                  #:total [total 1760000]
+                  #:reverse? [reverse? #f])
   (define d (make-temporary-file "q-r17~a" 'directory))
   (define ws (build-path d "ws"))
   (define mp (build-path d "manifest.json"))
@@ -64,7 +67,16 @@
   (dynamic-wind
    void
    (lambda ()
-     (save mp (hash-set m 'ceilings ceilings))
+     (define runs (hash-ref m 'runs))
+     (save mp
+           (hash-set* m
+                      'ceilings
+                      ceilings
+                      'runs
+                      (if reverse?
+                          (for/list ([r runs])
+                            (hash-set r 'arm (if (equal? (hash-ref r 'arm) "ON") "OFF" "ON")))
+                          runs)))
      (call-with-output-file
       rp
       (lambda (o) (fprintf o "Decision: APPROVED\nManifest SHA-256: ~a\n" (sha256-file mp))))
@@ -112,6 +124,30 @@
        (inspect outcome report root)
        (check-equal? invoked 0)))
    (lambda () (delete-directory/files d))))
+
+(test-case "unknown provider HTTP status is not a transient server failure"
+  (for ([status '(500 599 600 999)])
+    (define e (provider-error "unavailable" (current-continuation-marks) (hasheq) 'server status))
+    (check-equal? (transport-failure-stage e) (if (< status 600) "http-server" "http-other"))))
+
+(test-case "B cumulative rejection blocks even a smaller T request before physical dispatch"
+  (define n 0)
+  (exercise (lambda (site)
+              (when (eq? site 'local-tools)
+                (set! n (add1 n))
+                (when (> n 2)
+                  (inject!))))
+            (lambda (e r root)
+              (define state (campaign-state root))
+              (define rejection (first (hash-ref state 'admission-rejections)))
+              (check-equal? (hash-ref rejection 'arm) "B")
+              (check-equal? (hash-ref rejection 'governing-bound) "cumulative")
+              (check-equal? (hash-ref (detail r) 'stop-reason) "cumulative-exhaustion")
+              (check-equal? (map (lambda (a) (hash-ref a 'arm)) (hash-ref state 'attempts)) '("B"))
+              (check-equal? (hash-ref (detail r) 'continuation) "stop"))
+            #:usage '((109000 50) (100 20))
+            #:total 125000
+            #:reverse? #t))
 
 (test-case "reject path-like and overlong workspace keys before creating any directories"
   (define m (load "fixtures/v10315-audit/MANIFEST.json"))
