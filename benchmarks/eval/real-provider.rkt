@@ -56,6 +56,8 @@
          (only-in "../../tools/scheduler-execution.rkt" current-committed-tool-observer)
          (only-in "../mission/runner.rkt" current-mission-retry)
          (only-in "coding.rkt" behavioral-coding-task)
+         (submod "coding.rkt" internal)
+         "campaign-sites.rkt"
          (only-in "../../runtime/context-assembly/completion-gate-telemetry.rkt"
                   completion-gate-evidence-from-events)
          (only-in "../../tools/permission-gate.rkt"
@@ -85,9 +87,7 @@
                   coding-task-budget
                   task-check-results
                   current-coding-price-table)
-         (only-in "campaign-timing.rkt"
-                  raise-campaign-timeout!
-                  current-campaign-execution-phase)
+         (only-in "campaign-timing.rkt" raise-campaign-timeout! current-campaign-execution-phase)
          (only-in "run.rkt" build-eval-meta))
 
 ;; v1.03.13 timing wave: timing_version 2 enables typed timeout diagnostics
@@ -285,11 +285,6 @@
     (raise-controlled! 'identity-incomplete "provider and model identity must be strings" #f))
   ident)
 
-;; Subscription-only campaigns disable monetary accounting entirely. In that
-;; mode no price table is bound and no cost is computed or reported; spend is
-;; therefore not a real ceiling. The default preserves legacy priced behavior.
-(define current-monetary-accounting? (make-parameter #t))
-
 ;; Ceilings must be explicit: a missing ceiling is a refusal, not an implicit
 ;; unbounded allowance. #f therefore does not satisfy this check unless spend
 ;; accounting has been explicitly disabled for a subscription-only campaign.
@@ -313,14 +308,13 @@
   (when (and ceiling (> value ceiling))
     (if (and (current-typed-timeout?)
              (memq kind '(per-run-model-time-ms cumulative-model-time-ms total-elapsed-ms)))
-        (raise-campaign-timeout!
-         (case kind
-           [(per-run-model-time-ms) "per-run-model"]
-           [(cumulative-model-time-ms) "cumulative-model"]
-           [else "campaign-elapsed"])
-         (current-campaign-execution-phase)
-         (if (integer? value) value 0)
-         (if (integer? ceiling) ceiling 0))
+        (raise-campaign-timeout! (case kind
+                                   [(per-run-model-time-ms) "per-run-model"]
+                                   [(cumulative-model-time-ms) "cumulative-model"]
+                                   [else "campaign-elapsed"])
+                                 (current-campaign-execution-phase)
+                                 (if (integer? value) value 0)
+                                 (if (integer? ceiling) ceiling 0))
         (raise-controlled! (string->symbol (format "ceiling-~a-exceeded" kind))
                            (format "~a ceiling exceeded: ~a > ~a" kind value ceiling)
                            (hasheq 'kind kind 'value value 'ceiling ceiling))))
@@ -363,7 +357,11 @@
 ;; Cost from the shared coding price-table pattern
 ;; ------------------------------------------------------------
 
+(module+ test-support
+  (provide current-pricing-observer))
+
 (define (compute-cost-usd model input-tokens output-tokens)
+  ((current-pricing-observer))
   (define table (current-coding-price-table))
   (define price (and table (hash-ref table model #f)))
   (and price
@@ -373,17 +371,23 @@
 ;; Provider wrapper: cumulative accounting + ceiling enforcement
 ;; ------------------------------------------------------------
 
-(struct usage-state (in-box out-box calls-box retries-box records-box start-box failure-box)
+(struct usage-state (in-box out-box calls-box retries-box records-box start-box failure-box monetary?)
   #:transparent)
 
-(define (make-usage-state)
+(define (make-usage-state monetary?)
   (usage-state (box 0)
                (box 0)
                (box 0)
                (box 0)
                (box '())
                (box (current-inexact-milliseconds))
-               (box #f)))
+               (box #f)
+               monetary?))
+
+;; The factory, provider and snapshot may outlive their parameterizations.
+;; A caller can disable pricing, but cannot re-enable it for a subscription.
+(define (price-usage? st)
+  (and (usage-state-monetary? st) (current-monetary-accounting?)))
 
 (define (usage-number usage keys)
   (let loop ([ks keys])
@@ -442,11 +446,10 @@
   ;; Actual cumulative provider-attempt duration, never wall time spent in
   ;; local tools, sandbox setup, verification or evidence collection.
   (define attempt-ms
-    (for/sum ([rec (in-list (unbox (usage-state-records-box st)))]
-              #:when (hash? rec))
-      (define w (hash-ref rec 'wait-ms 0))
-      (if (and (real? w) (not (negative? w))) w 0)))
-  (define spend (and (current-monetary-accounting?) (or (compute-cost-usd model in out) 0)))
+    (for/sum ([rec (in-list (unbox (usage-state-records-box st)))] #:when (hash? rec))
+             (define w (hash-ref rec 'wait-ms 0))
+             (if (and (real? w) (not (negative? w))) w 0)))
+  (define spend (and (price-usage? st) (or (compute-cost-usd model in out) 0)))
   (enforce-ceiling! 'input-tokens in (controlled-ceilings-input-tokens c))
   (enforce-ceiling! 'output-tokens out (controlled-ceilings-output-tokens c))
   (enforce-ceiling! 'provider-quota calls (controlled-ceilings-provider-quota c))
@@ -567,31 +570,35 @@
 ;; make-live-provider-producer. No impl is constructed here.
 (define (make-controlled-provider-factory cfg make-impl #:dirs-box [dirs-box (box #f)])
   (authorize-controlled-run! cfg)
+  (define factory-monetary? (current-monetary-accounting?))
   (lambda (spec project sessions)
+    (define monetary? (and factory-monetary? (current-monetary-accounting?)))
     (set-box! dirs-box (cons project sessions))
     (define impl (make-impl spec project sessions))
     (unless (provider? impl)
       (raise-controlled! 'bad-provider-impl "provider producer returned a non-provider" #f))
     (verify-provider-identity! impl cfg)
-    (define st (make-usage-state))
+    (define st (make-usage-state monetary?))
     (define model (controlled-identity-effective-model (controlled-config-identity cfg)))
     (define accounts
-      (hasheq
-       'call-records
-       (lambda () (reverse (unbox (usage-state-records-box st))))
-       'input-tokens
-       (lambda () (unbox (usage-state-in-box st)))
-       'output-tokens
-       (lambda () (unbox (usage-state-out-box st)))
-       'retries
-       (lambda () (unbox (usage-state-retries-box st)))
-       'spend-usd
-       (lambda ()
-         (compute-cost-usd model (unbox (usage-state-in-box st)) (unbox (usage-state-out-box st))))
-       'wall-ms
-       (lambda () (- (current-inexact-milliseconds) (unbox (usage-state-start-box st))))
-       'failure
-       (lambda () (unbox (usage-state-failure-box st)))))
+      (hasheq 'call-records
+              (lambda () (reverse (unbox (usage-state-records-box st))))
+              'input-tokens
+              (lambda () (unbox (usage-state-in-box st)))
+              'output-tokens
+              (lambda () (unbox (usage-state-out-box st)))
+              'retries
+              (lambda () (unbox (usage-state-retries-box st)))
+              'spend-usd
+              (lambda ()
+                (and (price-usage? st)
+                     (compute-cost-usd model
+                                       (unbox (usage-state-in-box st))
+                                       (unbox (usage-state-out-box st)))))
+              'wall-ms
+              (lambda () (- (current-inexact-milliseconds) (unbox (usage-state-start-box st))))
+              'failure
+              (lambda () (unbox (usage-state-failure-box st)))))
     (values (wrap-provider impl cfg st) accounts (make-controlled-permission-config cfg))))
 
 ;; Live producer seam: reuses the existing adapter factory and auth store.
@@ -725,7 +732,8 @@
           'total-output-tokens
           (for/sum ([r (in-list records)]) (hash-ref r 'provider-output-tokens 0))
           'total-cost-usd
-          (for/sum ([r (in-list records)]) (or (hash-ref r 'cost-usd) 0))
+          (and (current-monetary-accounting?)
+               (for/sum ([r (in-list records)]) (or (hash-ref r 'cost-usd) 0)))
           'all-verified?
           (andmap (lambda (r) (eq? (classify-terminal-outcome r) 'verified-completion)) records)))
 
@@ -902,7 +910,7 @@
   (define wall (hash-ref metrics 'wall-ms 0))
   (define in (provider-accounting-input-tokens accounts))
   (define out (provider-accounting-output-tokens accounts))
-  (define cost (compute-cost-usd model in out))
+  (define cost (and (current-monetary-accounting?) (compute-cost-usd model in out)))
   (define spec (coding-task-spec task))
   (define outcome
     (cond
@@ -1013,78 +1021,92 @@
                                               (when (< (length retries) 17)
                                                 (set! retries (cons r retries))))])
         (run-mission/checkout (coding-task-spec task) round #:keep-dirs? #t))))
-  (define infra-exn (unbox caught))
-  (define events (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
-  (define accounts
-    (if (pair? runtimes)
-        (hash-ref (unbox (car runtimes)) 'provider)
-        #f))
-  (define retries* (reverse retries))
-  (define outcomes (reverse (unbox tool-outcomes)))
-  (define outcome-summary (tool-outcome-summary outcomes))
-  (define ops (hash-ref (report '() retries*) 'operations))
-  (define scheduler-starts (length (started-tool-events events)))
-  (define checks
-    (cond
-      [(not (path? project)) '()]
-      [else
-       (define results (task-check-results task project))
-       (if (eq? (coding-task-id task) 'feature)
-           (let* ([first-op (and (pair? ops) (car ops))]
-                  [ok? (and first-op
-                            (equal? (hash-ref first-op 'tool) "read")
-                            (equal? (hash-ref first-op 'target) "app")
-                            (not (hash-ref first-op 'failed)))])
-             (cons (hasheq 'label 'read-first 'ok? ok? 'result (if ok? 'pass 'fail)) results))
-           results)]))
-  (define record
-    (build-controlled-record task
-                             round
-                             cfg
-                             (or metrics (blank-mission-metrics task round))
-                             project
-                             events
-                             (or accounts (hasheq))
-                             checks
-                             infra-exn))
-  ;; Cleanup mirrors run-mission's non-keep path now that checks are applied.
-  (for ([r (in-list runtimes)])
-    (with-handlers ([exn:fail? (lambda (_) (void))])
-      (close-session! (runtime-rt-session (hash-ref (unbox r) 'rt)))))
-  (when (path? project)
-    (remove-mission-dirs project sessions))
-  ;; Rebuild the record with the caller's repo dir in the manifest.
-  (define economy (report checks retries*))
-  (define gate-evidence (completion-gate-evidence-from-events events))
-  (hash-set* record
-             'completion-gate-telemetry
-             (hash-ref gate-evidence 'completion-gate-telemetry)
-             'completion-verification
-             (hash-ref gate-evidence 'completion-verification)
-             'completion-claim
-             (hash-ref gate-evidence 'completion-claim)
-             'manifest
-             (build-execution-manifest cfg #:repo-dir dir)
-             'economy
-             (hash-set* economy
-                        'correlated-completions
-                        (hash-ref record 'useful-progress)
-                        'bash-starts
-                        (hash-ref record 'verification-attempts)
-                        'excess-mutation-starts
-                        (hash-ref record 'abandoned-work)
-                        'reused-call-ids
-                        (hash-ref record 'repeated-ineffective-tool-calls)
-                        ;; Bounded redacted operation-stage evidence.
-                        'tool-outcome-classes
-                        (map symbol->string (take outcomes (min (length outcomes) 1024)))
-                        'tool-outcomes
-                        outcome-summary
-                        'scheduler-starts
-                        scheduler-starts
-                        'gate-exercised?
-                        (pair? checks)
-                        'complete
-                        (and (hash-ref economy 'complete)
-                             (pair? checks)
-                             (= (length ops) (length (started-tool-events events)))))))
+  ;; Even if verification or record construction fails, do not strand the
+  ;; disposable mission. A second cleanup fault must not mask that failure.
+  (define cleaned? #f)
+  (define (cleanup!)
+    (unless cleaned?
+      (set! cleaned? #t)
+      ;; Cleanup mirrors run-mission's non-keep path now that checks are applied.
+      (for ([r (in-list runtimes)])
+        (with-handlers ([exn:fail? (lambda (_) (void))])
+          (close-session! (runtime-rt-session (hash-ref (unbox r) 'rt)))))
+      (when (path? project)
+        (remove-mission-dirs project sessions))))
+  (define (assemble)
+    (define infra-exn (unbox caught))
+    (define events (append* (map (lambda (r) ((hash-ref (unbox r) 'entries))) runtimes)))
+    (define accounts
+      (if (pair? runtimes)
+          (hash-ref (unbox (car runtimes)) 'provider)
+          #f))
+    (define retries* (reverse retries))
+    (define outcomes (reverse (unbox tool-outcomes)))
+    (define outcome-summary (tool-outcome-summary outcomes))
+    (define ops (hash-ref (report '() retries*) 'operations))
+    (define scheduler-starts (length (started-tool-events events)))
+    (define checks
+      (cond
+        [(not (path? project)) '()]
+        [else
+         (define results
+           (at-campaign-site 'verification (lambda () (task-check-results task project))))
+         (if (eq? (coding-task-id task) 'feature)
+             (let* ([first-op (and (pair? ops) (car ops))]
+                    [ok? (and first-op
+                              (equal? (hash-ref first-op 'tool) "read")
+                              (equal? (hash-ref first-op 'target) "app")
+                              (not (hash-ref first-op 'failed)))])
+               (cons (hasheq 'label 'read-first 'ok? ok? 'result (if ok? 'pass 'fail)) results))
+             results)]))
+    (define record
+      (build-controlled-record task
+                               round
+                               cfg
+                               (or metrics (blank-mission-metrics task round))
+                               project
+                               events
+                               (or accounts (hasheq))
+                               checks
+                               infra-exn))
+    (cleanup!)
+    ;; Rebuild the record with the caller's repo dir in the manifest.
+    (define economy (report checks retries*))
+    (define gate-evidence (completion-gate-evidence-from-events events))
+    (hash-set* record
+               'completion-gate-telemetry
+               (hash-ref gate-evidence 'completion-gate-telemetry)
+               'completion-verification
+               (hash-ref gate-evidence 'completion-verification)
+               'completion-claim
+               (hash-ref gate-evidence 'completion-claim)
+               'manifest
+               (build-execution-manifest cfg #:repo-dir dir)
+               'economy
+               (hash-set* economy
+                          'correlated-completions
+                          (hash-ref record 'useful-progress)
+                          'bash-starts
+                          (hash-ref record 'verification-attempts)
+                          'excess-mutation-starts
+                          (hash-ref record 'abandoned-work)
+                          'reused-call-ids
+                          (hash-ref record 'repeated-ineffective-tool-calls)
+                          ;; Bounded redacted operation-stage evidence.
+                          'tool-outcome-classes
+                          (map symbol->string (take outcomes (min (length outcomes) 1024)))
+                          'tool-outcomes
+                          outcome-summary
+                          'scheduler-starts
+                          scheduler-starts
+                          'gate-exercised?
+                          (pair? checks)
+                          'complete
+                          (and (hash-ref economy 'complete)
+                               (pair? checks)
+                               (= (length ops) (length (started-tool-events events)))))))
+  (with-handlers ([exn:fail? (lambda (primary)
+                               (with-handlers ([exn:fail? void])
+                                 (cleanup!))
+                               (raise primary))])
+    (at-campaign-site 'evidence-assembly assemble)))

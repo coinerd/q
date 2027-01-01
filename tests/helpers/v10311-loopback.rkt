@@ -13,6 +13,7 @@
          racket/port
          racket/string
          racket/tcp
+         (only-in "../../benchmarks/eval/campaign-accounting.rkt" current-campaign-permit-hook)
          (only-in "../../benchmarks/mission/missions.rkt" mission-spec-script)
          (only-in "../../benchmarks/eval/coding.rkt" lookup-coding-task coding-task-spec))
 
@@ -232,19 +233,19 @@
                     (loop (add1 i) (sub1 depth) #f #f))]
                [else (loop (add1 i) depth #f #f)])])))))
 
-(define (write-response out rid body-bytes
+(define (write-response out
+                        rid
+                        body-bytes
                         #:status [status "200 OK"]
                         #:extra-headers [extra-headers '()])
-  (display
-   (format
-    (string-append "HTTP/1.1 ~a\r\nContent-Type: text/event-stream\r\n"
-                   "Cache-Control: no-cache\r\nX-Request-Id: ~a\r\n"
-                   "Content-Length: ~a\r\nConnection: close\r\n~a\r\n")
-    status
-    rid
-    (bytes-length body-bytes)
-    (apply string-append (map (lambda (h) (format "~a\r\n" h)) extra-headers)))
-   out)
+  (display (format (string-append "HTTP/1.1 ~a\r\nContent-Type: text/event-stream\r\n"
+                                  "Cache-Control: no-cache\r\nX-Request-Id: ~a\r\n"
+                                  "Content-Length: ~a\r\nConnection: close\r\n~a\r\n")
+                   status
+                   rid
+                   (bytes-length body-bytes)
+                   (apply string-append (map (lambda (h) (format "~a\r\n" h)) extra-headers)))
+           out)
   (write-bytes body-bytes out)
   (flush-output out))
 
@@ -270,8 +271,10 @@
                        stream-mode
                        [usage-sequence #f]
                        [wire-log-box #f]
-                       [delay-ms 0])
-  (when (positive? delay-ms) (sleep (/ delay-ms 1000.0)))
+                       [delay-ms 0]
+                       [reply-at #f])
+  (when (positive? delay-ms)
+    (sleep (/ delay-ms 1000.0)))
   (define-values (body-bytes body) (read-request in))
   (when (box? wire-log-box)
     (define tools (hash-ref body 'tools '()))
@@ -298,16 +301,23 @@
                     (unbox wire-log-box))))
   (define rid (take-request-id! id-box))
   (set-box! count-box (add1 (unbox count-box)))
-  (define key (task-key body))
-  (define turns (task-turns key))
-  (define idx (hash-ref state key 0))
-  (define turn (list-ref turns (modulo idx (length turns))))
+  ;; A scripted reply supplies both the turn and the native usage object,
+  ;; including optional reasoning details. Do not seed the default project.
+  (define-values (turn native-usage next-state)
+    (cond
+      [reply-at
+       (define-values (turn usage) (reply-at request-number))
+       (values turn usage state)]
+      [else
+       (define key (task-key body))
+       (define turns (task-turns key))
+       (define idx (hash-ref state key 0))
+       (values (list-ref turns (modulo idx (length turns))) #f (hash-set state key (add1 idx)))]))
   (define fault (hash-ref faults request-number #f))
   (define effective-mode
     (if (memq fault '(malformed-batch conflict-batch incomplete-batch unbounded-batch))
         fault
         stream-mode))
-  (define next-state (hash-set state key (add1 idx)))
   ;; W14: optional deterministic usage sequence reproduces r7's growing
   ;; input-token history offline without any credential or remote peer.
   (define usage
@@ -322,7 +332,7 @@
                   (car pair)
                   'outputTokens
                   (cadr pair)))
-        (default-usage turn)))
+        (or native-usage (default-usage turn))))
   (define frames
     (append (map sse-frame
                  (append (tool-call-frames turn rid #:stream-mode effective-mode)
@@ -337,8 +347,11 @@
     [(eq? fault 'http-429)
      (write-response out
                      rid
-                     (jsexpr->bytes (hasheq 'error (hasheq 'code "concurrency_limit_exceeded"
-                                                         'message "raw provider text must never be retained")))
+                     (jsexpr->bytes (hasheq 'error
+                                            (hasheq 'code
+                                                    "concurrency_limit_exceeded"
+                                                    'message
+                                                    "raw provider text must never be retained")))
                      #:status "429 Too Many Requests"
                      #:extra-headers '("Retry-After: 17" "x-ratelimit-remaining: 0"))]
     [(eq? fault 'http-429-missing-metadata)
@@ -392,7 +405,8 @@
                                    #:stream-mode [stream-mode 'indexed]
                                    #:usage-sequence [usage-sequence #f]
                                    #:wire-log-box [wire-log-box #f]
-                                   #:per-request-delay-ms [delay-ms 0])
+                                   #:per-request-delay-ms [delay-ms 0]
+                                   #:reply-at [reply-at #f])
   (define listener (tcp-listen 0 16 #t "127.0.0.1"))
   (define port
     (call-with-values (lambda () (tcp-addresses listener #t))
@@ -419,12 +433,22 @@
                                              stream-mode
                                              usage-sequence
                                              wire-log-box
-                                             delay-ms))
+                                             delay-ms
+                                             reply-at))
                     (close-output-port out)
                     (close-input-port in))
                   (loop))))))
   (dynamic-wind void
-                (lambda () (proc endpoint))
+                (lambda ()
+                  ;; The permit precedes the HTTP send. Even a rehearsal that
+                  ;; installs no observer should echo the actual request id,
+                  ;; not stall for a synthetic fallback id on every request.
+                  (define (capture id)
+                    (set-box! id-box (list id)))
+                  (parameterize ([current-campaign-permit-hook (or (current-campaign-permit-hook)
+                                                                   (and (null? (unbox id-box))
+                                                                        capture))])
+                    (proc endpoint)))
                 (lambda ()
                   (set-box! stop #t)
                   (with-handlers ([exn? void])

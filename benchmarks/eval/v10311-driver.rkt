@@ -9,6 +9,8 @@
 ;; existing campaign infrastructure. No new platform or verifier is introduced.
 
 (require json
+         "campaign-sites.rkt"
+         (only-in "campaign-timing.rkt" TIMEOUT-CLOCKS TIMEOUT-PHASES)
          racket/file
          racket/list
          racket/path
@@ -35,7 +37,7 @@
          (only-in "campaign-accounting.rkt"
                   initialize-campaign!
                   campaign-state
-                  campaign-totals
+                  [campaign-totals ledger-totals]
                   campaign-admission-rejections
                   current-live-authorization
                   current-campaign-limits
@@ -92,6 +94,12 @@
 ;; the condensed offline record, so the live path failed before the first send.
 ;; Derive the required fields from the same ledger the harness uses for its
 ;; cumulative checks; the live path binds them into every arm record.
+(define (campaign-totals state [arm #f])
+  ;; Exported quota helpers also read older sealed states without a policy
+  ;; stamp, sometimes outside the dynamic extent of a campaign.
+  (parameterize ([current-monetary-accounting? #f])
+    (ledger-totals state arm)))
+
 (define (live-reconciliation-extras root ledger-arm)
   (define totals (campaign-totals (campaign-state root) (symbol->string ledger-arm)))
   (hasheq 'physical-requests
@@ -324,8 +332,8 @@
     (unless (and (= (length (remove-duplicates (map (lambda (r) (hash-ref r 'workload)) group))) 1)
                  (= (length (remove-duplicates (map (lambda (r) (hash-ref r 'replicate)) group))) 1))
       (fail 'schedule "each v2 pair must match exact workload and replicate" k))
-    (set! pair-groups (cons (cons k (sort group < #:key (lambda (r) (hash-ref r 'seq))))
-                            pair-groups)))
+    (set! pair-groups
+          (cons (cons k (sort group < #:key (lambda (r) (hash-ref r 'seq)))) pair-groups)))
   (define pairs-in-order (reverse pair-groups))
   ;; Exact (workload, replicate) pairing: one pair per cell, contiguous
   ;; replicates 1..k for every declared workload, uniform k.
@@ -337,27 +345,29 @@
     (fail 'schedule "duplicate v2 workload/replicate cell"))
   (unless (equal? (sort (remove-duplicates (map car cells)) string<?) (sort workload-names string<?))
     (fail 'schedule "v2 schedule must cover every declared workload"))
-  (define counts (remove-duplicates (for/list ([w (in-list workload-names)])
-                                      (length (filter (lambda (c) (equal? (car c) w)) cells)))))
+  (define counts
+    (remove-duplicates (for/list ([w (in-list workload-names)])
+                         (length (filter (lambda (c) (equal? (car c) w)) cells)))))
   (unless (= (length counts) 1)
     (fail 'schedule "v2 workloads must have equal replicate counts"))
   (define k (first counts))
   (for ([w (in-list workload-names)])
-    (unless (equal? (sort (for/list ([c (in-list cells)] #:when (equal? (car c) w)) (cdr c)) <)
+    (unless (equal? (sort (for/list ([c (in-list cells)]
+                                     #:when (equal? (car c) w))
+                            (cdr c))
+                          <)
                     (range 1 (add1 k)))
       (fail 'schedule "v2 replicates must be contiguous from 1" w)))
   ;; Counterbalance globally and within each workload.
-  (define (first-arm p) (hash-ref (first (cdr p)) 'arm))
+  (define (first-arm p)
+    (hash-ref (first (cdr p)) 'arm))
   (define (counterbalanced? ps)
     (= (length (filter (lambda (p) (equal? (first-arm p) "ON")) ps))
        (length (filter (lambda (p) (equal? (first-arm p) "OFF")) ps))))
   (unless (counterbalanced? pairs-in-order)
     (fail 'schedule "v2 schedule must be counterbalanced"))
   (for ([w (in-list workload-names)])
-    (define wp
-      (filter (lambda (p)
-                (equal? (hash-ref (first (cdr p)) 'workload) w))
-              pairs-in-order))
+    (define wp (filter (lambda (p) (equal? (hash-ref (first (cdr p)) 'workload) w)) pairs-in-order))
     (unless (counterbalanced? wp)
       (fail 'schedule "v2 schedule must be counterbalanced within each workload" w)))
   runs)
@@ -397,16 +407,17 @@
                    [current-conclusively-unavailable-tools unavailable]
                    [current-provider-tool-surface-log arm-log])
       (begin0 (thunk)
-        (set-box!
-         surface-log
-         (append
-          (unbox surface-log)
-          (map
-           (lambda (e)
-             (hash-set* e 'arm (symbol->string arm)
-                          'treatment-arm (hash-ref scheduled-entry 'arm)
-                          'workload workload))
-           (reverse (unbox arm-log)))))))))
+        (set-box! surface-log
+                  (append (unbox surface-log)
+                          (map (lambda (e)
+                                 (hash-set* e
+                                            'arm
+                                            (symbol->string arm)
+                                            'treatment-arm
+                                            (hash-ref scheduled-entry 'arm)
+                                            'workload
+                                            workload))
+                               (reverse (unbox arm-log)))))))))
 
 (define (validate-authorization! auth manifest manifest-sha review-path)
   (require-hash! auth "authorization")
@@ -474,7 +485,10 @@
           'timeout
           60))
 
-(define (v10311-manifest-limits ceilings prior-states started started-ms
+(define (v10311-manifest-limits ceilings
+                                prior-states
+                                started
+                                started-ms
                                 #:timing-version [timing-version 1])
   ;; `started` is the authorization wall clock. All deadline arithmetic and
   ;; campaign enforcement use one monotonic domain.
@@ -555,10 +569,9 @@
   ;; model budget is enforced via current-campaign-provider-model-limit-ms.
   (define wall-ms
     (or (and ceilings
-             (hash-ref ceilings (if (= timing-version 2)
-                                    'per_arm_execution_deadline_ms
-                                    'per_run_model_time_ms)
-                        #f))
+             (hash-ref ceilings
+                       (if (= timing-version 2) 'per_arm_execution_deadline_ms 'per_run_model_time_ms)
+                       #f))
         60000))
   (make-controlled-config
    #:authorized? #t
@@ -661,48 +674,33 @@
 
 ;; Durable, secret-free failure evidence. Only allowlisted detail keys and a
 ;; classified refusal code are exported; free-form messages never reach disk.
-(define failure-detail-keys
-  '(expected completed
-             unresolved
-             physical-requests
-             settled-failures
-             unsettled
-             observed-input
-             observed-output
-             reported-input
-             reported-output
-             kind
-             value
-             ceiling
-             field
-             stage
-             diagnostic-class
-             diagnostic-origin
-             pair
-             workload
-             ledger-arms
-             phase
-             stop-reason
-             continuation
-             http-status
-             provider-error-code
-             rate-limit-category
-             retry-after-ms
-             x-ratelimit-limit
-             x-ratelimit-remaining
-             x-ratelimit-reset
-             metadata-status
-             timeout-clock
-             timeout-phase
-             timeout-measured-ms
-             timeout-ceiling-ms))
-
+;; Detail is not an envelope we can trust. Keep only bounded numeric
+;; observations and enumerated clocks. In particular it need not be a hash,
+;; immutable, or JSON-serializable. Never copy a claimed stage or payload.
 (define (sanitize-controlled-detail detail)
-  (if (hash? detail)
-      (for/hasheq ([(k v) (in-hash detail)]
-                   #:when (memq k failure-detail-keys))
-        (values k (jsonable v)))
-      (hasheq)))
+  (for/hasheq ([(k v) (in-hash (if (hash? detail)
+                                   detail
+                                   (hasheq)))]
+               #:when (case k
+                        [(timeout-clock) (member v TIMEOUT-CLOCKS)]
+                        [(timeout-phase) (member v TIMEOUT-PHASES)]
+                        [(expected completed
+                                   unresolved
+                                   physical-requests
+                                   settled-failures
+                                   unsettled
+                                   observed-input
+                                   observed-output
+                                   reported-input
+                                   reported-output
+                                   value
+                                   ceiling
+                                   local-rejections
+                                   timeout-measured-ms
+                                   timeout-ceiling-ms)
+                         (or (not v) (and (exact-nonnegative-integer? v) (< v (expt 2 53))))]
+                        [else #f]))
+    (values k v)))
 
 ;; v1.03.11 W13: classify via structured exception types and allowlisted stage
 ;; tokens. Free-form messages are never exported to durable reports; in
@@ -713,37 +711,51 @@
 ;; about the other arm's failure. Only a same-arm generic fixture completion
 ;; error (or same-arm infra-failure? with zero settled physical failures) may
 ;; be attributed to local bounded admission exhaustion.
-(define (classify-mixed-arm-failure pair-root ledger-arm failure-kind message
+(define (classify-mixed-arm-failure pair-root
+                                    ledger-arm
+                                    failure-kind
+                                    message
                                     #:settled-failures [settled-failures 0]
                                     #:infra-failure-code [infra-failure-code #f]
                                     #:independent-failure? [independent-failure? #f])
   (define rejections
     (with-handlers ([exn:fail? (lambda (_) '())])
       (campaign-admission-rejections (campaign-state pair-root))))
-  (define arm (and ledger-arm
-                   (if (symbol? ledger-arm) (symbol->string ledger-arm) ledger-arm)))
-  (define own (if arm
-                  (filter (lambda (r) (equal? arm (hash-ref r 'arm))) rejections)
-                  '()))
+  (define arm
+    (and ledger-arm
+         (if (symbol? ledger-arm)
+             (symbol->string ledger-arm)
+             ledger-arm)))
+  (define own
+    (if arm
+        (filter (lambda (r) (equal? arm (hash-ref r 'arm))) rejections)
+        '()))
   (define arm-totals
     (with-handlers ([exn:fail? (lambda (_) (hasheq))])
-      (if arm (campaign-totals (campaign-state pair-root) arm) (hasheq))))
+      (if arm
+          (campaign-totals (campaign-state pair-root) arm)
+          (hasheq))))
   (define physical-settled (max settled-failures (hash-ref arm-totals 'settled-failures 0)))
   (define admission-caused?
     (and (pair? own)
          (zero? physical-settled)
          (not independent-failure?)
          (or (not infra-failure-code) (eq? infra-failure-code 'budget-exhaustion))
-         (or (eq? failure-kind 'fixture)
-             (eq? failure-kind 'infrastructure))
+         (or (eq? failure-kind 'fixture) (eq? failure-kind 'infrastructure))
          (or (eq? failure-kind 'infrastructure)
              (regexp-match? #px"incomplete evidence|assembly coverage" (or message "")))))
-  (hasheq 'classification (if admission-caused? 'budget-exhaustion failure-kind)
-          'budget-exhaustion? admission-caused?
-          'arm arm
-          'pair-rejection-count (length rejections)
-          'arm-rejection-count (length own)
-          'settled-failures physical-settled))
+  (hasheq 'classification
+          (if admission-caused? 'budget-exhaustion failure-kind)
+          'budget-exhaustion?
+          admission-caused?
+          'arm
+          arm
+          'pair-rejection-count
+          (length rejections)
+          'arm-rejection-count
+          (length own)
+          'settled-failures
+          physical-settled))
 
 (define (failure-stage e [ctx #f])
   (define m (exn-message e))
@@ -795,53 +807,72 @@
        [else "unclassified"])]))
 
 (define (failure-classification e ctx)
+  (define controlled? (exn:fail:controlled-run? e))
   (define stage (failure-stage e ctx))
-  (define cls (run-diagnostic-class e ctx))
-  (define diag (campaign-timeout-diagnostic e))
-  (define (timeout-field k)
-    (or (hash-ref diag k #f)
-        (and (exn:fail:controlled-run? e)
-             (hash-ref (exn:fail:controlled-run-detail e) k #f))
-        #f))
-  (if (exn:fail:controlled-run? e)
-      (hasheq 'code
-              (symbol->string (exn:fail:controlled-run-code e))
-              'detail
-              (sanitize-controlled-detail (hash-set* (exn:fail:controlled-run-detail e)
-                                                     'diagnostic-class
-                                                     cls
-                                                     'stop-reason
-                                                     (hash-ref ctx 'stop-reason #f)
-                                                     'continuation
-                                                     (hash-ref ctx 'continuation #f)
-                                                     'timeout-clock
-                                                     (timeout-field 'timeout-clock)
-                                                     'timeout-phase
-                                                     (timeout-field 'timeout-phase)
-                                                     'timeout-measured-ms
-                                                     (timeout-field 'timeout-measured-ms)
-                                                     'timeout-ceiling-ms
-                                                     (timeout-field 'timeout-ceiling-ms))))
-      (hasheq 'code
-              stage
-              'detail
-              (sanitize-controlled-detail
-               (for/fold ([h (hasheq 'kind
-                                     "exception"
-                                     'stage
-                                     stage
-                                     'diagnostic-class
-                                     cls
-                                     'diagnostic-origin
-                                     (transport-diagnostic-origin e)
-                                     'phase
-                                     (hash-ref ctx 'phase #f)
-                                     'pair
-                                     (hash-ref ctx 'pair #f)
-                                     'workload
-                                     (hash-ref ctx 'workload #f))])
-                         ([(k v) (in-hash (campaign-timeout-diagnostic e))])
-                 (hash-set h k v))))))
+  (define key (and controlled? (exn:fail:controlled-run-code e)))
+  (define code
+    (cond
+      [(not controlled?) stage]
+      [(or (evidence-diagnostic-code? key)
+           (memq key
+                 '(accounting identity
+                              infrastructure
+                              adapter-reconciliation
+                              assembly-coverage
+                              authorization
+                              authorization-expired
+                              backend-pin
+                              budget-exhaustion
+                              ceilings
+                              config
+                              credential
+                              evidence-policy
+                              isolation
+                              lineage
+                              review
+                              schedule
+                              schema
+                              treatment
+                              bad-config
+                              bad-evidence-class
+                              identity-incomplete
+                              invalid-ceiling
+                              ceilings-missing
+                              identity-override-detected
+                              authorization-required
+                              infra-failure
+                              identity-model-mismatch)))
+       (symbol->string key)]
+      [else "controlled-unknown"]))
+  (define detail
+    (sanitize-controlled-detail (if controlled?
+                                    (exn:fail:controlled-run-detail e)
+                                    (campaign-timeout-diagnostic e))))
+  (hasheq 'code
+          code
+          'detail
+          (hash-set* detail
+                     'kind
+                     (cond
+                       [controlled? "controlled"]
+                       [(exn:fail:q-timeout? e) "timeout"]
+                       [(exn:fail:filesystem? e) "filesystem"]
+                       [(exn:fail:contract? e) "contract"]
+                       [else "exception"])
+                     'failure-site
+                     (symbol->string (campaign-failure-site e))
+                     'stage
+                     stage
+                     'diagnostic-class
+                     (run-diagnostic-class e ctx)
+                     'diagnostic-origin
+                     (transport-diagnostic-origin e)
+                     'phase
+                     (hash-ref ctx 'phase #f)
+                     'stop-reason
+                     (hash-ref ctx 'stop-reason #f)
+                     'continuation
+                     (hash-ref ctx 'continuation #f))))
 
 ;; W13: campaign.json is the authoritative ledger. Preserve settled rows even
 ;; when ledger.jsonl is absent or a later settlement is incomplete.
@@ -853,13 +884,8 @@
   (if (and p
            (or (and campaign-json (file-exists? campaign-json))
                (and ledger-jsonl (file-exists? ledger-jsonl))))
-      (with-handlers
-          ([exn:fail?
-            (lambda (_)
-              (with-handlers ([exn:fail? (lambda (__)
-                                           (hasheq 'available? #t 'partial? #t 'rows '()))])
-                (define s (read-json-file campaign-json))
-                (hasheq 'available? #t 'partial? #t 'rows (jsonable (hash-ref s 'attempts '())))))])
+      ;; Never promote unsealed or tampered JSON to redacted evidence.
+      (with-handlers ([exn:fail? (lambda (_) (hasheq 'available? #t 'partial? #t 'rows '()))])
         (define state (campaign-state p))
         (hasheq 'available?
                 #t
@@ -878,7 +904,21 @@
   (define consumption
     (if (and consumption-path (file-exists? consumption-path))
         (with-handlers ([exn:fail? (lambda (_) (hasheq))])
-          (jsonable (read-json-file consumption-path)))
+          (define marker (read-json-file consumption-path))
+          (if (and (equal? (hash-ref marker 'authorization_sha256 #f) auth-sha)
+                   (equal? (hash-ref marker 'manifest_sha256 #f) manifest-sha)
+                   (eq? (hash-ref marker 'single_use #f) #t)
+                   (string? (hash-ref marker 'consumed_utc #f))
+                   (regexp-match? #px"^[0-9]{1,16}$" (hash-ref marker 'consumed_utc)))
+              (hasheq 'authorization_sha256
+                      auth-sha
+                      'manifest_sha256
+                      manifest-sha
+                      'single_use
+                      #t
+                      'consumed_utc
+                      (hash-ref marker 'consumed_utc))
+              (hasheq)))
         (hasheq)))
   (define report
     (jsonable (hasheq 'schema
@@ -890,7 +930,11 @@
                       'authorization-sha256
                       auth-sha
                       'context
-                      (jsonable ctx)
+                      (jsonable (for/fold ([safe ctx])
+                                          ([key '(ledger-root manifest-path
+                                                              authorization-path
+                                                              consumption-record)])
+                                  (hash-remove safe key)))
                       'failure
                       (failure-classification e ctx)
                       'ledger
@@ -905,12 +949,18 @@
   ;; v1.03.12 P1 (C5): serialize the redacted failure report once and copy
   ;; the exact bytes to the diagnostics snapshot; no divergent second encode.
   (define report-bytes (call-with-output-bytes (lambda (o) (write-json report o))))
-  (call-with-output-file target (lambda (o) (write-bytes report-bytes o)) #:exists 'truncate/replace)
   (define diag-target
     (build-path dir (string-append (path->string (file-name-from-path target)) ".diagnostics.json")))
-  (call-with-output-file diag-target
-                         (lambda (o) (write-bytes report-bytes o))
-                         #:exists 'truncate/replace)
+  ;; Independent sinks: neither an unwritable destination nor a diagnostic
+  ;; failure gets to replace the exception being reported.
+  (for ([site '(failure-report diagnostics)]
+        [dest (list target diag-target)])
+    (with-handlers ([exn:fail? void])
+      (at-campaign-site site
+                        (lambda ()
+                          (call-with-output-file dest
+                                                 (lambda (o) (write-bytes report-bytes o))
+                                                 #:exists 'truncate/replace)))))
   (void target))
 
 ;; Mutable diagnostic context used by the top-level failure handler. It is a
@@ -982,7 +1032,9 @@
 
 (define (run-diagnostic-class e ctx)
   (define base
-    (if (exn:fail:q-timeout? e) "local-timeout" (transport-diagnostic-class e)))
+    (if (exn:fail:q-timeout? e)
+        "local-timeout"
+        (transport-diagnostic-class e)))
   (if (and (equal? base "unclassified") (exn:fail:controlled-run? e))
       (case (exn:fail:controlled-run-code e)
         [(infrastructure) "genuine-transport"]
@@ -1047,9 +1099,11 @@
 
 (define (write-checkpoint! pair-root data)
   (define target (build-path pair-root "pair-report.json"))
-  (call-with-output-file target
-                         (lambda (o) (write-json (jsonable data) o))
-                         #:exists 'truncate/replace))
+  (at-campaign-site 'pair-checkpoint
+                    (lambda ()
+                      (call-with-output-file target
+                                             (lambda (o) (write-json (jsonable data) o))
+                                             #:exists 'truncate/replace))))
 
 (define (run-v10311-campaign/core #:manifest manifest-path
                                   #:authorization authorization-path
@@ -1062,16 +1116,25 @@
                                   #:repo-dir [repo-dir (current-directory)])
   (when (and rehearsal-endpoint (not simulated?))
     (fail 'isolation "rehearsal endpoint requires simulated mode"))
-  (define manifest-sha (sha-of manifest-path))
-  (define raw-manifest (read-json-file manifest-path))
-  (define v2? (equal? (hash-ref raw-manifest 'schema #f) V10313-MANIFEST-SCHEMA))
-  (define manifest
-    (if v2?
-        (validate-v10313-manifest! raw-manifest)
-        (validate-v10311-manifest! raw-manifest)))
-  (define auth-sha (sha-of authorization-path))
-  (define auth
-    (validate-authorization! (read-json-file authorization-path) manifest manifest-sha review-path))
+  (define-values (manifest-sha v2? manifest)
+    (at-campaign-site 'preflight
+                      (lambda ()
+                        (define digest (sha-of manifest-path))
+                        (define raw (read-json-file manifest-path))
+                        (define v2? (equal? (hash-ref raw 'schema #f) V10313-MANIFEST-SCHEMA))
+                        (values digest
+                                v2?
+                                (if v2?
+                                    (validate-v10313-manifest! raw)
+                                    (validate-v10311-manifest! raw))))))
+  (define-values (auth-sha auth)
+    (at-campaign-site 'authorization
+                      (lambda ()
+                        (values (sha-of authorization-path)
+                                (validate-authorization! (read-json-file authorization-path)
+                                                         manifest
+                                                         manifest-sha
+                                                         review-path)))))
   (define ceiling (hash-ref manifest 'ceilings))
   (define backend (hash-ref manifest 'backend))
   (define endpoint
@@ -1084,13 +1147,18 @@
     (if simulated?
         "loopback"
         (load-live-credential!)))
-  (define root (absolute-root! workspace-root))
-  (make-directory* root)
-  (file-or-directory-permissions root #o700)
+  (define root
+    (at-campaign-site 'isolation
+                      (lambda ()
+                        (define path (absolute-root! workspace-root))
+                        (make-directory* path)
+                        (file-or-directory-permissions path #o700)
+                        path)))
 
   ;; Non-consuming prerequisites are complete. Only now consume the marker.
   (define now (inexact->exact (floor (/ ((current-v10311-clock)) 1000))))
-  (consume-once! consumption-path auth-sha manifest-sha now)
+  (at-campaign-site 'authorization
+                    (lambda () (consume-once! consumption-path auth-sha manifest-sha now)))
 
   (define runs (hash-ref manifest 'runs))
   (define run-count (length runs))
@@ -1112,6 +1180,8 @@
   ;; Progress and per-pair checkpoints live inside the existing pair roots so
   ;; campaign-root isolation inventory remains exactly the 9 pair workspaces.
   (define (persist-progress!)
+    (at-campaign-site 'progress write-progress!))
+  (define (write-progress!)
     (define progress-path
       (build-path root (hash-ref (first (first pairs)) 'workspace_key) "campaign-progress.json"))
     (call-with-output-file progress-path
@@ -1161,9 +1231,7 @@
     (define workload (hash-ref (first pair) 'workload))
     (define arm-parameterize (and v2? (v10313-arm-parameterize pair workload surface-log)))
     (define pair-root (build-path root (hash-ref (first pair) 'workspace_key)))
-    (make-directory* pair-root)
-    (file-or-directory-permissions pair-root #o700)
-    (initialize-campaign! pair-root)
+
     (define pair-context
       (hasheq 'pair
               (hash-ref (first pair) 'workspace_key)
@@ -1178,6 +1246,11 @@
               'phase
               "pair-start"))
     (set-box! (current-v10311-failure-context) pair-context)
+    (at-campaign-site 'sandbox-setup
+                      (lambda ()
+                        (make-directory* pair-root)
+                        (file-or-directory-permissions pair-root #o700)
+                        (initialize-campaign! pair-root)))
     (define pair-description
       (map (lambda (r a)
              (hasheq 'workload
@@ -1195,170 +1268,154 @@
     ;; authority; never a shared pair-level ambient box (which contaminated the
     ;; second arm in sealed r15 RECOVERY-R2), and never a pair-wide rejection
     ;; count that could mask an independent failure in the other arm.
+    ;; Reconciliation already counts durable rejections. An additional
+    ;; assembly mismatch is an independent defect, never isolated exhaustion.
+    (define settlement-failure (box #f))
+    (define (arm-start arm)
+      (set-box! (current-v10311-failure-context)
+                (hash-set* pair-context 'phase "run" 'ledger-arm (symbol->string arm))))
     (define outcome
-      (with-handlers ([exn:fail? (lambda (e) (list 'failed e))])
+      (with-handlers ([exn:fail? (lambda (e) (list 'failed (or (unbox settlement-failure) e)))])
         (define pair-result
-          (with-handlers ([exn:fail?
-                           (lambda (e)
-                             ;; A locally rejected request can surface as a
-                             ;; generic fixture completion error. Only durable
-                             ;; rejections belonging to the failing arm, with
-                             ;; no settled physical failures, justify
-                             ;; reclassifying; all other failures propagate.
-                             (define ctx (unbox (current-v10311-failure-context)))
-                             (define failing-arm (hash-ref ctx 'ledger-arm #f))
-                             (define cls
-                               (classify-mixed-arm-failure pair-root failing-arm 'fixture
-                                                           (exn-message e)))
-                             (if (hash-ref cls 'budget-exhaustion?)
-                                 (begin
-                                   (set-box!
-                                    (current-v10311-failure-context)
-                                    (hash-set* (unbox (current-v10311-failure-context))
-                                               'stop-reason "predictable-budget-exhaustion"
-                                               'continuation "stop"))
-                                   (fail 'budget-exhaustion
-                                         "controlled run exhausted its admission bound"
-                                         (hasheq 'local-rejections
-                                                 (hash-ref cls 'arm-rejection-count))))
-                                 (raise e)))])
-            (parameterize ([current-live-authorization
-                            (and (not simulated?) (live-authorization manifest-sha api-key #f))]
-                           [current-campaign-limits
-                            (if (or (not simulated?) v2?)
-                                (v10311-manifest-limits ceiling prior-states started started-ms
-                                                        #:timing-version
-                                                        (hash-ref manifest 'timing_version 1))
-                                (current-campaign-limits))]
-                           [current-typed-timeout?
-                            (= (hash-ref manifest 'timing_version 1) 2)]
-                           [current-campaign-provider-model-limit-ms
-                            (and (= (hash-ref manifest 'timing_version 1) 2)
-                                 (hash-ref ceiling 'per_run_model_time_ms #f))]
-                           [current-campaign-monotonic-ms (current-campaign-monotonic-ms)]
-                           [current-monetary-accounting? #f])
-              (call-with-offline-pair
-               pair-root
-               'task
-               (lambda (ledger-arm run-cfg make-producer)
-                 (define task
-                   (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
-                 (define schedule-arm
-                   (hash-ref (first (filter (lambda (e)
-                                              (equal? (hash-ref e 'order)
-                                                      (if (symbol? ledger-arm)
-                                                          (symbol->string ledger-arm)
-                                                          ledger-arm)))
-                                            pair))
-                             'arm))
-                 (set-box! (current-v10311-failure-context)
-                           (hash-set* (unbox (current-v10311-failure-context))
-                                      'phase "run"
-                                      'ledger-arm (symbol->string ledger-arm)))
-                 (parameterize ([current-coding-price-table #f]
-                                [current-request-child-scripts (hasheq)]
-                                ;; Sole OFF/ON treatment: completion-verification runtime. Every
-                                ;; other producer setting is identical in both arms.
-                                [current-mission-config-extras v10311-held-constant-extras])
-                   (define rec
-                     (run-controlled-coding-task task
-                                                 0
-                                                 run-cfg
-                                                 (make-producer void)
-                                                 #:repo-dir repo-dir))
-                   (define condensed-base
-                     (hasheq 'task
-                             (symbol->string (coding-task-id task))
-                             'treatment-arm
-                             schedule-arm
-                             'verified
-                             (hash-ref rec 'verified-completion? #f)
-                             'economy
-                             (jsonable (hash-ref rec 'economy (hasheq)))
-                             'evidence-diagnostic
-                             (hash-ref rec 'evidence-diagnostic (hasheq))
-                             'operation-stages
-                             (hash-ref rec 'operation-stages (hasheq))
-                             'terminal-outcome
-                             (let ([o (hash-ref rec 'terminal-outcome #f)])
-                               (if (symbol? o)
-                                   (symbol->string o)
-                                   o))
-                             'recovery-success?
-                             (and (hash-ref rec 'recovery-success? #f) #t)
-                             'verification-attempts
-                             (hash-ref rec 'verification-attempts 0)
-                             'completion-verification
-                             (hash-ref rec 'completion-verification #f)
-                             'completion-gate-telemetry
-                             (hash-ref rec 'completion-gate-telemetry '())
-                             'completion-claim
-                             (hash-ref rec 'completion-claim #f)
-                             'infra-failure?
-                             (and (hash-ref rec 'infra-failure? #f) #t)
-                             'infra-failure-code
-                             (hash-ref rec 'infra-failure-code #f)))
-                   (define condensed
-                     (if (not v2?)
-                         condensed-base
-                         (let* ([state (campaign-state pair-root)]
-                                [arm-name (symbol->string ledger-arm)]
-                                [totals (campaign-totals state arm-name)]
-                                [actuals (filter values
-                                                 (map (lambda (r)
-                                                        (and (equal? arm-name (hash-ref r 'arm))
-                                                             (hash-ref r 'actual #f)))
-                                                      (hash-ref state 'attempts '())))])
-                           (hash-set* condensed-base
-                                      'treatment
-                                      V10313-TREATMENT
-                                      'provider-tool-surface
-                                      (reverse (unbox (current-provider-tool-surface-log)))
-                                      'observed-input
-                                      (hash-ref totals 'observed-input 0)
-                                      'observed-output
-                                      (hash-ref totals 'observed-output 0)
-                                      'physical-requests
-                                      (hash-ref totals 'physical-requests 0)
-                                      'first-request-input
-                                      (if (pair? actuals)
-                                          (car (first actuals))
-                                          0)
-                                      'mean-input-per-request
-                                      (if (pair? actuals)
-                                          (round (/ (for/sum ([a (in-list actuals)]) (car a))
-                                                    (length actuals)))
-                                          0)))))
-                   (when v2?
-                     (set-box! condensed-box (cons condensed (unbox condensed-box))))
-                   (if endpoint
-                       (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
-                         (hash-set* condensed
-                                    'completed-streams
-                                    (hash-ref extras 'completed-streams)
+          (parameterize ([current-settlement-failure settlement-failure]
+                         [current-live-authorization
+                          (and (not simulated?) (live-authorization manifest-sha api-key #f))]
+                         [current-campaign-limits
+                          (if (or (not simulated?) v2?)
+                              (v10311-manifest-limits ceiling
+                                                      prior-states
+                                                      started
+                                                      started-ms
+                                                      #:timing-version
+                                                      (hash-ref manifest 'timing_version 1))
+                              (current-campaign-limits))]
+                         [current-typed-timeout? (= (hash-ref manifest 'timing_version 1) 2)]
+                         [current-campaign-provider-model-limit-ms
+                          (and (= (hash-ref manifest 'timing_version 1) 2)
+                               (hash-ref ceiling 'per_run_model_time_ms #f))]
+                         [current-campaign-monotonic-ms (current-campaign-monotonic-ms)]
+                         [current-monetary-accounting? #f])
+            (call-with-offline-pair
+             pair-root
+             'task
+             (lambda (ledger-arm run-cfg make-producer)
+               (define task
+                 (behavioral-coding-task (string->symbol (hash-ref (first pair) 'workload))))
+               (define schedule-arm
+                 (hash-ref (first (filter (lambda (e)
+                                            (equal? (hash-ref e 'order)
+                                                    (if (symbol? ledger-arm)
+                                                        (symbol->string ledger-arm)
+                                                        ledger-arm)))
+                                          pair))
+                           'arm))
+               (parameterize ([current-coding-price-table #f]
+                              [current-request-child-scripts (hasheq)]
+                              ;; Sole OFF/ON treatment: completion-verification runtime. Every
+                              ;; other producer setting is identical in both arms.
+                              [current-mission-config-extras v10311-held-constant-extras])
+                 (define rec
+                   (run-controlled-coding-task task
+                                               0
+                                               run-cfg
+                                               (make-producer void)
+                                               #:repo-dir repo-dir))
+                 (define condensed-base
+                   (hasheq 'task
+                           (symbol->string (coding-task-id task))
+                           'treatment-arm
+                           schedule-arm
+                           'verified
+                           (hash-ref rec 'verified-completion? #f)
+                           'economy
+                           (jsonable (hash-ref rec 'economy (hasheq)))
+                           'evidence-diagnostic
+                           (hash-ref rec 'evidence-diagnostic (hasheq))
+                           'operation-stages
+                           (hash-ref rec 'operation-stages (hasheq))
+                           'terminal-outcome
+                           (let ([o (hash-ref rec 'terminal-outcome #f)])
+                             (if (symbol? o)
+                                 (symbol->string o)
+                                 o))
+                           'recovery-success?
+                           (and (hash-ref rec 'recovery-success? #f) #t)
+                           'verification-attempts
+                           (hash-ref rec 'verification-attempts 0)
+                           'completion-verification
+                           (hash-ref rec 'completion-verification #f)
+                           'completion-gate-telemetry
+                           (hash-ref rec 'completion-gate-telemetry '())
+                           'completion-claim
+                           (hash-ref rec 'completion-claim #f)
+                           'infra-failure?
+                           (and (hash-ref rec 'infra-failure? #f) #t)
+                           'infra-failure-code
+                           (hash-ref rec 'infra-failure-code #f)))
+                 (define condensed
+                   (if (not v2?)
+                       condensed-base
+                       (let* ([state (campaign-state pair-root)]
+                              [arm-name (symbol->string ledger-arm)]
+                              [totals (campaign-totals state arm-name)]
+                              [actuals (filter values
+                                               (map (lambda (r)
+                                                      (and (equal? arm-name (hash-ref r 'arm))
+                                                           (hash-ref r 'actual #f)))
+                                                    (hash-ref state 'attempts '())))])
+                         (hash-set* condensed-base
+                                    'treatment
+                                    V10313-TREATMENT
+                                    'provider-tool-surface
+                                    (reverse (unbox (current-provider-tool-surface-log)))
                                     'observed-input
-                                    (hash-ref extras 'observed-input)
+                                    (hash-ref totals 'observed-input 0)
                                     'observed-output
-                                    (hash-ref extras 'observed-output)
+                                    (hash-ref totals 'observed-output 0)
                                     'physical-requests
-                                    (hash-ref extras 'physical-requests)
-                                    'settled-failures
-                                    (hash-ref extras 'settled-failures)
-                                    'unsettled
-                                    (hash-ref extras 'unsettled)))
-                       condensed)))
-               #:endpoint endpoint
-               #:arms ledger-arms
-               #:settings (and (not simulated?) (v10311-verify-settings backend))
-               #:evidence-class evidence-class
-               #:config (make-v10311-cfg evidence-class
-                                         ceiling
-                                         #:timing-version (hash-ref manifest 'timing_version 1)
-                                         #:tool-set (and v2? (v10313-tool-set workload))
-                                         #:permission-config
-                                         (and v2? (v10313-permission-config workload)))
-               #:gate-runtimes gate-runtimes
-               #:arm-parameterize arm-parameterize))))
+                                    (hash-ref totals 'physical-requests 0)
+                                    'first-request-input
+                                    (if (pair? actuals)
+                                        (car (first actuals))
+                                        0)
+                                    'mean-input-per-request
+                                    (if (pair? actuals)
+                                        (round (/ (for/sum ([a (in-list actuals)]) (car a))
+                                                  (length actuals)))
+                                        0)))))
+                 (when v2?
+                   (set-box! condensed-box (cons condensed (unbox condensed-box))))
+                 (if endpoint
+                     (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
+                       (hash-set* condensed
+                                  'completed-streams
+                                  (hash-ref extras 'completed-streams)
+                                  'observed-input
+                                  (hash-ref extras 'observed-input)
+                                  'observed-output
+                                  (hash-ref extras 'observed-output)
+                                  'physical-requests
+                                  (hash-ref extras 'physical-requests)
+                                  'settled-failures
+                                  (hash-ref extras 'settled-failures)
+                                  'unsettled
+                                  (hash-ref extras 'unsettled)))
+                     condensed)))
+             #:endpoint endpoint
+             #:arms ledger-arms
+             #:settings (and (not simulated?) (v10311-verify-settings backend))
+             #:evidence-class evidence-class
+             #:config (make-v10311-cfg evidence-class
+                                       ceiling
+                                       #:timing-version (hash-ref manifest 'timing_version 1)
+                                       #:tool-set (and v2? (v10313-tool-set workload))
+                                       #:permission-config
+                                       (and v2? (v10313-permission-config workload)))
+             #:gate-runtimes gate-runtimes
+             #:arm-start arm-start
+             #:arm-parameterize arm-parameterize)))
+        (when (unbox settlement-failure)
+          (raise (unbox settlement-failure)))
         ;; Mixed-failure precedence: inspect both arms before attributing the
         ;; pair to bounded admission exhaustion. A locally rejected request
         ;; on one arm must never mask an independent infrastructure,
@@ -1448,8 +1505,7 @@
                ;; failing arm's diagnostic class or failure stage.
                [failed-rows (if failed-state
                                 (filter (lambda (r)
-                                          (equal? (hash-ref ctx 'ledger-arm #f)
-                                                  (hash-ref r 'arm #f)))
+                                          (equal? (hash-ref ctx 'ledger-arm #f) (hash-ref r 'arm #f)))
                                         (hash-ref failed-state 'attempts '()))
                                 '())]
                [ctx (hash-set ctx 'failed-rows failed-rows)]
@@ -1457,16 +1513,32 @@
                [cls (run-diagnostic-class e ctx)]
                [origin (transport-diagnostic-origin e)]
                [conclusive? (and failed-state (conclusive-accounting? failed-state))]
-               [budget-exhaustion? (equal? cls "budget-exhaustion")]
-               [isolated-transport?
-                (and (member stage CONTINUABLE-STAGES) (member cls CONTINUABLE-CLASSES) conclusive?)]
+               [budget-exhaustion?
+                (and (exn:fail:controlled-run? e)
+                     (eq? (exn:fail:controlled-run-code e) 'budget-exhaustion)
+                     (equal? cls "budget-exhaustion")
+                     failed-state
+                     (for/or ([r (in-list (campaign-admission-rejections failed-state))])
+                       (equal? (hash-ref ctx 'ledger-arm #f) (hash-ref r 'arm))))]
+               [isolated-transport? (and (member stage CONTINUABLE-STAGES)
+                                         (member cls CONTINUABLE-CLASSES)
+                                         conclusive?
+                                         (or (eq? (campaign-failure-site e) 'provider-attempt)
+                                             (and (eq? (campaign-failure-site e) 'reconciliation)
+                                                  (exn:fail:controlled-run? e)
+                                                  (eq? (exn:fail:controlled-run-code e)
+                                                       'adapter-reconciliation)))
+                                         (for/or ([r (in-list failed-rows)])
+                                           (and (not (hash-ref r 'actual #f))
+                                                (equal? (hash-ref r 'diagnostic-class #f) cls))))]
                [more-pairs? (< pair-index (length pairs))]
                [states-for-quota (if failed-state
                                      (cons failed-state prior-states)
                                      prior-states)]
                [cumulative-quota? (remaining-quota? states-for-quota ceiling started-ms)]
                [safety-preconditions?
-                (and (for/and ([s (in-list prior-states)])
+                (and (not (unbox settlement-failure))
+                     (for/and ([s (in-list prior-states)])
                        (conclusive-accounting? s))
                      (if failed-state
                          (identity-clean? failed-state MODEL simulated?)
@@ -1520,6 +1592,8 @@
                                stop-reason
                                'continuation
                                (if continuable? "continue" "stop")
+                               'settlement-unavailable?
+                               (and (unbox settlement-failure) #t)
                                'failed-rows
                                failed-rows))
           (define skipped
@@ -1529,6 +1603,8 @@
                     (hash-ref (first pair) 'workspace_key)
                     'runs
                     pair-description
+                    'failure-site
+                    (symbol->string (campaign-failure-site e))
                     'failure-stage
                     stage
                     'diagnostic-class
@@ -1550,8 +1626,19 @@
                     'totals
                     (and failed-state (campaign-totals failed-state))))
           (set! skipped-reports (cons skipped skipped-reports))
-          (write-checkpoint! pair-root skipped)
-          (persist-progress!)
+          (with-handlers ([exn:fail?
+                           (lambda (secondary)
+                             (set-box! (current-v10311-failure-context)
+                                       (hash-set* (unbox (current-v10311-failure-context))
+                                                  'reporting-failure-site
+                                                  (symbol->string (campaign-failure-site secondary))
+                                                  'continuation
+                                                  "stop"
+                                                  'stop-reason
+                                                  "checkpoint-unavailable"))
+                             (raise e))])
+            (write-checkpoint! pair-root skipped)
+            (persist-progress!))
           (unless continuable?
             (raise e))
           (when failed-state
@@ -1642,9 +1729,11 @@
                    pre-registered-evaluation-rules)
         report))
   (when out-path
-    (call-with-output-file out-path
-                           (lambda (out) (write-json report* out))
-                           #:exists 'truncate/replace))
+    (at-campaign-site 'report
+                      (lambda ()
+                        (call-with-output-file out-path
+                                               (lambda (out) (write-json report* out))
+                                               #:exists 'truncate/replace))))
   report*)
 
 ;; Public entry point: every refusal produces durable redacted evidence before
@@ -1672,24 +1761,24 @@
                  (path->string consumption-path)
                  'simulated?
                  simulated?)))
-  (with-handlers ([exn:fail? (lambda (e)
-                               (define manifest-sha
-                                 (if (file-exists? manifest-path)
-                                     (sha-of manifest-path)
-                                     #f))
-                               (define auth-sha
-                                 (if (file-exists? authorization-path)
-                                     (sha-of authorization-path)
-                                     #f))
-                               (write-v10311-failure! #:out out-path
-                                                      #:manifest-sha manifest-sha
-                                                      #:authorization-sha auth-sha
-                                                      #:consumption-record consumption-path
-                                                      #:context (unbox context-box)
-                                                      #:exception e)
-                               (raise e))])
-    (parameterize ([current-v10311-failure-context context-box]
-                   [current-monetary-accounting? #f])
+  ;; The handler runs in the parameterization of with-handlers, not the
+  ;; one inside its body. Cover recovery, classification and both exports.
+  (parameterize ([current-v10311-failure-context context-box]
+                 [current-monetary-accounting? #f]
+                 [current-coding-price-table #f])
+    (define (safe-sha path)
+      (with-handlers ([exn:fail? (lambda (_) #f)])
+        (and (file-exists? path) (sha-of path))))
+    (define (report-and-raise e)
+      (with-handlers ([exn:fail? void])
+        (write-v10311-failure! #:out out-path
+                               #:manifest-sha (safe-sha manifest-path)
+                               #:authorization-sha (safe-sha authorization-path)
+                               #:consumption-record consumption-path
+                               #:context (unbox context-box)
+                               #:exception e))
+      (raise e))
+    (with-handlers ([exn:fail? report-and-raise])
       (run-v10311-campaign/core #:manifest manifest-path
                                 #:authorization authorization-path
                                 #:review review-path

@@ -121,7 +121,17 @@
 ;; Table shape: (hash model-id-string (cons input-usd-per-mtok output-usd-per-mtok)).
 (define current-coding-price-table (make-parameter #f))
 
+;; Both coding paths share one switch. real-provider.rkt re-exports the
+;; switch publicly, but exposes the entry observer only to tests.
+(define current-monetary-accounting? (make-parameter #t))
+(define current-pricing-observer (make-parameter void))
+
+(module+ internal
+  (provide current-monetary-accounting?
+           current-pricing-observer))
+
 (define (price-table-cost model-id input-tokens output-tokens)
+  ((current-pricing-observer))
   (define table (current-coding-price-table))
   (define price (and table (hash-ref table model-id #f)))
   (and price
@@ -1044,7 +1054,9 @@
                'tokens-per-completed-task
                (and verified? (+ in-tokens out-tokens))
                'cost-per-completed-task
-               (and verified? (price-table-cost (coding-task-model-id task) in-tokens out-tokens))
+               (and verified?
+                    (current-monetary-accounting?)
+                    (price-table-cost (coding-task-model-id task) in-tokens out-tokens))
                'provider-transcript
                (build-provider-transcript spec project provider-records)
                'completion-gate-telemetry
@@ -1090,7 +1102,8 @@
   (define completed-tokens
     (filter real? (map (lambda (r) (hash-ref r 'tokens-per-completed-task #f)) records)))
   (define completed-costs
-    (filter real? (map (lambda (r) (hash-ref r 'cost-per-completed-task #f)) records)))
+    (and (current-monetary-accounting?)
+         (filter real? (map (lambda (r) (hash-ref r 'cost-per-completed-task #f)) records))))
   (hash-set* base
              'verified-completions
              (length completed)
@@ -1117,7 +1130,7 @@
              'tokens-per-completed-task-p50
              (median completed-tokens)
              'cost-per-completed-task-p50
-             (median completed-costs)))
+             (and completed-costs (median completed-costs))))
 
 ;; ------------------------------------------------------------
 ;; jsexpr conversion
