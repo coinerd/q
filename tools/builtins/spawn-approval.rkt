@@ -6,7 +6,7 @@
 
 (require "../../tools/tool.rkt"
          "spawn-execution-plan.rkt"
-         "../../runtime/permission/permission-gate.rkt"
+         "spawn-permission.rkt"
          (only-in "../../runtime/approval/broker.rkt"
                   current-approval-channel
                   register-approval-request-for-channel!
@@ -51,18 +51,14 @@
   ;; strict/interactive modes and explicit needs-approval pinning keep the
   ;; existing interactive/denied paths.  `digest` may be #f only for plans
   ;; built without a commitment; those never auto-grant.
-  (define permission-config
-    (and exec-ctx (exec-context-permission-config exec-ctx)))
+  (define permission-config (and exec-ctx (exec-context-permission-config exec-ctx)))
   (define-values (policy-eligible? policy-source)
-    (spawn-permission-auto-grant permission-config
-                                 (list "spawn-subagent" "spawn-subagents")))
+    (spawn-permission-auto-grant permission-config (list "spawn-subagent" "spawn-subagents")))
   (cond
     [(and policy-eligible? digest)
      (publish-safely publisher
                      "mas.spawn-approval-auto-granted"
-                     (hash-set base-payload
-                               'policy-source
-                               (policy-source-string policy-source)))
+                     (hash-set base-payload 'policy-source (policy-source-string policy-source)))
      (make-policy-approval-grant digest)]
     [(not channel)
      (publish-safely publisher

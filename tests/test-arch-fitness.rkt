@@ -115,10 +115,10 @@
         "Runtime boundary exceptions (~a) exceed policy maximum (~a). Update dependency-policy.rktd or refactor."
         (length runtime-exceptions)
         max-runtime-exc))
-      ;; The adapter facade and BUG-0055's permission-policy facade are the
-      ;; reviewed static upward imports; any further growth is a failure.
+      ;; BUG-0055's spawn policy now lives beside its sole tools-layer caller.
+      ;; The composition adapter is the only reviewed static upward import.
       (check-equal? still-importing
-                    '("layer-adapters.rkt" "permission/permission-gate.rkt")
+                    '("layer-adapters.rkt")
                     (format "Unexpected runtime static upward imports: ~a" still-importing))
       (check-true (<= (length still-importing) max-runtime-exc)
                   (format "More than ~a runtime files importing from tools/extensions: ~a"

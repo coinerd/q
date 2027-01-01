@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; runtime/permission/permission-gate.rkt — facade for permission policy
+;; tools/builtins/spawn-permission.rkt — facade for permission policy
 ;; resolution, introduced by BUG-0055 remediation (v1.00.24 W3).
 ;;
 ;; Re-exports the canonical permission configuration from
@@ -31,12 +31,10 @@
 ;; in the needs-approval set pins the tool to interactive HITL.
 (define (spawn-permission-auto-grant config spawn-tool-names)
   (cond
-    [(not config)
-     (values #f 'no-permission-config)]
+    [(not config) (values #f 'no-permission-config)]
     [(not (eq? (permission-config-policy-mode config) 'permissive))
      (values #f 'policy-mode-not-permissive)]
     [(for/or ([name (in-list spawn-tool-names)])
        (set-member? (permission-config-needs-approval-tools config) name))
      (values #f 'explicit-hitl-pinned)]
-    [else
-     (values #t 'policy-mode-permissive)]))
+    [else (values #t 'policy-mode-permissive)]))
