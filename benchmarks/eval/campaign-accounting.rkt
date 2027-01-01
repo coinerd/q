@@ -892,16 +892,31 @@
     ;; tokenizer guarantee: a remote account needs a proven bound before use.
     ;; Manifest-derived ceilings clamp the reservation before every send.
     (define limits (current-campaign-limits))
-    (define totals (and wire? (campaign-totals (campaign-state root) name)))
-    (define used-in
-      (if wire?
-          (hash-ref totals 'input-tokens)
-          0))
-    (define used-out
-      (if wire?
-          (hash-ref totals 'output-tokens)
-          0))
-    (define-values (in out) (admission-bound limits used-in used-out wire? bound cap))
+    (define preview (and wire? (campaign-state root)))
+    (define totals (and preview (campaign-totals preview name)))
+    ;; prior-tokens covers earlier pairs. Include the sibling's encumbered
+    ;; authority only in the cumulative preview, never in per-arm usage or
+    ;; check!, which already counts the whole pair at reservation time.
+    (define preview-limits
+      (if preview
+          (let ([other (campaign-totals preview (if (eq? arm 'B) "T" "B"))])
+            (hash-set limits
+                      'prior-tokens
+                      (+ (limit-value limits 'prior-tokens 0)
+                         (hash-ref other 'encumbered-input)
+                         (hash-ref other 'encumbered-output))))
+          limits))
+    (define-values (in out)
+      (admission-bound preview-limits
+                       (if totals
+                           (hash-ref totals 'encumbered-input)
+                           0)
+                       (if totals
+                           (hash-ref totals 'encumbered-output)
+                           0)
+                       wire?
+                       bound
+                       cap))
     (when (and wire? (not (and (positive? in) (positive? out))))
       (error 'campaign "ceiling reached before send"))
     (unless (and (exact-nonnegative-integer? in)
