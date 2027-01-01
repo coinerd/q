@@ -144,7 +144,9 @@
                   (unless (zero? (c-fsync fd))
                     (refuse "directory fsync failed")))
                 (lambda () (c-close fd))))
-(define (atomic-write! path record)
+;; Optional instrumentation is restricted to this trusted storage boundary.
+;; The observer receives no path, port or journal data.
+(define (atomic-write! path record #:stage [stage (lambda (_ thunk) (thunk))])
   (when (present? path)
     (check-file! path))
   (define dir (path-only path))
@@ -154,11 +156,12 @@
                   (file-or-directory-permissions temp #o600)
                   (call-with-output-file temp
                                          (lambda (out)
-                                           (write-bytes (bytes-for record) out)
-                                           (sync-port! out))
+                                           (stage 'write
+                                                  (lambda () (write-bytes (bytes-for record) out)))
+                                           (stage 'fsync (lambda () (sync-port! out))))
                                          #:exists 'truncate)
-                  (rename-file-or-directory temp path #t)
-                  (sync-directory! dir))
+                  (stage 'rename (lambda () (rename-file-or-directory temp path #t)))
+                  (stage 'directory-sync (lambda () (sync-directory! dir))))
                 (lambda ()
                   (when (file-exists? temp)
                     (delete-file temp)))))

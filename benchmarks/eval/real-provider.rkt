@@ -51,6 +51,7 @@
                   stream-chunk?
                   stream-chunk-usage)
          "economy.rkt"
+         (only-in "v10313-workloads.rkt" trusted-recovery-status)
          "evidence-diagnostics.rkt"
          "../../util/tool-outcomes.rkt"
          (only-in "../../tools/scheduler-execution.rkt" current-committed-tool-observer)
@@ -72,6 +73,7 @@
                   workspace-content-snapshot)
          (only-in "../mission/provider.rkt" sanitize-provider-preview)
          (only-in "../mission/runner.rkt"
+                  current-mission-boundary
                   run-mission/checkout
                   remove-mission-dirs
                   current-provider-factory
@@ -83,11 +85,13 @@
                   coding-task?
                   coding-task-id
                   coding-task-spec
-                  coding-task-defect-label
                   coding-task-budget
                   task-check-results
                   current-coding-price-table)
-         (only-in "campaign-timing.rkt" raise-campaign-timeout! current-campaign-execution-phase)
+         (only-in "campaign-timing.rkt"
+                  start-local-phase
+                  raise-campaign-timeout!
+                  current-campaign-execution-phase)
          (only-in "run.rkt" build-eval-meta))
 
 ;; v1.03.13 timing wave: timing_version 2 enables typed timeout diagnostics
@@ -358,7 +362,8 @@
 ;; ------------------------------------------------------------
 
 (module+ test-support
-  (provide current-pricing-observer))
+  (provide current-pricing-observer
+           build-controlled-record))
 
 (define (compute-cost-usd model input-tokens output-tokens)
   ((current-pricing-observer))
@@ -471,10 +476,15 @@
                                    exec-limit)))
       (enforce-ceiling! 'wall-ms elapsed (controlled-ceilings-wall-ms c))))
 
+(define (remember-controlled! e)
+  (when (and (current-record-failure) (exn:fail:controlled-run? e))
+    (box-cas! (current-record-failure) #f e)))
+
 ;; A ceiling breach must be visible even when the production loop swallows
 ;; the provider exception and returns a normal-looking result.
 (define (preflight! st cfg)
   (with-handlers ([exn:fail:controlled-run? (lambda (e)
+                                              (remember-controlled! e)
                                               (set-box! (usage-state-failure-box st) e)
                                               (raise e))])
     (check-budget! st cfg)))
@@ -489,6 +499,7 @@
 
 (define (guard-provider-call st thunk)
   (with-handlers ([exn:fail:controlled-run? (lambda (e)
+                                              (remember-controlled! e)
                                               (set-box! (usage-state-failure-box st) e)
                                               (raise e))]
                   [exn:fail? (lambda (e)
@@ -891,6 +902,7 @@
   (define model (controlled-identity-effective-model ident))
   (define recorded-failure (acc-value accounts 'failure #f))
   (define effective-infra-exn (or infra-exn (and (exn? recorded-failure) recorded-failure)))
+  (remember-controlled! effective-infra-exn)
   (define infra? (or (and infra-exn #t) (and recorded-failure #t)))
   (define status-ok? (eq? (hash-ref metrics 'status #f) 'ok))
   ;; v1.03.11: behavioral-oracle verdicts carry `result` rather than `ok?`.
@@ -902,11 +914,10 @@
   ;; authoritative. Verified completion depends ONLY on independent
   ;; project-directory checks, never on the agent's final-text success claim.
   (define verified? (and (not infra?) checks-ok?))
-  (define defect-result
-    (for/first ([r (in-list checks)]
-                #:when (equal? (hash-ref r 'label #f) (coding-task-defect-label task)))
-      r))
-  (define recovery? (and (not infra?) defect-result (hash-ref defect-result 'ok? #f)))
+  (define recovery-status
+    (if infra?
+        "unavailable"
+        (trusted-recovery-status (coding-task-id task) checks)))
   (define wall (hash-ref metrics 'wall-ms 0))
   (define in (provider-accounting-input-tokens accounts))
   (define out (provider-accounting-output-tokens accounts))
@@ -934,7 +945,9 @@
              'verified-completion?
              verified?
              'recovery-success?
-             recovery?
+             (equal? recovery-status "success")
+             'recovery-status
+             recovery-status
              'human-interventions
              (count-approval-events events)
              'useful-progress
@@ -1003,14 +1016,24 @@
   (define (note-outcome class _name)
     (call-with-semaphore outcome-lock
                          (lambda () (set-box! tool-outcomes (cons class (unbox tool-outcomes))))))
+  (define mission-boundary (current-mission-boundary))
+  (define end-setup (start-local-phase 'mission-setup))
+  (define (observe-boundary event session root)
+    (when (eq? event 'opened)
+      (end-setup)
+      (set! end-setup void))
+    (mission-boundary event session root))
   (define-values (metrics project sessions runtimes)
     (with-handlers ([exn:fail:controlled-run? (lambda (e)
+                                                (remember-controlled! e)
                                                 (set-box! caught e)
                                                 (define d (unbox dirs-box))
                                                 (when d
                                                   (remove-mission-dirs (car d) (cdr d)))
                                                 (values #f #f #f '()))])
-      (parameterize ([current-provider-factory factory]
+      (parameterize ([current-mission-boundary observe-boundary]
+                     [current-tool-phase-observer start-local-phase]
+                     [current-provider-factory factory]
                      ;; Bind completion evidence to the actual isolated mission
                      ;; workspace discovered by the factory, not the checkout.
                      [current-revision-snapshot
@@ -1021,6 +1044,7 @@
                                               (when (< (length retries) 17)
                                                 (set! retries (cons r retries))))])
         (run-mission/checkout (coding-task-spec task) round #:keep-dirs? #t))))
+  (end-setup)
   ;; Even if verification or record construction fails, do not strand the
   ;; disposable mission. A second cleanup fault must not mask that failure.
   (define cleaned? #f)

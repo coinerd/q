@@ -125,7 +125,6 @@
 
 (define MANIFEST-SCHEMA "q-v10311-campaign-manifest-v1")
 (define V10313-MANIFEST-SCHEMA "q-v10313-campaign-manifest-v2")
-(define current-v10313-surface-log (make-parameter (box '())))
 (define AUTHORIZATION-SCHEMA "q-v10311-campaign-authorization-v1")
 (define MODEL "glm-5.3-flash")
 (define ENDPOINT "https://api.z.ai/api/coding/paas/v4")
@@ -395,7 +394,7 @@
   (for/hash ([a (in-list ledger-arms)])
     (values a (gate-runtime workspace-key (string->symbol workload)))))
 
-(define (v10313-arm-parameterize pair workload surface-log)
+(define (v10313-arm-parameterize pair workload)
   (lambda (arm thunk)
     (define scheduled-entry
       (first (filter (lambda (r) (equal? (hash-ref r 'order) (symbol->string arm))) pair)))
@@ -408,18 +407,26 @@
     (parameterize ([current-policy-tool-projection-enabled enabled?]
                    [current-conclusively-unavailable-tools unavailable]
                    [current-provider-tool-surface-log arm-log])
-      (begin0 (thunk)
-        (set-box! surface-log
-                  (append (unbox surface-log)
-                          (map (lambda (e)
-                                 (hash-set* e
-                                            'arm
-                                            (symbol->string arm)
-                                            'treatment-arm
-                                            (hash-ref scheduled-entry 'arm)
-                                            'workload
-                                            workload))
-                               (reverse (unbox arm-log)))))))))
+      (thunk))))
+
+;; Export only reloaded, enriched records. The request ledger remains the
+;; sole accounting authority, not another copy in the condensed report.
+(define (pair-evidence state arms)
+  (define records
+    (for/list ([arm arms])
+      (for/fold ([rec (hash-ref state arm)]) ([k '(requests assemblies local-rejections)])
+        (hash-remove rec k))))
+  (define surfaces
+    (for*/list ([rec records]
+                [row (hash-ref rec 'provider-tool-surface)])
+      (hash-set* row
+                 'arm
+                 (hash-ref rec 'arm)
+                 'treatment-arm
+                 (hash-ref rec 'treatment-arm)
+                 'workload
+                 (hash-ref rec 'task))))
+  (hasheq 'treatment V10313-TREATMENT 'records records 'surface-log surfaces))
 
 (define (validate-authorization! auth manifest manifest-sha review-path)
   (require-hash! auth "authorization")
@@ -742,7 +749,9 @@
     (and (pair? own)
          (zero? physical-settled)
          (not independent-failure?)
-         (or (not infra-failure-code) (eq? infra-failure-code 'budget-exhaustion))
+         (or (not infra-failure-code)
+             (eq? infra-failure-code 'budget-exhaustion)
+             (equal? infra-failure-code "budget-exhaustion"))
          (or (eq? failure-kind 'fixture) (eq? failure-kind 'infrastructure))
          (or (eq? failure-kind 'infrastructure)
              (regexp-match? #px"incomplete evidence|assembly coverage" (or message "")))))
@@ -763,7 +772,7 @@
   (define m (exn-message e))
   (cond
     [(exn:fail:q-timeout? e) (transport-failure-stage e)]
-    [(regexp-match? #px"(?i:authorization|review|consume-once|single.use)" m) "authorization"]
+    [(terminal-failure? e) "local-persistence"]
     [(exn:fail:controlled-run? e)
      (case (exn:fail:controlled-run-code e)
        [(authorization authorization-expired review credential lineage) "authorization"]
@@ -791,6 +800,7 @@
                (if (equal? cls "provider-network") "provider-network" "provider-response")
                "local-validation")])]
        [else "local-validation"])]
+    [(regexp-match? #px"(?i:authorization|review|consume-once|single.use)" m) "authorization"]
     [else
      (define stage (transport-failure-stage e))
      (define cls (transport-diagnostic-class e))
@@ -817,33 +827,39 @@
       [(not controlled?) stage]
       [(or (evidence-diagnostic-code? key)
            (memq key
-                 '(accounting identity
-                              infrastructure
-                              adapter-reconciliation
-                              assembly-coverage
-                              authorization
-                              authorization-expired
-                              backend-pin
-                              budget-exhaustion
-                              ceilings
-                              config
-                              credential
-                              evidence-policy
-                              isolation
-                              lineage
-                              review
-                              schedule
-                              schema
-                              treatment
-                              bad-config
-                              bad-evidence-class
-                              identity-incomplete
-                              invalid-ceiling
-                              ceilings-missing
-                              identity-override-detected
-                              authorization-required
-                              infra-failure
-                              identity-model-mismatch)))
+                 '(terminal-invalid ceiling-provider-quota-exceeded
+                                    ceiling-input-tokens-exceeded
+                                    ceiling-output-tokens-exceeded
+                                    ceiling-wall-ms-exceeded
+                                    ceiling-retries-exceeded
+                                    accounting
+                                    identity
+                                    infrastructure
+                                    adapter-reconciliation
+                                    assembly-coverage
+                                    authorization
+                                    authorization-expired
+                                    backend-pin
+                                    budget-exhaustion
+                                    ceilings
+                                    config
+                                    credential
+                                    evidence-policy
+                                    isolation
+                                    lineage
+                                    review
+                                    schedule
+                                    schema
+                                    treatment
+                                    bad-config
+                                    bad-evidence-class
+                                    identity-incomplete
+                                    invalid-ceiling
+                                    ceilings-missing
+                                    identity-override-detected
+                                    authorization-required
+                                    infra-failure
+                                    identity-model-mismatch)))
        (symbol->string key)]
       [else "controlled-unknown"]))
   (define detail
@@ -1041,7 +1057,24 @@
           'no-replacement-runs
           #t))
 
+(define (terminal-failure? e)
+  (and (not (exn:fail:controlled-run? e))
+       (not (exn:fail:q-timeout? e))
+       (string-prefix? (symbol->string (campaign-failure-site e)) "terminal-")))
+
 (define (run-diagnostic-class e ctx)
+  (cond
+    [(terminal-failure? e) "local-persistence"]
+    [(and (exn:fail:controlled-run? e)
+          (not (eq? (exn:fail:controlled-run-code e) 'adapter-reconciliation)))
+     (case (exn:fail:controlled-run-code e)
+       [(accounting) "local-accounting"]
+       [(budget-exhaustion) "budget-exhaustion"]
+       [(infrastructure) "genuine-transport"]
+       [else "local-validation"])]
+    [else (row-diagnostic-class e ctx)]))
+
+(define (row-diagnostic-class e ctx)
   (define base
     (if (exn:fail:q-timeout? e)
         "local-timeout"
@@ -1176,8 +1209,6 @@
   (define pairs
     (group-by (lambda (r) (hash-ref r 'workspace_key))
               (sort runs < #:key (lambda (r) (hash-ref r 'seq)))))
-  (when v2?
-    (set-box! (current-v10313-surface-log) '()))
   (define started ((current-v10311-clock)))
   (define started-ms ((current-campaign-monotonic-ms)))
   (define prior-states '())
@@ -1237,10 +1268,8 @@
                     (and (equal? (hash-ref r 'arm) "ON")
                          (gate-runtime (hash-ref r 'workspace_key)
                                        (string->symbol (hash-ref r 'workload))))))))
-    (define surface-log (current-v10313-surface-log))
-    (define condensed-box (box '()))
     (define workload (hash-ref (first pair) 'workload))
-    (define arm-parameterize (and v2? (v10313-arm-parameterize pair workload surface-log)))
+    (define arm-parameterize (and v2? (v10313-arm-parameterize pair workload)))
     (define pair-root (build-path root (hash-ref (first pair) 'workspace_key)))
 
     (define pair-context
@@ -1282,13 +1311,30 @@
     ;; Reconciliation already counts durable rejections. An additional
     ;; assembly mismatch is an independent defect, never isolated exhaustion.
     (define settlement-failure (box #f))
+    (define record-failure (box #f))
+    (define arm-timing (hasheq))
+    (define (arm-finish arm snapshot)
+      (set! arm-timing (hash-set arm-timing arm snapshot))
+      (define ctx (current-v10311-failure-context))
+      (set-box! ctx (hash-set (unbox ctx) 'arm-timing arm-timing)))
     (define (arm-start arm)
+      (set-box! record-failure #f)
       (set-box! (current-v10311-failure-context)
                 (hash-set* pair-context 'phase "run" 'ledger-arm (symbol->string arm))))
     (define outcome
-      (with-handlers ([exn:fail? (lambda (e) (list 'failed (or (unbox settlement-failure) e)))])
+      (with-handlers ([exn:fail? (lambda (e)
+                                   (define primary
+                                     (or (unbox settlement-failure) (unbox record-failure) e))
+                                   (unless (eq? primary e)
+                                     (define ctx (current-v10311-failure-context))
+                                     (set-box! ctx
+                                               (hash-set (unbox ctx)
+                                                         'secondary-site
+                                                         (symbol->string (campaign-failure-site e)))))
+                                   (list 'failed primary))])
         (define pair-result
           (parameterize ([current-settlement-failure settlement-failure]
+                         [current-record-failure record-failure]
                          [current-live-authorization
                           (and (not simulated?) (live-authorization manifest-sha api-key #f))]
                          [current-campaign-limits
@@ -1340,10 +1386,8 @@
                            (hash-ref rec 'verified-completion? #f)
                            'economy
                            (jsonable (hash-ref rec 'economy (hasheq)))
-                           'evidence-diagnostic
-                           (hash-ref rec 'evidence-diagnostic (hasheq))
-                           'operation-stages
-                           (hash-ref rec 'operation-stages (hasheq))
+                           'recovery-status
+                           (hash-ref rec 'recovery-status)
                            'terminal-outcome
                            (let ([o (hash-ref rec 'terminal-outcome #f)])
                              (if (symbol? o)
@@ -1394,8 +1438,6 @@
                                         (round (/ (for/sum ([a (in-list actuals)]) (car a))
                                                   (length actuals)))
                                         0)))))
-                 (when v2?
-                   (set-box! condensed-box (cons condensed (unbox condensed-box))))
                  (if endpoint
                      (let ([extras (live-reconciliation-extras pair-root ledger-arm)])
                        (hash-set* condensed
@@ -1424,7 +1466,9 @@
                                        (and v2? (v10313-permission-config workload)))
              #:gate-runtimes gate-runtimes
              #:arm-start arm-start
+             #:arm-finish arm-finish
              #:arm-parameterize arm-parameterize)))
+        (set-box! record-failure #f)
         (when (unbox settlement-failure)
           (raise (unbox settlement-failure)))
         ;; Mixed-failure precedence: inspect both arms before attributing the
@@ -1490,14 +1534,10 @@
                     (hash-ref (first pair) 'workspace_key)
                     'runs
                     pair-description
+                    'arm-timing
+                    arm-timing
                     'e3-evidence
-                    (and v2?
-                         (hasheq 'treatment
-                                 V10313-TREATMENT
-                                 'records
-                                 (reverse (unbox condensed-box))
-                                 'surface-log
-                                 (reverse (unbox surface-log))))
+                    (and v2? (pair-evidence state ledger-arms))
                     'evidence-class
                     (hash-ref pair-result 'evidence-class)
                     'totals
@@ -1573,6 +1613,7 @@
                [cumulative-quota? (remaining-quota? states-for-quota ceiling started-ms)]
                [safety-preconditions?
                 (and (not (unbox settlement-failure))
+                     (not (hash-has-key? ctx 'secondary-site))
                      (for/and ([s (in-list prior-states)])
                        (conclusive-accounting? s))
                      (if failed-state
@@ -1634,7 +1675,19 @@
                                'failed-rows
                                failed-rows))
           (define skipped
-            (hasheq 'status
+            ;; Preserve a durable sibling (including its final diagnostics)
+            ;; without counting the interrupted pair as a comparison.
+            (hasheq 'e3-evidence
+                    (and v2?
+                         failed-state
+                         (pair-evidence failed-state
+                                        (filter (lambda (a) (hash-has-key? failed-state a))
+                                                ledger-arms)))
+                    'arm-timing
+                    arm-timing
+                    'secondary-site
+                    (hash-ref ctx 'secondary-site #f)
+                    'status
                     "incomplete"
                     'workspace-key
                     (hash-ref (first pair) 'workspace_key)
@@ -1760,7 +1813,9 @@
                    (hash-ref manifest 'timing_version 1)
                    'e3-attribution
                    (v10313-e3-attribution (append (reverse pair-reports) (reverse skipped-reports))
-                                          (reverse (unbox (current-v10313-surface-log)))
+                                          (append* (for/list ([p (in-list (reverse pair-reports))])
+                                                     (hash-ref (hash-ref p 'e3-evidence)
+                                                               'surface-log)))
                                           #:evidence-class evidence-class)
                    'evaluation-rules
                    pre-registered-evaluation-rules)

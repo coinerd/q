@@ -444,5 +444,6 @@
  ("util/safe-mode/safe-mode-state.rkt" (project-root . CONFIGURATION)
                                        (current-safe-mode-config . CONFIGURATION)
                                        (current-safe-mode . CONFIGURATION))
- ("util/tool-outcomes.rkt" (current-tool-outcome-observer . ITERATION_LOCAL))
+ ("util/tool-outcomes.rkt" (current-tool-outcome-observer . ITERATION_LOCAL)
+                           (current-tool-phase-observer . ITERATION_LOCAL))
  ("util/truncation.rkt" (output-overflow-dir . CONFIGURATION)))

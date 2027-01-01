@@ -139,8 +139,11 @@
                                      invalid-argument-runs
                                      observer-failure-runs
                                      defect-label-mismatch-runs
-                                     recovery-success-runs)])
+                                     recovery-failure-runs)])
     (check-equal? (hash-ref metrics k) 0))
+  ;; Both test-fix and partial-recovery now require all three trusted
+  ;; subgoals. Interface-change is inapplicable, not a failed recovery.
+  (check-equal? (hash-ref metrics 'recovery-success-runs) 12)
   ;; Verification overhead is timing-dependent: assert ON-only positive ms.
   (check-true (> (hash-ref metrics 'verification-overhead) 0))
   (check-true (hash? (hash-ref metrics 'operation-stages))))

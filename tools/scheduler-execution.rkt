@@ -344,7 +344,7 @@
                       (observer tc-name final-args))))
              (when finish
                (note-tool-outcome! 'committed tc-name))
-             (define result (execute-approved-tool))
+             (define result (call-with-tool-phase 'tool-execution execute-approved-tool))
              (when finish
                (with-handlers ([exn:fail? void])
                  (finish (tool-result-is-error? result))))
@@ -430,12 +430,16 @@
              ;; Tool-owned approval (spawn) executes without the generic
              ;; callback; the handler's internal broker gate remains authoritative.
              [(tool-name-tool-owned-approval? tc-name) (execute-committed-invocation)]
-             [(not (tool-needs-approval? perm-cfg tc-name)) (execute-committed-invocation)]
+             [(not (call-with-tool-phase 'permission-check
+                                         (lambda () (tool-needs-approval? perm-cfg tc-name))))
+              (execute-committed-invocation)]
              [else
               (define commitment-digest (tool-approval-commitment-digest tc-name final-args))
               (define approval
                 (with-handlers ([exn:fail? (lambda (_) #f)])
-                  (request-approval perm-cfg tc-name final-args ev-pub)))
+                  (call-with-tool-phase 'permission-request
+                                        (lambda ()
+                                          (request-approval perm-cfg tc-name final-args ev-pub)))))
               (cond
                 [(eq? approval #t) (execute-committed-invocation)]
                 [(approval-grant? approval)

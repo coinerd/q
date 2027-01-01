@@ -23,6 +23,8 @@
          v10313-lookup-coding-task
          v10313-behavior-prompt
          v10313-subgoal-labels
+         recovery-subgoal-labels
+         trusted-recovery-status
          v10313-behavioral-results
          v10313-negative-controls
          v10313-valid-alternatives
@@ -377,6 +379,53 @@
     [(r13-tool-families)
      '(r13-tf-east-fixed r13-tf-east-direct r13-tf-west-preserved r13-tf-notes-preserved)]
     [else '()]))
+
+;; Recovery is not a synonym for task completion. Only W-PR starts from
+;; interrupted work in R13; every check, including preservation, is required.
+;; Keep the earlier partial task and single-defect controls explicit too.
+;; An unknown binding (#f) is never an intentional exclusion ('()).
+(define (recovery-subgoal-labels id)
+  (case id
+    [(r13-recovery) (v10313-subgoal-labels id)]
+    [(r13-multi-file r13-debug r13-tool-families interface-change) '()]
+    [(partial-recovery)
+     '(partial-recovery-slug partial-recovery-title-case partial-recovery-word-count)]
+    [(test-fix) '(test-fix-defect test-fix-preserved test-fix-test-file-preserved)]
+    [(bug-fix diagnose refactor) (list id)]
+    [(feature) '(read-first feature)]
+    [else #f]))
+
+;; Raw trusted checks have symbol labels/results and redundant booleans. The
+;; durable economy projection retains just string labels and verdicts.
+(define (trusted-recovery-status id checks #:sealed? [sealed? #f])
+  (define required (recovery-subgoal-labels id))
+  (define (check-field c key)
+    (define v (and (hash? c) (hash-ref c key #f)))
+    (if sealed?
+        (and (string? v) (string->symbol v))
+        v))
+  (define (valid? c)
+    (define result (check-field c 'result))
+    (and (memq result '(pass fail))
+         (or (and sealed? (not (hash-has-key? c 'source)))
+             (eq? (check-field c 'source) 'behavior-v2)
+             (eq? (check-field c 'label) 'read-first))
+         (or (and sealed? (not (hash-has-key? c 'ok?)))
+             (eq? (hash-ref c 'ok? 'missing) (eq? result 'pass)))))
+  (cond
+    [(null? required) "not-applicable"]
+    [(or (not required)
+         (not (list? checks))
+         (not (= (length checks) (length required)))
+         (not (andmap valid? checks))
+         (not (for/and ([label required])
+                (for/or ([c checks])
+                  (eq? label (check-field c 'label))))))
+     "unavailable"]
+    [(for/and ([c checks])
+       (eq? (check-field c 'result) 'pass))
+     "success"]
+    [else "failure"]))
 
 (define (v10313-behavioral-results id dir)
   (define labels (v10313-subgoal-labels id))
