@@ -30,25 +30,47 @@
 (define repo (simplify-path (build-path (current-directory) "..")))
 
 (define r7-usage
-  '((6392 30) (6568 27) (6685 47) (6768 130) (7103 95)
-    (7238 48) (7388 31) (7432 56) (7528 52) (7600 50)
-    (8000 70) (8100 75)))
+  '((6392 30) (6568 27)
+              (6685 47)
+              (6768 130)
+              (7103 95)
+              (7238 48)
+              (7388 31)
+              (7432 56)
+              (7528 52)
+              (7600 50)
+              (8000 70)
+              (8100 75)))
 
 (define (limits #:per-run-tokens [per-run 40000])
-  (hasheq 'per-run-tokens per-run
-          'input-tokens per-run
-          'output-tokens per-run
-          'provider-quota 15
-          'total-tokens 1800000
-          'total-requests 270
-          'cumulative-model-time-ms 1080000
-          'total-elapsed-ms 10800000
-          'prior-tokens 0
-          'prior-requests 0
-          'prior-model-time-ms 0
-          'elapsed-start-ms #f
-          'arm-time-ms 600000
-          'campaign-time-ms 1200000))
+  (hasheq 'per-run-tokens
+          per-run
+          'input-tokens
+          per-run
+          'output-tokens
+          per-run
+          'provider-quota
+          15
+          'total-tokens
+          1800000
+          'total-requests
+          270
+          'cumulative-model-time-ms
+          1080000
+          'total-elapsed-ms
+          10800000
+          'prior-tokens
+          0
+          'prior-requests
+          0
+          'prior-model-time-ms
+          0
+          'elapsed-start-ms
+          #f
+          'arm-time-ms
+          600000
+          'campaign-time-ms
+          1200000))
 
 (define cfg
   (make-controlled-config
@@ -69,8 +91,8 @@
    #:tool-set '("read" "edit" "write" "bash" "set-task-state")))
 
 (define (fresh-root)
-  (define root (build-path (find-system-path 'temp-dir)
-                           (format "q-arm-local-admission-~a" (random 1000000000))))
+  (define root
+    (build-path (find-system-path 'temp-dir) (format "q-arm-local-admission-~a" (random 1000000000))))
   (make-directory* root)
   (file-or-directory-permissions root #o700)
   (initialize-campaign! root)
@@ -79,8 +101,7 @@
 ;; Bind a deliberately shared ambient admission-log box around the pair.
 ;; Arm-local accounting must ignore it so an earlier arm's rejection never
 ;; contaminates the second arm's reconciliation.
-(define (run-pair root #:reject-order [reject-order '(B)]
-                 #:usage-sequence [usage r7-usage])
+(define (run-pair root #:reject-order [reject-order '(B)] #:usage-sequence [usage r7-usage])
   (define ambient (box '()))
   (call-with-v10311-loopback
    (lambda (endpoint)
@@ -98,16 +119,26 @@
                                         (make-producer void)
                                         #:repo-dir repo))
           (define t (campaign-totals (campaign-state root) (if (eq? _arm 'B) "B" "T")))
-          (hasheq 'task "interface-change"
-                  'verified (hash-ref rec 'verified-completion? #f)
-                  'economy (hash-ref rec 'economy (hasheq))
-                  'infra-failure? (and (hash-ref rec 'infra-failure? #f) #t)
-                  'completed-streams (hash-ref t 'completed-streams 0)
-                  'observed-input (hash-ref t 'observed-input 0)
-                  'observed-output (hash-ref t 'observed-output 0)
-                  'physical-requests (hash-ref t 'physical-requests 0)
-                  'settled-failures (hash-ref t 'settled-failures 0)
-                  'unsettled (hash-ref t 'unsettled 0)))
+          (hasheq 'task
+                  "interface-change"
+                  'verified
+                  (hash-ref rec 'verified-completion? #f)
+                  'economy
+                  (hash-ref rec 'economy (hasheq))
+                  'infra-failure?
+                  (and (hash-ref rec 'infra-failure? #f) #t)
+                  'completed-streams
+                  (hash-ref t 'completed-streams 0)
+                  'observed-input
+                  (hash-ref t 'observed-input 0)
+                  'observed-output
+                  (hash-ref t 'observed-output 0)
+                  'physical-requests
+                  (hash-ref t 'physical-requests 0)
+                  'settled-failures
+                  (hash-ref t 'settled-failures 0)
+                  'unsettled
+                  (hash-ref t 'unsettled 0)))
         #:endpoint endpoint
         #:arms '(B T)
         #:settings #f
@@ -115,12 +146,11 @@
         #:config cfg
         #:arm-parameterize
         (lambda (arm thunk)
-          (parameterize ([current-campaign-limits
-                          (limits #:per-run-tokens
-                                  (cond
-                                    [(memq arm reject-order) 40000]
-                                    [(eq? arm 'B) 100000]
-                                    [else 100000]))])
+          (parameterize ([current-campaign-limits (limits #:per-run-tokens
+                                                          (cond
+                                                            [(memq arm reject-order) 40000]
+                                                            [(eq? arm 'B) 100000]
+                                                            [else 100000]))])
             (thunk))))))
    #:usage-sequence usage))
 
@@ -143,10 +173,19 @@
 
 (test-case "ON-first rejection does not contaminate subsequent successful OFF execution"
   (define root (fresh-root))
-  (run-pair root #:reject-order '(T)
-            #:usage-sequence '((1000 20) (1000 20) (1000 20) (1000 20)
-                               (8000 70) (8000 70) (8000 70) (8000 70)
-                               (8000 70) (8000 70) (8000 70) (8000 70)))
+  (run-pair root
+            #:reject-order '(T)
+            #:usage-sequence '((1000 20) (1000 20)
+                                         (1000 20)
+                                         (1000 20)
+                                         (8000 70)
+                                         (8000 70)
+                                         (8000 70)
+                                         (8000 70)
+                                         (8000 70)
+                                         (8000 70)
+                                         (8000 70)
+                                         (8000 70)))
   (define b (arm-record root 'B))
   (define t (arm-record root 'T))
   (check-true (hash? b))

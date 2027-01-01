@@ -41,7 +41,8 @@
 
 (define (body code)
   (if code
-      (jsexpr->bytes (hasheq 'error (hasheq 'code code 'message "raw provider text must never be retained")))
+      (jsexpr->bytes (hasheq 'error
+                             (hasheq 'code code 'message "raw provider text must never be retained")))
       #""))
 
 (test-case "distinct rate-limit categories map from allowlisted provider error codes"
@@ -59,13 +60,12 @@
   (define m
     (extract-provider-rate-limit-metadata
      #:status 429
-     #:headers '("HTTP/1.1 429 Too Many Requests"
-                 "Retry-After: 17"
-                 "x-ratelimit-remaining: 0"
-                 "x-ratelimit-limit: 100"
-                 "x-ratelimit-reset: 1798360000"
-                 "Authorization: Bearer sk-secret-value"
-                 "Set-Cookie: session=secret")
+     #:headers '("HTTP/1.1 429 Too Many Requests" "Retry-After: 17"
+                                                  "x-ratelimit-remaining: 0"
+                                                  "x-ratelimit-limit: 100"
+                                                  "x-ratelimit-reset: 1798360000"
+                                                  "Authorization: Bearer sk-secret-value"
+                                                  "Set-Cookie: session=secret")
      #:body (body "concurrency_limit_exceeded")))
   (check-equal? (hash-ref m 'http-status) 429)
   (check-equal? (hash-ref m 'provider-error-code) "concurrency_limit_exceeded")
@@ -76,11 +76,12 @@
   (check-equal? (hash-ref m 'x-ratelimit-reset) 1798360000)
   (check-equal? (hash-ref m 'metadata-status) "complete")
   (define serialized (with-output-to-string (lambda () (write m))))
-  (check-false (regexp-match? #px"(?i:sk-secret|session=secret|raw provider text|Authorization|Set-Cookie)" serialized)))
+  (check-false (regexp-match?
+                #px"(?i:sk-secret|session=secret|raw provider text|Authorization|Set-Cookie)"
+                serialized)))
 
 (test-case "missing metadata stays unavailable instead of inventing a category or delay"
-  (define m
-    (extract-provider-rate-limit-metadata #:status 429 #:headers '() #:body #""))
+  (define m (extract-provider-rate-limit-metadata #:status 429 #:headers '() #:body #""))
   (check-equal? (hash-ref m 'http-status) 429)
   (check-false (hash-ref m 'provider-error-code))
   (check-false (hash-ref m 'rate-limit-category))
@@ -92,7 +93,8 @@
   (define cases
     (list (cons #"not-json" "malformed")
           (cons (jsexpr->bytes (hasheq 'error (hasheq 'message "quota_exceeded"))) "missing-code")
-          (cons (jsexpr->bytes (hasheq 'error (hasheq 'code 12345 'message "secret"))) "malformed-code")
+          (cons (jsexpr->bytes (hasheq 'error (hasheq 'code 12345 'message "secret")))
+                "malformed-code")
           (cons (jsexpr->bytes (hasheq 'error (hasheq 'code (make-string 200 #\a)))) "malformed-code")
           (cons (jsexpr->bytes (hasheq 'error (hasheq 'code "bad/sym;secret"))) "malformed-code")))
   (for ([item (in-list cases)])
@@ -101,18 +103,18 @@
     (define m
       (extract-provider-rate-limit-metadata
        #:status 429
-       #:headers '("Retry-After: not-a-number"
-                   "x-ratelimit-remaining: remaining"
-                   "Authorization: Bearer sk-secret")
+       #:headers '("Retry-After: not-a-number" "x-ratelimit-remaining: remaining"
+                                               "Authorization: Bearer sk-secret")
        #:body payload))
     (check-equal? (hash-ref m 'http-status) 429)
     (check-false (hash-ref m 'retry-after-ms #f))
     (check-false (hash-ref m 'x-ratelimit-remaining #f))
     (check-false (hash-ref m 'rate-limit-category))
     (check-not-false (member (hash-ref m 'metadata-status) (list expected "malformed"))
-                (format "payload case ~a status ~a" expected (hash-ref m 'metadata-status)))
+                     (format "payload case ~a status ~a" expected (hash-ref m 'metadata-status)))
     (define serialized (with-output-to-string (lambda () (write m))))
-    (check-false (regexp-match? #px"(?i:sk-secret|not-a-number|remaining|not-json|bad/sym)" serialized))))
+    (check-false (regexp-match? #px"(?i:sk-secret|not-a-number|remaining|not-json|bad/sym)"
+                                serialized))))
 
 (test-case "HTTP helper propagates only allowlisted metadata into structured failure context"
   (define ctx
@@ -127,22 +129,28 @@
                               (with-output-to-string (lambda () (write ctx)))))
   ;; Status is optional by contract; default #f must never raise.
   (check-false (hash-ref (build-network-failure-context #:kind 'http-status) 'metadata-status #f))
-  (check-equal?
-   (hash-ref (extract-provider-rate-limit-metadata
-              #:status 429 #:headers '("Retry-After: 2.5") #:body (body "rate_limit_exceeded"))
-             'retry-after-ms)
-   2500))
+  (check-equal? (hash-ref (extract-provider-rate-limit-metadata #:status 429
+                                                                #:headers '("Retry-After: 2.5")
+                                                                #:body (body "rate_limit_exceeded"))
+                          'retry-after-ms)
+                2500))
 
 (test-case "campaign accounting exposes only allowlisted fields from provider-error context"
   (define e
     (provider-error "429: raw provider text sk-secret"
                     (current-continuation-marks)
-                    (hasheq 'http-status 429
-                            'provider-error-code "rate_limit_exceeded"
-                            'rate-limit-category "request-rate-limit"
-                            'retry-after-ms 17000
-                            'x-ratelimit-remaining 0
-                            'response-headers '("Retry-After: 17"))
+                    (hasheq 'http-status
+                            429
+                            'provider-error-code
+                            "rate_limit_exceeded"
+                            'rate-limit-category
+                            "request-rate-limit"
+                            'retry-after-ms
+                            17000
+                            'x-ratelimit-remaining
+                            0
+                            'response-headers
+                            '("Retry-After: 17"))
                     'rate-limit
                     429))
   (check-equal? (transport-failure-stage e) "http-rate-limit")
@@ -159,9 +167,9 @@
 
 (define (fresh-path suffix)
   (define p
-    (build-path (find-system-path 'temp-dir)
-                (format "q-v10313-rl-~a-~a" suffix (random 1000000000))))
-  (when (file-exists? p) (delete-file p))
+    (build-path (find-system-path 'temp-dir) (format "q-v10313-rl-~a-~a" suffix (random 1000000000))))
+  (when (file-exists? p)
+    (delete-file p))
   p)
 
 (define (run-429-rehearsal fault)
@@ -174,8 +182,8 @@
      (lambda (endpoint)
        (parameterize ([current-v10311-clock fixed-clock]
                       [current-v10311-ancestry-check pinned-ancestry]
-                      [current-campaign-permit-hook
-                       (lambda (id) (set-box! ids (append (unbox ids) (list id))))])
+                      [current-campaign-permit-hook (lambda (id)
+                                                      (set-box! ids (append (unbox ids) (list id))))])
          (run-v10311-campaign! #:manifest manifest-path
                                #:authorization auth-path
                                #:review review-path
@@ -187,7 +195,9 @@
      #:faults (hasheq 1 fault)
      #:id-box ids))
   (define ledger-files
-    (for/list ([d (in-list (if (directory-exists? root) (directory-list root) '()))]
+    (for/list ([d (in-list (if (directory-exists? root)
+                               (directory-list root)
+                               '()))]
                #:when (file-exists? (build-path root d "campaign.json")))
       (build-path root d "campaign.json")))
   (define rows
@@ -207,7 +217,7 @@
   (check-false (hash-has-key? failed-row 'response-headers))
   (define serialized
     (with-output-to-string
-      (lambda () (write (list rows (and (file-exists? out) (call-with-input-file out read-json)))))))
+     (lambda () (write (list rows (and (file-exists? out) (call-with-input-file out read-json)))))))
   (check-false (regexp-match? #px"(?i:raw provider text|sk-secret|authorization:)" serialized))
 
   (match-define (list out2 rows2) (run-429-rehearsal 'http-429-missing-metadata))
@@ -224,11 +234,11 @@
   (check-false (hash-ref failed-row3 'rate-limit-category #f))
   (check-false (hash-ref failed-row3 'retry-after-ms #f))
   (check-equal? (hash-ref failed-row3 'metadata-status #f) "malformed")
-  (check-equal? (length (filter (lambda (r)
-                                  (equal? (hash-ref r 'failure-stage #f) "http-rate-limit"))
+  (check-equal? (length (filter (lambda (r) (equal? (hash-ref r 'failure-stage #f) "http-rate-limit"))
                                 rows3))
                 1)
   (define serialized3
     (with-output-to-string
-      (lambda () (write (list rows3 (and (file-exists? out3) (call-with-input-file out3 read-json)))))))
+     (lambda ()
+       (write (list rows3 (and (file-exists? out3) (call-with-input-file out3 read-json)))))))
   (check-false (regexp-match? #px"(?i:not-json-secret|garbage)" serialized3)))

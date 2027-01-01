@@ -317,6 +317,35 @@
     (delete-directory/files iso-addon #:must-exist? #f))
 
   ;; -----------------------------------------------------------------------
+  (test-case "qualification requires command success and an unambiguous 7/7 preflight"
+    (define pass "PREFLIGHT: PASS (7 pass, 0 fail, 0 skip)")
+    (define fail "PREFLIGHT: FAIL (6 pass, 1 fail, 0 skip)")
+    (define (probe text status)
+      (define out (open-output-string))
+      (define code
+        (parameterize ([current-output-port out]
+                       [current-error-port (open-output-string)])
+          (system*/exit-code
+           shell-bin
+           "-c"
+           (string-append "QUALIFY_SOURCE_ONLY=1; source \"$1\"; "
+                          "run_as_user() { echo \"$reply\"; return \"$fixture_status\"; }; "
+                          "reply=$2; fixture_status=$3; run_release_preflight fixture; finish")
+           "probe"
+           wrapper
+           text
+           (~a status))))
+      (check-equal? (zero? code) (string-contains? (get-output-string out) "release_preflight=pass"))
+      (zero? code))
+    (check-true (probe (string-append "heading\n" pass "\n[PASS] readiness") 0))
+    (for ([text (list fail
+                      ""
+                      "PREFLIGHT: INCOMPLETE (6 pass, 0 fail, 1 skip)"
+                      (string-append fail "\n" pass)
+                      (string-append pass "\n" pass))])
+      (check-false (probe text 0) text))
+    (check-false (probe pass 1)))
+
   ;; (h) The workflows gate uses the unsharded suite spelling.
   ;;
   ;; The `workflows` lane is defined two-shard; --record-gate-evidence is

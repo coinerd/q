@@ -291,6 +291,21 @@ gate_args_for_suite() {
 # ---------------------------------------------------------------------------
 # Full qualification (only reachable with a working non-interactive namespace).
 # ---------------------------------------------------------------------------
+run_release_preflight() {
+  # qtool can exit zero after successfully delivering a negative verdict.
+  # Preserve its transcript, but require both independent success signals.
+  local output rc=0 summaries
+  output="$(run_as_user "$1")" || rc=$?
+  printf '%s\n' "$output"
+  summaries="$(grep '^PREFLIGHT:' <<<"$output" || true)"
+  if [[ $rc -eq 0 && $summaries == 'PREFLIGHT: PASS (7 pass, 0 fail, 0 skip)' ]]; then
+    kv "release_preflight" "pass"
+  else
+    kv "release_preflight" "fail"
+    fail "release_preflight requires successful exit and exactly one 7/7 PASS verdict"
+  fi
+}
+
 find_qtool() {
   local candidate
   for candidate in \
@@ -550,8 +565,7 @@ do_namespace_qualify() {
       local params qtool_q
       params="$(printf '{"q_dir": "%s", "version": "%s"}' "$WORKTREE" "$version")"
       qtool_q="$(shell_quote "$qtool")"
-      run_as_user "cd $worktree_q && $qtool_q release_preflight $(shell_quote "$params")"
-      kv "release_preflight" "pass"
+      run_release_preflight "cd $worktree_q && $qtool_q release_preflight $(shell_quote "$params")"
       kv "release_version" "$version"
     fi
   fi

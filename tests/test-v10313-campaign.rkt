@@ -188,28 +188,35 @@
         (check-true (positive? (hash-ref outcomes 'denied 0)) (format "tool-outcomes=~a" outcomes)))))
   ;; Exact proposed live ceilings are enforced in the 16-run rehearsal.
   (check-equal? (hash-ref report 'ceilings)
-                (hasheq 'per_run_tokens 110000
-                        'per_run_requests 15
-                        'per_run_model_time_ms 60000
-                        'total_tokens 1760000
-                        'physical_provider_requests 240
-                        'cumulative_model_time_ms 960000
-                        'total_elapsed_ms 10800000
-                        'per_send_output_tokens 3333))
+                (hasheq 'per_run_tokens
+                        110000
+                        'per_run_requests
+                        15
+                        'per_run_model_time_ms
+                        60000
+                        'total_tokens
+                        1760000
+                        'physical_provider_requests
+                        240
+                        'cumulative_model_time_ms
+                        960000
+                        'total_elapsed_ms
+                        10800000
+                        'per_send_output_tokens
+                        3333))
   ;; Receiving-endpoint schema verification after adapter serialization: every
   ;; request's exact tool identity set must equal an expected workload/arm set.
   (define wire (reverse (unbox wire-log)))
   (define expected-identity-sets
-    (for*/list ([w (in-list (list "r13-multi-file" "r13-debug"
-                                  "r13-recovery" "r13-tool-families"))]
+    (for*/list ([w (in-list (list "r13-multi-file" "r13-debug" "r13-recovery" "r13-tool-families"))]
                 [arm (in-list '("ON" "OFF"))])
       (expected-advertised-names w arm)))
   (check-equal? (length wire) (unbox count))
   (check-true (>= (length wire) 16))
   (for ([e (in-list wire)])
-    (check-not-false (member (hash-ref e 'tool-names) expected-identity-sets)
-                (format "tool-count=~a names=~a"
-                        (hash-ref e 'tool-count) (hash-ref e 'tool-names))))
+    (check-not-false
+     (member (hash-ref e 'tool-names) expected-identity-sets)
+     (format "tool-count=~a names=~a" (hash-ref e 'tool-count) (hash-ref e 'tool-names))))
   (check-true (for/or ([e (in-list wire)])
                 (= (hash-ref e 'tool-count) 7)))
   (check-true (for/or ([e (in-list wire)])
@@ -222,8 +229,7 @@
   (check-equal? (hash-ref attribution 'complete-pairs) 8)
   (check-equal? (hash-ref attribution 'incomplete-pairs) 0)
   (check-equal? (length (hash-ref attribution 'per-pair)) 8)
-  (check-equal? (hash-ref (hash-ref attribution 'isolated-schema-savings) 'status)
-                "offline-fixture")
+  (check-equal? (hash-ref (hash-ref attribution 'isolated-schema-savings) 'status) "offline-fixture")
   (check-equal? (hash-ref (hash-ref attribution 'realised-provider-usage) 'status) "offline-fixture")
   (check-equal? (hash-ref attribution 'evidence-class) "deterministic-fixture")
   (define primary (hash-ref attribution 'primary-endpoint))
@@ -256,7 +262,9 @@
   (check-equal? (hash-ref effect 'mean-saved-estimated-tokens) 4931)
   (check-equal? (hash-ref effect 'total-saved-tools-bytes) 39450)
   (define attribution
-    (v10313-e3-attribution (list (hasheq 'status "complete" 'runs
+    (v10313-e3-attribution (list (hasheq 'status
+                                         "complete"
+                                         'runs
                                          (list (hasheq 'arm
                                                        "OFF"
                                                        'observed-input
