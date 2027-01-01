@@ -42,7 +42,12 @@
 
 ;; Exact-ceiling disposable rehearsal. Trap any entry to either pricing function
 ;; before the function reads a table, including after the outer handler unwinds.
-(define (exercise observe inspect #:blocked? [blocked? #f] #:usage [usage #f])
+(define (exercise observe
+                  inspect
+                  #:blocked? [blocked? #f]
+                  #:usage [usage #f]
+                  #:faults [faults (hasheq)]
+                  #:total [total 1760000])
   (define d (make-temporary-file "q-r17~a" 'directory))
   (define ws (build-path d "ws"))
   (define mp (build-path d "manifest.json"))
@@ -52,7 +57,7 @@
   (define diag (build-path d "report.json.diagnostics.json"))
   (define m (load "fixtures/v10315-audit/MANIFEST.json"))
   (define a (load "fixtures/v10313-campaign/AUTHORIZATION.json"))
-  (define ceilings (hash-set (hash-ref m 'ceilings) 'per_run_tokens 125000))
+  (define ceilings (hash-set* (hash-ref m 'ceilings) 'per_run_tokens 125000 'total_tokens total))
   (define root (build-path ws (hash-ref (first (hash-ref m 'runs)) 'workspace_key)))
   (define invoked 0)
   (define ids (box (list)))
@@ -93,6 +98,7 @@
                                                               #:out out
                                                               #:simulated? #t
                                                               #:rehearsal-endpoint endpoint))
+                                      #:faults faults
                                       #:usage-sequence usage
                                       #:id-box ids)))
        (define report
@@ -106,6 +112,59 @@
        (inspect outcome report root)
        (check-equal? invoked 0)))
    (lambda () (delete-directory/files d))))
+
+(test-case "reject path-like and overlong workspace keys before creating any directories"
+  (define m (load "fixtures/v10315-audit/MANIFEST.json"))
+  (for ([key (list "../escape" "a/b" "a\\b" "." (make-string 200 #\x))])
+    (define runs (hash-ref m 'runs))
+    (define first-key (hash-ref (first runs) 'workspace_key))
+    (check-exn exn:fail?
+               (lambda ()
+                 (validate-v10313-manifest! (hash-set m
+                                                      'runs
+                                                      (for/list ([r runs])
+                                                        (if (equal? (hash-ref r 'workspace_key)
+                                                                    first-key)
+                                                            (hash-set r 'workspace_key key)
+                                                            r))))))))
+
+(for ([kind '(refusal mixed cumulative)])
+  (test-case (format "non-isolated ~a must stop at first pair" kind)
+    (define n 0)
+    (exercise
+     (lambda (site)
+       (when (eq? site 'local-tools)
+         (set! n (add1 n))
+         (when (> n 2)
+           (inject!))))
+     (lambda (e r root)
+       (define s (campaign-state root))
+       (case kind
+         [(refusal)
+          (check-equal? (hash-ref (first (hash-ref s 'attempts)) 'failure-stage) "http-auth")]
+         [(mixed)
+          (check-true (hash-ref (hash-ref s 'B) 'infra-failure?))
+          (check-equal? (hash-ref (last (hash-ref s 'attempts)) 'failure-stage) "http-server")]
+         [(cumulative) (check-equal? (hash-ref (last (hash-ref s 'admission-rejections)) 'arm) "T")])
+       (check-equal? n (if (eq? kind 'refusal) 1 2))
+       (check-equal? (hash-ref (detail r) 'continuation) "stop")
+       (when (eq? kind 'cumulative)
+         (check-equal? (hash-ref (detail r) 'stop-reason)
+                       "cumulative-exhaustion"
+                       (format "~a"
+                               (list (map (lambda (a) (hash-ref a 'arm)) (hash-ref s 'attempts))
+                                     (hash-ref r 'failure))))
+         (check-equal? (hash-ref (last (hash-ref s 'admission-rejections)) 'governing-bound)
+                       "cumulative")))
+     #:faults (case kind
+                [(refusal) (hasheq 1 'http-401)]
+                [(mixed) (hasheq 2 'http-500)]
+                [else (hasheq)])
+     #:usage (case kind
+               [(mixed) '((120000 50))]
+               [(cumulative) (append (make-list 7 '(8000 50)) '((63000 50)))]
+               [else #f])
+     #:total (if (eq? kind 'cumulative) 125000 1760000))))
 
 (test-case "legacy quota recovery and exhaustion checks never request pricing"
   (define m (load "fixtures/v10315-audit/MANIFEST.json"))

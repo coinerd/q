@@ -339,6 +339,7 @@
                          (list (final-frame rid turn #:usage usage))))
             (list done-frame)))
   (cond
+    [(eq? fault 'http-401) (write-response out rid #"{}" #:status "401 Unauthorized")]
     [(eq? fault 'http-500)
      (write-response out
                      rid

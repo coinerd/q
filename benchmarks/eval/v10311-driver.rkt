@@ -216,6 +216,10 @@
   (unless (eq? (hash-ref backend 'fallback #f) #f)
     (fail 'backend-pin "fallback must be disabled")))
 
+;; Workspace identifiers become both path components and exported pair ids.
+(define (workspace-id? v)
+  (and (string? v) (regexp-match? #px"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" v)))
+
 (define (validate-runs! runs)
   (unless (and (list? runs) (= (length runs) RUN-COUNT))
     (fail 'schedule (format "expected ~a runs" RUN-COUNT)))
@@ -228,9 +232,8 @@
       (fail 'schedule "replicate must be 1, 2 or 3" i))
     (unless (member (hash-ref r 'arm #f) '("OFF" "ON"))
       (fail 'schedule "arm must be OFF or ON" i))
-    (unless (and (string? (hash-ref r 'workspace_key #f))
-                 (non-empty-string? (hash-ref r 'workspace_key)))
-      (fail 'schedule "workspace_key must be a non-empty string" i)))
+    (unless (workspace-id? (hash-ref r 'workspace_key #f))
+      (fail 'schedule "workspace_key must be a bounded identifier" i)))
   (unless (= (length (remove-duplicates (map (lambda (r) (hash-ref r 'workspace_key)) runs)))
              (quotient RUN-COUNT 2))
     (fail 'schedule "each pair must have a unique workspace_key"))
@@ -309,9 +312,8 @@
       (fail 'schedule "v2 arm must be OFF or ON" i))
     (unless (member (hash-ref r 'order #f) '("B" "T"))
       (fail 'schedule "v2 order must be B or T" i))
-    (unless (and (string? (hash-ref r 'workspace_key #f))
-                 (non-empty-string? (hash-ref r 'workspace_key)))
-      (fail 'schedule "v2 workspace_key must be a non-empty string" i))
+    (unless (workspace-id? (hash-ref r 'workspace_key #f))
+      (fail 'schedule "v2 workspace_key must be a bounded identifier" i))
     (unless (exact-positive-integer? (hash-ref r 'seq #f))
       (fail 'schedule "v2 seq must be a positive integer" i)))
   (define seqs (map (lambda (r) (hash-ref r 'seq)) runs))
@@ -1005,8 +1007,17 @@
 
 (define CONTINUABLE-STAGES '("provider-network" "provider-response" "provider-timeout"))
 
-(define CONTINUABLE-CLASSES
-  '("genuine-transport" "provider-timeout" "provider-response" "provider-other"))
+(define CONTINUABLE-CLASSES '("genuine-transport" "provider-timeout" "provider-response"))
+
+;; Provider response alone is not proof of a transient failure. In
+;; particular, no auth, quota, malformed request or unknown-status skip.
+(define TRANSIENT-STAGES
+  '("network-timeout" "network-peer-closed"
+                      "network-io"
+                      "provider-network"
+                      "provider-timeout"
+                      "http-server"
+                      "provider-server"))
 
 ;; W15: a conclusively accounted per-run budget exhaustion is a distinct
 ;; experimental outcome. Independent scheduled pairs continue only while the
@@ -1513,24 +1524,48 @@
                [cls (run-diagnostic-class e ctx)]
                [origin (transport-diagnostic-origin e)]
                [conclusive? (and failed-state (conclusive-accounting? failed-state))]
-               [budget-exhaustion?
-                (and (exn:fail:controlled-run? e)
-                     (eq? (exn:fail:controlled-run-code e) 'budget-exhaustion)
-                     (equal? cls "budget-exhaustion")
-                     failed-state
-                     (for/or ([r (in-list (campaign-admission-rejections failed-state))])
-                       (equal? (hash-ref ctx 'ledger-arm #f) (hash-ref r 'arm))))]
-               [isolated-transport? (and (member stage CONTINUABLE-STAGES)
-                                         (member cls CONTINUABLE-CLASSES)
-                                         conclusive?
-                                         (or (eq? (campaign-failure-site e) 'provider-attempt)
-                                             (and (eq? (campaign-failure-site e) 'reconciliation)
-                                                  (exn:fail:controlled-run? e)
-                                                  (eq? (exn:fail:controlled-run-code e)
-                                                       'adapter-reconciliation)))
-                                         (for/or ([r (in-list failed-rows)])
-                                           (and (not (hash-ref r 'actual #f))
-                                                (equal? (hash-ref r 'diagnostic-class #f) cls))))]
+               ;; A throw from T bypasses the normal both-record scan. Require
+               ;; an isolated outcome across the entire pair, not just T.
+               [arm-name (hash-ref ctx 'ledger-arm #f)]
+               [sibling (and failed-state
+                             (hash-ref failed-state (if (equal? arm-name "B") 'T 'B) #f))]
+               [sibling-clean? (and (member arm-name '("B" "T"))
+                                    (or sibling (equal? arm-name "B"))
+                                    (not (and sibling (hash-ref sibling 'infra-failure? #t))))]
+               [rejections (if failed-state
+                               (campaign-admission-rejections failed-state)
+                               '())]
+               [physical-failures (if failed-state
+                                      (filter (lambda (r) (not (hash-ref r 'actual #f)))
+                                              (hash-ref failed-state 'attempts))
+                                      '())]
+               [cumulative-rejection? (for/or ([r rejections])
+                                        (equal? (hash-ref r 'governing-bound #f) "cumulative"))]
+               [budget-exhaustion? (and sibling-clean?
+                                        (null? physical-failures)
+                                        (exn:fail:controlled-run? e)
+                                        (eq? (exn:fail:controlled-run-code e) 'budget-exhaustion)
+                                        (equal? cls "budget-exhaustion")
+                                        failed-state
+                                        (pair? rejections)
+                                        (for/and ([r rejections])
+                                          (and (equal? arm-name (hash-ref r 'arm))
+                                               (equal? (hash-ref r 'governing-bound #f) "per-run"))))]
+               [isolated-transport?
+                (and sibling-clean?
+                     (null? rejections)
+                     (= (length physical-failures) 1)
+                     (member stage CONTINUABLE-STAGES)
+                     (member cls CONTINUABLE-CLASSES)
+                     conclusive?
+                     (or (eq? (campaign-failure-site e) 'provider-attempt)
+                         (and (eq? (campaign-failure-site e) 'reconciliation)
+                              (exn:fail:controlled-run? e)
+                              (eq? (exn:fail:controlled-run-code e) 'adapter-reconciliation)))
+                     (for/or ([r (in-list failed-rows)])
+                       (and (not (hash-ref r 'actual #f))
+                            (member (hash-ref r 'failure-stage #f) TRANSIENT-STAGES)
+                            (equal? (hash-ref r 'diagnostic-class #f) cls))))]
                [more-pairs? (< pair-index (length pairs))]
                [states-for-quota (if failed-state
                                      (cons failed-state prior-states)
@@ -1562,21 +1597,23 @@
                                                (hash-ref V10311-CONTINUATION-POLICY
                                                          'max-total-transport-failures)))
                                       budget-continuable?))]
-               [stop-reason
-                (cond
-                  [continuable? #f]
-                  [(not conclusive?) "ambiguous-accounting"]
-                  [(and budget-exhaustion? (not cumulative-quota?)) "cumulative-exhaustion"]
-                  [(equal? cls "budget-exhaustion") "predictable-budget-exhaustion"]
-                  [(not isolated-transport?)
-                   (if (string-prefix? stage "local-")
-                       "local-protocol-failure"
-                       "non-transport-or-identity-failure")]
-                  [(not more-pairs?) "no-remaining-pairs"]
-                  [(> (+ consecutive-transport-failures 1)
-                      (hash-ref V10311-CONTINUATION-POLICY 'max-consecutive-transport-failures))
-                   "systemic-infrastructure"]
-                  [else "safety-precondition-unconclusive"])])
+               [stop-reason (cond
+                              [continuable? #f]
+                              [(not conclusive?) "ambiguous-accounting"]
+                              [(or (and cumulative-rejection? (equal? cls "budget-exhaustion"))
+                                   (and budget-exhaustion? (not cumulative-quota?)))
+                               "cumulative-exhaustion"]
+                              [(equal? cls "budget-exhaustion") "predictable-budget-exhaustion"]
+                              [(not isolated-transport?)
+                               (if (string-prefix? stage "local-")
+                                   "local-protocol-failure"
+                                   "non-transport-or-identity-failure")]
+                              [(not more-pairs?) "no-remaining-pairs"]
+                              [(> (+ consecutive-transport-failures 1)
+                                  (hash-ref V10311-CONTINUATION-POLICY
+                                            'max-consecutive-transport-failures))
+                               "systemic-infrastructure"]
+                              [else "safety-precondition-unconclusive"])])
           (when isolated-transport?
             (set! transport-failure-count (add1 transport-failure-count))
             (set! consecutive-transport-failures (add1 consecutive-transport-failures)))

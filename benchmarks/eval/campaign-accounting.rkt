@@ -1049,6 +1049,18 @@
       ;; raw request body, arguments, messages or credentials. Distinct from
       ;; attempt rows so physical-request counts are never inflated.
       (when (> size in)
+        ;; Check whether the cumulative ceiling alone
+        ;; would reject this body, including ties with a per-arm ceiling.
+        (define total (limit-value preview-limits 'total-tokens))
+        (define cumulative?
+          (and total
+               totals
+               (> (+ size
+                     out
+                     (limit-value preview-limits 'prior-tokens 0)
+                     (hash-ref totals 'encumbered-input)
+                     (hash-ref totals 'encumbered-output))
+                  total)))
         (transition! root
                      (lambda (s)
                        (hash-update s
@@ -1061,6 +1073,8 @@
                                                             (symbol->string purpose)
                                                             'reason
                                                             "admission-bound"
+                                                            'governing-bound
+                                                            (if cumulative? "cumulative" "per-run")
                                                             'wire-bytes
                                                             size
                                                             'bound
