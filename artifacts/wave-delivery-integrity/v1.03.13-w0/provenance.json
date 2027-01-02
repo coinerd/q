@@ -1,0 +1,33 @@
+{
+ "acceptance-criteria-sha256": "1b2120b7d5f08041cf8c5952f3e379d5abbd36a64072d1790975a48169eae505",
+ "baseline": "3fad0caad5e6344cd87588ee5d470b9f58236e72",
+ "checks": {
+  "gate-honesty": "W17, r16 and r17 ABSTAIN. E3 and trusted verification default OFF. No activation or publication.",
+  "review": "Independent static and final evidence reviews APPROVED for offline acceptance only. This observation predates RC qualification."
+ },
+ "design-review-sha256": "76f1c6b13880a5952b9ef4a8765758f337b6b6eb37a47e333adb8cf9f3137cba",
+ "implementation": [
+  {
+   "main-ci": 53222622682,
+   "merge": "b1ebedb9a66a1e947fc290ded3d4e37ea95875f9",
+   "pr": 10432,
+   "pr-ci": 53219720788,
+   "qualification-sha256": "ad36d1fe6dbd9aa3bb17c51f808e50414f3eebf688fa791872f5ec65eeacfdb4",
+   "reviewed": "1e625b09168789723a42cc0cf9520755df8c8db3",
+   "tree": "e8d5850a5a31f4274e48f8846e605c85b2955861"
+  }
+ ],
+ "milestone": 930,
+ "plan": "4835791f830003b5a0c20d031d0b1524e2382dd48244a3743f160c7b5022f225",
+ "plan-file": ".planning/PLAN-V1.03.13.md (workspace, repo-external)",
+ "recorded-head": "b1ebedb9a66a1e947fc290ded3d4e37ea95875f9",
+ "schema": "artifact-provenance-matrix/1",
+ "version": "1.03.13",
+ "waves": [
+  "W1 #10412: policy-aware tool projection and fixed-policy isolation; r9 measured usage is distinct from schema estimates. Evidence comment 8301932522.",
+  "W2 #10413: multi-file, debugging, recovery and tool-family workload designs with held-out subgoals and approval controls. Evidence comment 8301932839.",
+  "W3 #10414: counterbalanced schedule, separate endpoints, proposed budget and fail-closed accounting; a design, not an allocation. Evidence comment 8301933129.",
+  "W4 #10415: safe reductions and consolidation inventory separates measurements from bounds and hypotheses. Evidence comment 8301933457.",
+  "W5 #10416: independent design review APPROVED after F1\u2013F6. Evidence comment 8301933771. Offline implementation #10417 via #10418, corrected through #10432. Six issues closed, milestone #930 open at RC preparation."
+ ]
+}

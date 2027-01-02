@@ -1,4 +1,4 @@
-<!-- verified-against: 1.03.12 -->
+<!-- verified-against: 1.03.13 -->
 # Credential Management
 
 This document describes how q manages API keys and provider credentials,

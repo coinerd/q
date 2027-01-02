@@ -1,4 +1,4 @@
-<!-- verified-against: 1.03.12 -->
+<!-- verified-against: 1.03.13 -->
 # Architecture Overview
 
 > **Navigation**: [Layer Diagram](#layer-diagram) · [Module Ownership](#module-ownership-map) ·

@@ -1,0 +1,1 @@
+W1 #10412: policy-aware tool projection and fixed-policy isolation; r9 measured usage is distinct from schema estimates. Evidence comment 8301932522.
