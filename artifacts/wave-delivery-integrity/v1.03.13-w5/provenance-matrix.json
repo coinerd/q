@@ -1,0 +1,42 @@
+{
+ "artifacts": [
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.13-w5/raw/w1-gate-evidence.txt",
+   "sha256": "3cd91b1a7ec62e62670bb4746636f3bc8aa656965b9b1bc5d56fe7dab5ebd05a"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.13-w5/raw/w2-gate-evidence.txt",
+   "sha256": "544c2962c98fe67fc6e9b3451b354ecdd57e176a010dca24ad1cd930b4a813b4"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.13-w5/raw/w3-gate-evidence.txt",
+   "sha256": "ab2f76649e2e1988b4f40b63b0569205a72be78b0303ba2d138330de0bb72777"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.13-w5/raw/w4-gate-evidence.txt",
+   "sha256": "1b97fd9c48d4d68a8c394e57d077ad67968a82b77568a3c5cd6799230b1bf09e"
+  },
+  {
+   "path": "artifacts/wave-delivery-integrity/v1.03.13-w5/raw/w5-gate-evidence.txt",
+   "sha256": "158f10da7e9dd8408a7e4000d592518aa32253b7072d54dbe0ac9706e53a6693"
+  }
+ ],
+ "baseline": "3fad0caad5e6344cd87588ee5d470b9f58236e72",
+ "checks": {
+  "canonical-json": "sorted keys, 1-space indent, trailing newline; byte-identity required",
+  "gate-honesty": "Independent research review and offline acceptance only. W17, r16 and r17 ABSTAIN. No activation.",
+  "provenance-heads": "The accepted #10432 squash is the observation head. Its tree equals the reviewed PR tree.",
+  "sha256sums-binding": "per-line digest comparison plus directory coverage"
+ },
+ "generator": {
+  "path": "artifacts/wave-delivery-integrity/v1.03.13-w5/raw/matrix-gen.py",
+  "sha256": "804b7cea830d1b44ff6d99d6f30a7b095ff129853767f0d8660c7388aa4ca843"
+ },
+ "issue": 10416,
+ "merge": "b1ebedb9a66a1e947fc290ded3d4e37ea95875f9",
+ "milestone": 930,
+ "recorded-head": "b1ebedb9a66a1e947fc290ded3d4e37ea95875f9",
+ "reviewed": "1e625b09168789723a42cc0cf9520755df8c8db3",
+ "version": "1.03.13",
+ "wave": "W5"
+}
