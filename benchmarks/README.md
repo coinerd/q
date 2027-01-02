@@ -94,7 +94,13 @@ A local size rejection identifies the `governing-bound`: `cumulative` if the bod
 
 A failure report separates the original `failure.detail.failure-site` from the policy classification and the arm phase. A known site identifies an operation, not necessarily a specific cause; `unknown` is preferable to guessing from an error message. The two failure outputs are best effort. A missing output never turns an interrupted arm into a completed one.
 
-Run `raco test tests/test-v10317-*.rkt` from the checkout root for the offline pricing traps, fault injections and ten-request replay. The replay uses synthetic content, actual loopback serialization and a virtual clock. It does not reconstruct the historical tool sequence or establish a treatment effect.
+The driver measures the enriched immutable arm record in canonical UTF-8, including its own `evidence-bytes` field (maximum 131,072), and checks the sealed journal after writing it. A directory sync or reload error can occur **after** rename. Inspect the ledger rather than assuming rollback. `secondary-site` identifies a later fault without replacing a typed primary. Neither permits continuation.
+
+E3 pair reports take `records` and chronological `surface-log` entries from the sealed arms of that pair. Use `treatment-arm` for ON/OFF, not the execution order B/T. Incomplete pairs are excluded from matched comparisons even if a sibling has a durable record. `recovery-status` distinguishes success, failure, unavailable and not-applicable. R13 recovery requires every trusted subgoal, including preservation. Missing or contradictory observations and historical booleans are not measured failures. Independent oracle passes are not trusted gate calls.
+
+`arm-timing` covers arm entry through return or interruption, not pair reporting. Exclusive `phase-ms` include mission setup through runtime open, permissions, tool execution, assembly evidence, adapter request preparation up to the send permit, admission, provider work, settlement, verification and persistence. The newest active phase owns overlaps; `unattributed` covers gaps. Sum these buckets only within a valid window (`clock-valid?` true); an invalid clock freezes a partial prefix. These are elapsed times, not additive to physical model durations or substitutes for budget clocks. Never infer historical phases from inter-request gaps.
+
+Run `raco test tests/test-v10317-*.rkt` from the checkout root for the offline pricing traps, fault injections, recovery checks, 16-arm rehearsal and ten-request replay. The replay uses synthetic content, actual loopback serialization and a virtual clock. It does not reconstruct the historical tool sequence or establish a treatment effect.
 
 ## Adding New Benchmark Tasks
 

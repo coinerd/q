@@ -244,6 +244,7 @@
                                 #:gate-runtimes [gate-runtimes (hasheq)]
                                 #:config [campaign-cfg #f]
                                 #:arm-start [arm-start void]
+                                #:arm-finish [arm-finish void]
                                 #:arm-parameterize [arm-parameterize #f])
   (when (and port (not (and (eq? purpose 'task) (exact-integer? port) (<= 1 port 65535))))
     (error 'fixture "invalid loopback schedule"))
@@ -259,11 +260,17 @@
     (error 'fixture "invalid arm order"))
   (define endpoint (or target (and port (format "http://127.0.0.1:~a/api/coding/paas/v4" port))))
   (define cfg (or campaign-cfg (make-cfg evidence-class)))
+  (define (measured-arm root arm proc #:expected-phase expected)
+    (define meter (make-campaign-phase-meter))
+    (parameterize ([current-campaign-phase-meter meter])
+      (dynamic-wind void
+                    (lambda () (call-with-campaign-arm root arm proc #:expected-phase expected))
+                    (lambda () (arm-finish arm (campaign-phase-snapshot meter #:finish? #t))))))
   (define records
     (for/list ([arm arms]
                [index (in-naturals)])
       (arm-start arm)
-      (call-with-campaign-arm
+      (measured-arm
        root
        arm
        #:expected-phase (if (zero? index)
@@ -315,7 +322,10 @@
                (producer checked-dispatch
                          purpose
                          (lambda (req)
-                           (set! assemblies (cons (assembly req) assemblies))
+                           (dynamic-wind void
+                                         (lambda ()
+                                           (set! assemblies (cons (assembly req) assemblies)))
+                                         (start-local-phase 'assembly-evidence))
                            (observe req))
                          register!
                          endpoint
@@ -434,14 +444,15 @@
                              v
                              (string->symbol (format "~a" v))))
                        (hash-ref economy 'tool-outcome-classes '())))
-                (define bytes (bytes-length (jsexpr->bytes (jsonable result))))
+                ;; The terminal transition measures the enriched immutable
+                ;; record, including the size field, using the journal codec.
                 (define diag
                   (parameterize ([current-campaign-execution-phase "verification"])
                     (simulate-local-work "verification")
                     (classify-evidence-diagnostic #:expected-rows expected
                                                   #:rows rows
                                                   #:economy economy
-                                                  #:result-bytes bytes
+                                                  #:result-bytes 0
                                                   #:tool-outcomes outcome-classes)))
                 (define result*
                   (hash-set* result
@@ -450,7 +461,7 @@
                              'operation-stages
                              (jsonable (tool-outcome-summary outcome-classes))
                              'evidence-bytes
-                             bytes))
+                             0))
                 (when (and diag (evidence-defect-code? (hash-ref diag 'code)))
                   (raise-controlled! (hash-ref diag 'code)
                                      "evidence acceptance predicate failed"

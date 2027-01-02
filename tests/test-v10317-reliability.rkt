@@ -17,12 +17,15 @@
          "../benchmarks/eval/v10311-driver.rkt"
          (only-in "../benchmarks/eval/real-provider.rkt"
                   exn:fail:controlled-run
+                  current-campaign-provider-model-limit-ms
                   current-monetary-accounting?)
          (submod "../benchmarks/eval/real-provider.rkt" test-support)
+         (only-in "../benchmarks/eval/campaign-sites.rkt" current-record-failure)
          (submod "../benchmarks/eval/campaign-sites.rkt" test-support)
          (only-in "../benchmarks/eval/campaign-timing.rkt"
                   current-campaign-local-delay-hook
-                  exn:fail:q-timeout)
+                  exn:fail:q-timeout
+                  [exn:fail:q-timeout? timeout?])
          (only-in "../benchmarks/eval/campaign-accounting.rkt"
                   campaign-state
                   transport-failure-stage
@@ -37,6 +40,7 @@
 (define (save p data)
   (call-with-output-file p (lambda (out) (write-json data out))))
 (define private "sensitive-accounting-payload")
+
 (define (inject!)
   (error 'fixture private))
 (define (detail report)
@@ -124,6 +128,48 @@
        (inspect outcome report root)
        (check-equal? invoked 0)))
    (lambda () (delete-directory/files d))))
+
+(test-case "successful physical rows cannot turn a captured timeout into a completed arm"
+  (define timeout
+    (exn:fail:q-timeout private
+                        (current-continuation-marks)
+                        "per-run-model"
+                        "local-tools"
+                        60000
+                        60000))
+  (exercise (lambda (site)
+              (when (eq? site 'evidence-assembly)
+                (box-cas! (current-record-failure) #f timeout))
+              (when (eq? site 'terminal-persistence)
+                (inject!)))
+            (lambda (e report root)
+              (check-eq? e timeout)
+              (check-false (hash-has-key? (hash-ref report 'context) 'secondary-site))
+              (define state (campaign-state root))
+              (check-equal? (hash-ref state 'phase) "B")
+              (check-true (pair? (hash-ref state 'attempts))))))
+
+(test-case "a typed preflight stop survives mission conversion and secondary evidence failure"
+  (for ([secondary? '(#f #t)])
+    (define captured #f)
+    (exercise (lambda (site)
+                (case site
+                  [(local-tools) (current-campaign-provider-model-limit-ms 0)]
+                  [(evidence-assembly)
+                   (set! captured (unbox (current-record-failure)))
+                   (when secondary?
+                     (inject!))]))
+              (lambda (e report root)
+                (check-true (timeout? e))
+                (check-eq? e captured)
+                (check-equal? (hash-ref (detail report) 'timeout-clock) "per-run-model")
+                (check-equal? (hash-ref (detail report) 'continuation) "stop")
+                (when secondary?
+                  (check-equal? (hash-ref (hash-ref report 'context) 'secondary-site)
+                                "evidence-assembly"))
+                (define s (campaign-state root))
+                (check-equal? (hash-ref s 'phase) "B")
+                (check-equal? (hash-ref s 'attempts) '())))))
 
 (test-case "unknown provider HTTP status is not a transient server failure"
   (for ([status '(500 599 600 999)])
@@ -237,6 +283,11 @@
             (lambda (e r root)
               (check-exn (regexp private) (lambda () (raise e)))
               (check-equal? (hash-ref (hash-ref r 'context) 'ledger-arm) "T")
+              (define partial (hash-ref (load (build-path root "pair-report.json")) 'e3-evidence))
+              (check-equal? (map (lambda (rec) (hash-ref rec 'arm)) (hash-ref partial 'records))
+                            '("B"))
+              (check-equal? (hash-ref (first (hash-ref partial 'records)) 'evidence-diagnostic)
+                            (hash-ref (hash-ref (campaign-state root) 'B) 'evidence-diagnostic))
               (check-equal? (hash-ref (hash-ref r 'context) 'failed-rows) '()))
             #:usage '((120000 50))))
 
@@ -330,6 +381,65 @@
                                       "failed"))))
                   (lambda () (delete-directory/files root)))))
 
+(test-case "a secondary journal failure cannot replace a typed primary or authorize continuation"
+  (define original (exn:fail:controlled-run private (current-continuation-marks) 'accounting #f))
+  (exercise (lambda (site)
+              (when (eq? site 'terminal-fsync)
+                (set-box! (current-record-failure) original)
+                (error 'fixture "secondary")))
+            (lambda (e r root)
+              (check-eq? e original)
+              (check-equal? (hash-ref (hash-ref r 'failure) 'code) "accounting")
+              (check-equal? (hash-ref (hash-ref r 'context) 'secondary-site) "terminal-fsync")
+              (check-equal? (hash-ref (detail r) 'continuation) "stop")
+              (check-equal? (hash-ref (campaign-state root) 'phase) "B"))))
+
+(test-case "16-arm reports reproduce final sealed records, pair-local ordered surfaces and disjoint timing"
+  (exercise
+   void
+   (lambda (outcome r root)
+     (when (exn? outcome)
+       (raise outcome))
+     (define pairs (hash-ref r 'runs))
+     (check-equal? (length pairs) 8)
+     (for ([pair pairs])
+       (define state
+         (campaign-state (simplify-path (build-path root 'up (hash-ref pair 'workspace-key)))))
+       (define e3 (hash-ref pair 'e3-evidence))
+       (define sealed (list (hash-ref state 'B) (hash-ref state 'T)))
+       (for ([rec sealed]
+             [export (hash-ref e3 'records)])
+         (for ([key '(evidence-diagnostic operation-stages evidence-bytes recovery-status)])
+           (check-equal? (hash-ref export key #f) (hash-ref rec key)))
+         (check-equal? (hash-ref rec 'recovery-status)
+                       (if (equal? (hash-ref rec 'task) "r13-recovery") "success" "not-applicable")))
+       (check-equal? (hash-ref e3 'surface-log)
+                     (append* (for/list ([rec sealed])
+                                (for/list ([row (hash-ref rec 'provider-tool-surface)])
+                                  (hash-set* row
+                                             'arm
+                                             (hash-ref rec 'arm)
+                                             'treatment-arm
+                                             (hash-ref rec 'treatment-arm)
+                                             'workload
+                                             (hash-ref rec 'task))))))
+       (for ([arm '(B T)])
+         (define t (hash-ref (hash-ref pair 'arm-timing) arm))
+         (check-true (hash-ref t 'clock-valid?))
+         (define phases (hash-ref t 'phase-ms))
+         (for ([p '(mission-setup local-tools
+                                  tool-execution
+                                  permission-check
+                                  assembly-evidence
+                                  request-assembly
+                                  admission
+                                  provider-attempt
+                                  verification
+                                  terminal-fsync
+                                  terminal-reload)])
+           (check-true (hash-has-key? phases p)))
+         (check-equal? (hash-ref t 'elapsed-ms) (apply + (hash-values phases))))))))
+
 (test-case "arm 16 interrupted at persistence preserves 15 terminal records and the final settled prefix"
   (define n 0)
   (exercise (lambda (site)
@@ -340,6 +450,14 @@
             (lambda (e r root)
               (check-exn (regexp private) (lambda () (raise e)))
               (check-equal? n 16)
+              (define timing (hash-ref (hash-ref r (quote context)) (quote arm-timing)))
+              (for ([arm (quote (B T))])
+                (define t (hash-ref timing arm))
+                (check-true (hash-ref t (quote clock-valid?)))
+                (check-equal? (hash-ref t (quote elapsed-ms))
+                              (apply + (hash-values (hash-ref t (quote phase-ms))))))
+              (check-false (hash-has-key? (hash-ref (hash-ref timing (quote T)) (quote phase-ms))
+                                          (quote terminal-write)))
               (define progress (load (build-path root "campaign-progress.json")))
               (check-equal? (hash-ref progress 'complete-pairs) 7)
               (check-equal? (hash-ref progress 'incomplete-pairs) 1)

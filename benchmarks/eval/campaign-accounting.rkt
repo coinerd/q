@@ -19,6 +19,7 @@
                   exn:fail:network:timeout:stream?
                   exn:fail:network:peer-closed?)
          (only-in "campaign-timing.rkt"
+                  start-local-phase
                   attempt-model-time
                   exn:fail:q-timeout?
                   exn:fail:q-timeout
@@ -40,6 +41,7 @@
                   current-campaign-execution-phase
                   current-campaign-timeout-clock)
          (only-in "real-provider.rkt"
+                  exn:fail:controlled-run
                   enforce-ceiling!
                   compute-cost-usd
                   current-monetary-accounting?
@@ -48,8 +50,11 @@
          (only-in "../../extensions/gsd/supplemental-evidence-authority.rkt"
                   current-supplemental-authority-root
                   call-with-supplemental-authority-lock)
+         (only-in "../../extensions/gsd/evidence-repair-format.rkt" canonical-evidence-json)
          (only-in "../../extensions/gsd/supplemental-evidence-store.rkt"
                   root!
+                  freeze
+                  bytes-for
                   read-sealed
                   seal
                   atomic-write!
@@ -784,6 +789,64 @@
 
 ;; Claim once, before setup. A killed or interrupted owner strands its arm;
 ;; a pending physical request holds the entire bound. Never hold a lock over I/O.
+(define terminal-codes
+  '(accounting identity
+               infrastructure
+               infra-failure
+               budget-exhaustion
+               adapter-reconciliation
+               assembly-coverage
+               ceiling-provider-quota-exceeded
+               ceiling-input-tokens-exceeded
+               ceiling-output-tokens-exceeded
+               ceiling-wall-ms-exceeded
+               ceiling-retries-exceeded
+               ceiling-spend-usd-exceeded
+               identity-model-mismatch
+               identity-provider-mismatch
+               identity-reasoning-config-mismatch
+               identity-override-detected
+               authorization-required))
+
+;; Normalize only the explicitly typed field. Freeze at its actual depth inside
+;; the journal; arbitrary symbols, mutable hashes and lossy JSON projections
+;; are not an encoding policy. The size field counts its own decimal digits.
+(define (terminal-record raw)
+  (define (invalid)
+    (raise (exn:fail:controlled-run "invalid terminal record"
+                                    (current-continuation-marks)
+                                    'terminal-invalid
+                                    (hasheq))))
+  (define record
+    (with-handlers ([exn:fail? (lambda (_) (invalid))])
+      (define code (hash-ref raw 'infra-failure-code #f))
+      (define normalized
+        (cond
+          [(not code) raw]
+          [else
+           (define known
+             (for/first ([k terminal-codes]
+                         #:when (or (eq? k code) (equal? code (symbol->string k))))
+               k))
+           (unless (and known (eq? #t (hash-ref raw 'infra-failure? #f)))
+             (invalid))
+           (hash-set raw 'infra-failure-code (symbol->string known))]))
+      (freeze normalized 1)))
+  (let measure ([candidate record])
+    (define size
+      (with-handlers ([exn:fail? (lambda (_) (invalid))])
+        (bytes-length (string->bytes/utf-8 (canonical-evidence-json candidate)))))
+    (cond
+      [(and (hash-has-key? candidate 'evidence-bytes)
+            (not (equal? size (hash-ref candidate 'evidence-bytes))))
+       (measure (hash-set candidate 'evidence-bytes size))]
+      [(> size 131072)
+       (raise (exn:fail:controlled-run "terminal evidence exceeds limit"
+                                       (current-continuation-marks)
+                                       'evidence-size
+                                       (hasheq 'bytes size 'limit 131072)))]
+      [else candidate])))
+
 (define (call-with-campaign-arm root arm proc #:expected-phase [expected #f])
   (unless (memq arm '(B T))
     (error 'campaign "unknown arm"))
@@ -1039,7 +1102,14 @@
           next)))
       (remaining)
       (void))
+    ;; The strict adapter calls permit! only after constructing the immutable
+    ;; body. Include adapter setup, not admission or response latency.
+    (define end-assembly void)
     (define (permit! url bs id)
+      (end-assembly)
+      (set! end-assembly void)
+      (dynamic-wind void (lambda () (admit! url bs id)) (start-local-phase 'admission)))
+    (define (admit! url bs id)
       (define body (bytes->jsexpr bs))
       (define size (bytes-length bs))
       ;; A size rejection is local admission exhaustion, not a provider
@@ -1145,20 +1215,24 @@
       (reserve! (bytes-length bs)))
     (define (thunk)
       (if wire?
-          (provider-stream (make-openai-compatible-provider (hasheq 'api-key
-                                                                    (if live?
-                                                                        (hash-ref live 'api-key)
-                                                                        "loopback")
-                                                                    'base-url
-                                                                    endpoint
-                                                                    'model
-                                                                    model
-                                                                    'max-tokens
-                                                                    out)
-                                                            #:strict-stream? #t
-                                                            #:before-stream-send permit!)
-                           source)
+          (dynamic-wind (lambda () (set! end-assembly (start-local-phase 'request-assembly)))
+                        invoke-source
+                        (lambda () (end-assembly)))
           (source)))
+    (define (invoke-source)
+      (provider-stream (make-openai-compatible-provider (hasheq 'api-key
+                                                                (if live?
+                                                                    (hash-ref live 'api-key)
+                                                                    "loopback")
+                                                                'base-url
+                                                                endpoint
+                                                                'model
+                                                                model
+                                                                'max-tokens
+                                                                out)
+                                                        #:strict-stream? #t
+                                                        #:before-stream-send permit!)
+                       source))
     (define (record! phase
                      actual
                      disposition
@@ -1370,16 +1444,49 @@
   (at-campaign-site
    'terminal-persistence
    (lambda ()
-     (transition! root
-                  (lambda (s)
-                    (idle! s)
-                    (unless (positive? (hash-ref (campaign-totals s name) 'provider-quota))
-                      (error 'campaign "empty arm"))
-                    ;; Only the v2 driver returns a redacted JSON record. Persist it
-                    ;; in the same commit as the terminal state, before final export.
-                    (define next
-                      (if (hash? result)
-                          (hash-set s arm result)
-                          s))
-                    (hash-set* next 'phase (string-append name "-done") 'end (now))))))
-  result)
+     (at-campaign-site
+      'terminal-lock
+      (lambda ()
+        (locked
+         root
+         (lambda (path)
+           (define s (at-campaign-site 'terminal-read (lambda () (load! path))))
+           (at-campaign-site 'terminal-idle (lambda () (idle! s)))
+           (at-campaign-site 'terminal-quota
+                             (lambda ()
+                               (unless (positive? (hash-ref (campaign-totals s name) 'provider-quota))
+                                 (error 'campaign "empty arm"))))
+           (define record
+             (and (hash? result)
+                  (at-campaign-site 'terminal-encode (lambda () (terminal-record result)))))
+           (define sealed
+             (at-campaign-site
+              'terminal-seal
+              (lambda ()
+                (define next
+                  (if record
+                      (hash-set s arm record)
+                      s))
+                (define state (seal (hash-set* next 'phase (string-append name "-done") 'end (now))))
+                (bytes-for state)
+                state)))
+           (at-campaign-site
+            'terminal-write
+            (lambda ()
+              (atomic-write! path
+                             sealed
+                             #:stage (lambda (op thunk)
+                                       (case op
+                                         [(write) (thunk)]
+                                         [(fsync) (at-campaign-site 'terminal-fsync thunk)]
+                                         [(rename) (at-campaign-site 'terminal-rename thunk)]
+                                         [(directory-sync)
+                                          (at-campaign-site 'terminal-directory-sync thunk)])))))
+           (at-campaign-site 'terminal-reload
+                             (lambda ()
+                               (define durable (load! path))
+                               (unless (equal? sealed durable)
+                                 (error 'campaign "terminal reload mismatch"))
+                               (if record
+                                   (hash-ref durable arm)
+                                   result))))))))))
